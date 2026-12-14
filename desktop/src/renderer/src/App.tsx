@@ -81,7 +81,8 @@ export function App() {
   const returning=view.recoveredChat??view.startRestore;
   const projectId=view.meta ? view.meta.projectId : returning ? returning.projectId : home?.projectId;
   const project=library.records.find(p=>p.id===projectId);
-  const choiceKey=projectId?scope+":"+projectId:scope;
+  const selectedDraft=useRef(new Map<string,string>());
+  const draftSlot=JSON.stringify([scope,projectId]);
   const setHome=(mode:Surface,id?:string,token?:string)=>setHomes(prev=>({...prev,[scope+":"+mode]:{projectId:id,token}}));
   function openLibrary(id?:string) {
     nav.dismiss();
@@ -92,6 +93,7 @@ export function App() {
   const positions = useRef(new Map<string, string>());
   useEffect(() => {
     if (!view.meta || view.archive || !selected || view.meta.connectionId !== selected.id) return;
+    if(surface==="chat") selectedDraft.current.delete(draftSlot);
     positions.current.set(scope + ":" + surface, view.meta.id);
     setHomeSurface(surface);
   }, [view.meta?.id, view.meta?.connectionId, scope, surface, view.archive]);
@@ -170,6 +172,7 @@ export function App() {
   const recent = [...new Set(sessions.filter(s => s.surface !== "chat").sort((a, b) => b.updatedAt - a.updatedAt).map(s => s.workspace))];
   const defaultWorkspace = surface === "code"
     ? (!view.archive && view.meta && view.meta.connectionId === selected?.id ? view.meta.workspace : folders[scope]) : undefined;
+  const choiceKey=projectId?scope+":"+projectId:surface==="code"&&defaultWorkspace ? scope+":"+JSON.stringify(defaultWorkspace) : scope;
   function chooseFolder(dir: string) {
     if (selected) setFolders(prev => ({ ...prev, [scope]: dir }));
   }
@@ -183,6 +186,7 @@ export function App() {
     startLock.current=true;
     try {
       const token=mode==="chat" ? (await api.prepareChat(selected.id,p.id,undefined,true)).draftId : undefined;
+      if(token) selectedDraft.current.set(JSON.stringify([scope,p.id]),token);
       positions.current.delete(scope+":"+mode);
       setHomeSurface(mode);
       setHome(mode,p.id,token);
@@ -201,6 +205,7 @@ export function App() {
       if (surface === "chat") {
         if (!chat) throw new Error("草稿尚未就绪");
         await api.startChat(chat, crypto.randomUUID(), first);
+        if(selectedDraft.current.get(draftSlot)===chat.draftId) selectedDraft.current.delete(draftSlot);
         return;
       }
       const dir = defaultWorkspace ?? await api.pickWorkspace();
@@ -232,12 +237,13 @@ export function App() {
   function showStart() {
     nav.dismiss();
     if (startLock.current) return;
-    codeChoices.current.delete(scope);
+    codeChoices.current.delete(choiceKey);
     if (!projectId && surface === "chat" && !view.meta && newDraft.current && !startLock.current) {
       newDraft.current();
       setFocusRequest(n => n + 1);
       return;
     }
+    if(surface==="chat") selectedDraft.current.delete(JSON.stringify([scope,undefined]));
     setHome(surface);
     positions.current.delete(scope + ":" + surface);
     setHomeSurface(surface);
@@ -289,11 +295,15 @@ export function App() {
       {view.meta ? <Conversation key={JSON.stringify([view.archive, view.meta.connectionId, view.meta.localId ?? view.meta.id])} view={view} serverName={visibleConnection?.name ?? view.meta.connectionName} authMode={visibleConnection?.authMode} mode={view.aux?.mode ?? settings?.mode ?? "auto"}
         onMode={setMode} onError={fail} onRestart={showStart} pane={pane} setPane={setPane} onNotice={setToast} />
         : <StartScope newDraft={newDraft} projectId={projectId} key={JSON.stringify([surface, scope, projectId, home?.token, view.startRestore?.key])}
-          owner={selected?.id} surface={surface} existingId={view.recoveredChat?.draftId ?? view.startRestore?.chat?.draftId} onError={fail}>
-          {(load,chat) => <Welcome project={project} openLibrary={openLibrary} key={chat?.draftId ?? choiceKey} chat={chat} load={load} choices={codeChoices.current} scope={choiceKey}
+          owner={selected?.id} surface={surface} existingId={view.recoveredChat?.draftId ?? view.startRestore?.chat?.draftId}
+          remembered={home?.token ? selectedDraft.current.get(draftSlot) : undefined}
+          onSelectDraft={id=>selectedDraft.current.set(draftSlot,id)} onError={fail}>
+          {(load,chat) => <Welcome project={project} boundId={projectId} openLibrary={openLibrary} key={chat?.draftId ?? choiceKey} chat={chat} load={load} choices={codeChoices.current} scope={choiceKey}
             consumePlugin={n => { consumedPlugin.current = n; }} surface={surface} focusRequest={focusRequest} draftRequest={pluginOwner.current === scope && consumedPlugin.current !== draftRequest?.n ? draftRequest : undefined}
           consumeRestore={key => { consumedRestore.current = key; }}
-          restore={consumedRestore.current === view.startRestore?.key || (chat && chat.draftId !== view.startRestore?.chat?.draftId) ? undefined : view.startRestore} recent={recent} onFolder={dir=>{setHome("code");chooseFolder(dir);}} model={settings?.model ?? ""} effort={settings?.effort} mode={settings?.mode ?? "auto"} aux={view.aux} onError={fail} connections={connections} selected={selected} states={remoteStates} workspace={defaultWorkspace} starting={starting}
+          restore={consumedRestore.current === view.startRestore?.key || (chat && chat.draftId !== view.startRestore?.chat?.draftId) ? undefined : view.startRestore} recent={recent} onFolder={dir=>{
+            if(!dir||dir!==defaultWorkspace){setHome("code",undefined,crypto.randomUUID());if(dir)chooseFolder(dir);else setFolders(v=>{const c={...v};delete c[scope];return c;});}
+          }} model={settings?.model ?? ""} effort={settings?.effort} mode={settings?.mode ?? "auto"} aux={view.aux} onError={fail} connections={connections} selected={selected} states={remoteStates} workspace={defaultWorkspace} starting={starting}
           needsSetup={!!settings && settingsNeedSetup(settings)} onStart={start} onSettings={() => openServerSettings(selected?.id)}
           onSelect={selectConnection} onLogin={login} onRetry={retryAuth} />}
         </StartScope>}
@@ -320,8 +330,8 @@ const pickerStatus = (state?: RemoteState) => {
   }
 };
 
-function Welcome({ project, openLibrary, surface, chat, load, choices, scope, consumeRestore, consumePlugin, connections, selected, states, workspace, recent, onFolder, starting, needsSetup, onStart, onSettings, onSelect, onLogin, onRetry, model, effort, mode, aux, focusRequest, draftRequest, restore, onError }: {
-  project?:Project; openLibrary:(id?:string)=>void;
+function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, scope, consumeRestore, consumePlugin, connections, selected, states, workspace, recent, onFolder, starting, needsSetup, onStart, onSettings, onSelect, onLogin, onRetry, model, effort, mode, aux, focusRequest, draftRequest, restore, onError }: {
+  boundId?:string; project?:Project; openLibrary:(id?:string)=>void;
   load:LoadDraft; choices:Map<string,DraftOptions>; scope:string; consumeRestore:(key:string)=>void; consumePlugin:(n:number)=>void;
   chat?: ChatDraft; surface: Surface; connections: Connection[]; selected?: Connection; states: RemoteState[]; workspace?: string; recent: string[];
   /** Issue #84: a new conversation that did not start, opened from the sidebar: its message goes back in the box. */
@@ -360,13 +370,37 @@ function Welcome({ project, openLibrary, surface, chat, load, choices, scope, co
     window.addEventListener("blur", blur);
     return () => { document.removeEventListener("mousedown", close); window.removeEventListener("blur", blur); };
   }, [menu]);
+  async function selectFolder(dir:string) {
+    setMenu(false);
+    if(dir===workspace) return;
+    if(!workspace && selected && dir) {
+      draft.flush();
+      await Promise.resolve();
+      const result=await api.bindCodeDraft(selected.id,scope,dir);
+      if(!composer.current)return;
+      if(result==="conflict" && !confirm("此目录已有草稿。切换将保留两份，可从「回到未选择目录」找回当前输入。继续吗？")) return;
+      const key=scope+":"+JSON.stringify(dir);
+      if(result!=="conflict" && choices.has(scope) && (result==="moved"||!choices.has(key))) {
+        choices.set(key,choices.get(scope)!);choices.delete(scope);
+      }
+    }
+    onFolder(dir);
+  }
   const folders = [...new Set([...(workspace ? [workspace] : []), ...recent])].slice(0, 8);
   // Model and effort start as the last ones the user picked (settings); the effort is always a level the model offers.
   const chosenModel = choice.model ?? model;
   const offered = aux?.model?.models?.find((m) => m.id === chosenModel || m.resolved === chosenModel)?.efforts;
   const options = { model: chosenModel, effort: concreteEffort(choice.effort ?? effort, offered), mode: choice.mode ?? (mode==="bypass" ? "ask" as const : mode) };
   const state = visibleRemoteState(states, selected?.id);
-  const canStart = !!selected && !needsSetup && !starting && !chat?.unavailable;
+  const missing=!!boundId&&!project;
+  const [retired,setRetired]=useState<{id:string;updatedAt:number}[]>([]);
+  useEffect(()=>{
+    if(isChat || !menu || !selected || !api.retiredCode) return;
+    let active=true;
+    void api.retiredCode(selected.id).then(rows=>{if(active)setRetired(rows);}).catch(()=>{});
+    return ()=>{active=false;};
+  },[menu,isChat,selected?.id]);
+  const canStart = !!selected && !needsSetup && !starting && !chat?.unavailable && !missing;
   function select(patch:Partial<DraftOptions>) {
     const next = {...options,...patch};
     setChoice(next);
@@ -388,8 +422,11 @@ function Welcome({ project, openLibrary, surface, chat, load, choices, scope, co
       </div>}
       {needsSetup && <button className="primary" onClick={onSettings}>{selected ? "配置服务器" : "添加服务器"}</button>}</div>
     <fieldset className="composer-wrap" disabled={starting}>
+      {missing && !chat && <div className="draft-files" role="alert">项目不可用。可从工作文件夹菜单取回已移除项目的草稿。</div>}
+      {missing && chat && <div className="draft-files" role="alert">原项目已移除或登记暂不可用。草稿和文件仍保留。
+        <button className="link" onClick={()=>void api.recoverProjectDraft(chat!.connectionId,chat!.draftId).catch(onError)}>转为独立草稿</button></div>}
       {chat && <DraftFiles chat={chat} removed={name=>composer.current?.forgetImported?.(name)} load={load} onError={onError}/>}
-      <Composer ref={composer} welcome onFilesChange={refresh} filesTarget={chat ?? (workspace ? { workspace } : undefined)} onEnvironment={() => { setMenu(!menu); setServers(false); }} view={{ ...EMPTY, status: "ready", live: canStart, aux: {
+      <Composer ref={composer} welcome onFilesChange={refresh} filesTarget={chat ?? (workspace ? { workspace,projectId:boundId } : undefined)} onEnvironment={() => { setMenu(!menu); setServers(false); }} view={{ ...EMPTY, status: "ready", live: canStart, aux: {
         // Images go with the first message; a server too old for them gets the text and a note (LiveSession.sendPrompt).
         tasks: [], images: true, memory: aux?.memory, subscription: selected?.authMode === "claude-login" ? aux?.subscription : undefined, commands: aux?.commands, localSkills: aux?.localSkills,
         model: { model: options.model || "默认模型", effort: options.effort, models: aux?.model?.models, canSwitch: true } } }}
@@ -402,7 +439,7 @@ function Welcome({ project, openLibrary, surface, chat, load, choices, scope, co
         environment={<div className="environment" ref={root} onKeyDown={e => { if (e.key === "Escape") setMenu(false); }}>
           {isChat ? <button className="environment-trigger" aria-expanded={menu} aria-label="对话范围"
             title="文件工具使用独立目录。Shell 命令可能访问其他目录，请检查审批。"
-            onClick={() => { setMenu(!menu); setServers(false); }}>{project?.name??"无项目"} <Icon name="down" size={14} /></button>
+            onClick={() => { setMenu(!menu); setServers(false); }}>{project?.name??(missing?"项目不可用":"无项目")} <Icon name="down" size={14} /></button>
             : <button className="environment-trigger" aria-expanded={menu} aria-label="工作文件夹" title={workspace}
             onClick={() => { setMenu(!menu); setServers(false); }}><Icon name="folder" size={15} />{workspace ? folderName(workspace) : "选择文件夹"}</button>}
           {menu && <div className="environment-menu" role="dialog" aria-label="选择环境">
@@ -411,6 +448,9 @@ function Welcome({ project, openLibrary, surface, chat, load, choices, scope, co
               <p className="scope-info">独立目录 · 文件工具仅操作此对话的文件。Shell 命令可能访问其他目录。</p>
               {chat?.offline && <button onClick={() => { setMenu(false); void api.importOffline(chat).then(value =>
                 composer.current?.restoreMessage(value.text,value.images)).catch(onError); }}>复制未连接时的草稿到这里</button>}
+              {chat?.retired?.map(d=><button key={d.id} onClick={()=>{
+                setMenu(false);void api.recoverProjectDraft(chat.connectionId,d.id).catch(onError);
+              }}>取回已移除项目的草稿 · {new Date(d.updatedAt).toLocaleString()}</button>)}
               {chat?.others?.map(d => <button key={d.id} onClick={() => { setMenu(false); void load(d.id).catch(onError); }}>
                 打开草稿 · {new Date(d.updatedAt).toLocaleString()}</button>)}
               {chat && <button onClick={() => void discard().catch(onError)}>放弃草稿并新建…</button>}
@@ -423,8 +463,13 @@ function Welcome({ project, openLibrary, surface, chat, load, choices, scope, co
                 composer.current?.restoreMessage(text,images);
               }).catch(onError);
             }}>手动取回旧版草稿…</button>}
-            {folders.map(dir => <button key={dir} title={dir} onClick={() => { onFolder(dir); setMenu(false); }}><Icon name="folder" size={15} /><span>{folderName(dir)}</span>{dir === workspace && <Icon name="check" size={15} />}</button>)}
-            <button onClick={() => { setMenu(false); void api.pickWorkspace().then(dir => { if (dir) onFolder(dir); }).catch(onError); }}>选择其他文件夹…</button></>}
+            {folders.map(dir => <button key={dir} title={dir} onClick={() => void selectFolder(dir).catch(onError)}><Icon name="folder" size={15} /><span>{folderName(dir)}</span>{dir === workspace && <Icon name="check" size={15} />}</button>)}
+            <button onClick={() => { setMenu(false); void api.pickWorkspace().then(dir => dir?selectFolder(dir):undefined).catch(onError); }}>选择其他文件夹…</button>
+            {selected && retired.map(row=><button key={row.id} onClick={()=>{
+              setMenu(false);draft.flush();
+              void Promise.resolve().then(()=>api.recoverCode(selected.id,row.id)).then(()=>onFolder("")).catch(onError);
+            }}>取回未发送的 Code 草稿 · {new Date(row.updatedAt).toLocaleString()}</button>)}
+            {workspace && <button onClick={()=>void selectFolder("").catch(onError)}>回到未选择目录</button>}</>}
             <button className="choose-server" aria-expanded={servers} onClick={() => setServers(!servers)}>选择服务器 <Icon name="down" size={14} /></button>
             {servers && connections.map(c => <button key={c.id} title={connectionSummary(c)} onClick={() => { onSelect(c.id); setMenu(false); }}>
               <span>{c.name}<small>{connectionSummary(c)} · {pickerStatus(visibleRemoteState(states, c.id))}</small></span>{selected?.id === c.id && <Icon name="check" size={15} />}</button>)}

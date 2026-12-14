@@ -286,10 +286,11 @@ export type DraftOptions = Pick<FirstMessage,"model" | "mode" | "effort">;
 export interface ChatDraft extends ChatTarget {
   imports: string[]; options?: DraftOptions;
   files: { name: string; bytes?: number }[]; revision: string; unavailable?: boolean;
+  retired?:{id:string;updatedAt:number}[];
   others?: { id: string; updatedAt: number }[]; offline?: boolean;
 }
 export interface RetainedWorkspace { id: string; updatedAt: number; imports: number; state: "unused" | "unavailable" | "unregistered" }
-export type FilesTarget = string | { workspace: string } | ChatTarget;
+export type FilesTarget = string | { workspace: string; projectId?:string } | ChatTarget;
 
 export interface SessionAux {
   /** Plugins: official keep warm (shared/plugins.ts). */
@@ -602,6 +603,10 @@ export interface Bridge extends ProjectApi {
   restartService(id: string): Promise<RemoteState>;
   pickWorkspace(): Promise<string | null>;
   showStart(): Promise<void>;
+  retiredCode(owner:string):Promise<{id:string;updatedAt:number}[]>;
+  recoverCode(owner:string,id:string):Promise<void>;
+  bindCodeDraft(owner:string,scope:string,dir:string):Promise<"moved"|"empty"|"conflict">;
+  recoverProjectDraft(owner:string,id:string):Promise<void>;
   prepareChat(connectionId: string, projectId?: string, existingId?: string, fresh?: boolean): Promise<ChatDraft>;
   discardChat(target: ChatTarget): Promise<void>;
   detachChat(target: ChatDraft, name: string): Promise<ChatDraft>;

@@ -122,6 +122,8 @@ function ProjectDetails({p,library,start,act,busy,removed,owner,canQuote}:{
   act:(fn:()=>Promise<unknown>)=>Promise<void>;removed:()=>void;
 }) {
   const initial=library.page?.project===p.id?library.page:undefined;
+  const live=useRef(false);
+  useEffect(()=>{live.current=true;return ()=>{live.current=false;};},[]);
   const [tab,setTab]=useState(initial?.tab??"sources");
   const [offset,setOffset]=useState(0);
   const [query,setQuery]=useState("");
@@ -142,6 +144,7 @@ function ProjectDetails({p,library,start,act,busy,removed,owner,canQuote}:{
       void Promise.all([api.projectSources(p.id,offset,n),
         trimmed ? api.projectSearch(p.id,trimmed,30) : undefined]).then(([list, matches])=>{
         if(!active) return;
+        if(offset>0&&offset>=list.total) setOffset(Math.max(0,Math.ceil(list.total/n)-1)*n);
         setListing(list);setResult(matches);setError("");
       }).catch(e=>{if(active){setError(friendly(e));setResult(undefined);setListing(undefined);}});
     },trimmed ? 130:0);
@@ -162,14 +165,16 @@ function ProjectDetails({p,library,start,act,busy,removed,owner,canQuote}:{
     await api.configureProject(p.id,patch);
     if(patch==="remove") removed(); else force(v=>v+1);
   });
-  const choose=(s:Source,part=0)=>{setNotice("");setFocus({id:s.id,version:s.version,part});};
+  const choose=(s:Source,part=0,through?:number)=>{setNotice("");setFocus({id:s.id,version:s.version,part,through});};
   function quote(item:Reading,part:number) {
     void act(async()=>{
       const dialog=document.querySelector(".library[open]");
       const input=document.querySelector('[data-testid="composer-input"]');
-      const {source,passages}=await api.projectRead(p.id,{id:item.source.id,version:item.source.version,part},1);
-      if(!passages.length)throw new Error("此处没有可引用的内容");
-      const fragment="【手动引用 · "+source.name.split("/").pop()+" · "+passages[0].locator+"】\n"+passages[0].text;
+      const limit=focus?.part===part&&focus.through===part+1?2:1;
+      const {source,passages}=await api.projectRead(p.id,{id:item.source.id,version:item.source.version,part},limit);
+      if(!live.current) return;
+      if(passages.length!==limit || passages[0].locator!==passages.at(-1)?.locator)throw new Error("此处没有可引用的内容");
+      const fragment="【手动引用 · "+source.name.split("/").pop()+" · "+passages[0].locator+"】\n"+passages.map(p=>p.text).join("");
       if(!dialog?.isConnected || !input?.isConnected || window.dispatchEvent(new CustomEvent("heyclaude:quote",{detail:fragment,cancelable:true})))
         throw new Error("当前输入框不可用，请先打开对话。");
       library.open(undefined);
@@ -225,7 +230,7 @@ function ProjectDetails({p,library,start,act,busy,removed,owner,canQuote}:{
         <p>版本 {reading.source.version.slice(0,8)} · {when(reading.source.observedAt)} 核验 · {reading.source.reason||"已提取正文"}</p>
         {reading.passages.map(part=><article key={part.part} data-testid="source-passage">
           <div><span>{part.locator}{part.heading?" · "+part.heading:""}</span>
-            {canQuote && <button className="link" onClick={()=>quote(reading,part.part)}>引用到输入框</button>}</div>
+            {canQuote && <button className="link" onClick={()=>quote(reading,part.part)}>{focus.part===part.part&&focus.through===part.part+1?"引用本段和下一段":"引用到输入框"}</button>}</div>
           <pre>{part.text}</pre>
         </article>)}
         <div className="library-buttons">
@@ -234,7 +239,7 @@ function ProjectDetails({p,library,start,act,busy,removed,owner,canQuote}:{
         </div></>}
       </div> : <>
       <div className="library-search"><Icon name="search" size={18}/><input placeholder="在本机搜索项目资料" aria-label="搜索项目资料" maxLength={512} value={query}
-        onChange={e=>{setQuery(e.target.value);setResult(undefined);setOffset(0);}} /></div>
+        onChange={e=>{setQuery(e.target.value);if(e.target.value.trim()!==trimmed)setResult(undefined);setOffset(0);}} /></div>
       <div className="library-results">
         {coverage && (coverage.ignored>0 || coverage.clipped) && <p>已自动跳过 {coverage.ignored} 个位置。{coverage.clipped && "部分目录无法核验或已达扫描上限。"}</p>}
         {trimmed && result && <p>{result.method} · {result.matches.length?"显示 "+result.matches.length+" 条匹配":"未找到可核验的匹配，请尝试换词或检查覆盖范围"}</p>}
@@ -243,7 +248,7 @@ function ProjectDetails({p,library,start,act,busy,removed,owner,canQuote}:{
           const hit="source" in row?row:undefined;
           const s="source" in row?row.source:row;
           return <div className="source-row" key={s.id+":"+(hit?.part??0)}>
-            <button className="source-entry" data-testid="source-entry" disabled={!s.count} onClick={()=>choose(s,hit?.part)}>
+            <button className="source-entry" data-testid="source-entry" disabled={!s.count} onClick={()=>choose(s,hit?.part,hit?.through)}>
               <b>{s.kind.toUpperCase()}</b><span><strong>{s.name}</strong>
               <small>{hit?.locator??labels[s.state]}{s.reason?" · "+s.reason:""}{s.count?" · "+s.count+" 段":""}</small>
               {hit && <span className="source-preview">{hit.text}</span>}</span>

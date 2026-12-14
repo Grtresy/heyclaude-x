@@ -20,6 +20,14 @@ try {
   await change(profile.apiBaseUrl);
   await textIs("原来的代码任务");
   console.log("PASS same ID, distinct endpoints keep separate Code drafts");
+  await lab.app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},lab.code);
+  await page.getByTestId("mode-menu").click();
+  await page.getByTestId("mode-plan").click();
+  await page.getByLabel("工作文件夹",{exact:true}).click();
+  await page.getByText("选择其他文件夹…",{exact:true}).click();
+  await textIs("原来的代码任务");
+  assert.match(await page.getByTestId("mode-menu").innerText(),/计划/);
+  console.log("PASS first Code directory carries unsent text and chosen mode");
 
   await tab("chat");
   await page.getByLabel("对话范围",{exact:true}).waitFor();

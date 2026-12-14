@@ -116,6 +116,15 @@ export class ChatWorkspaces {
     }
     return this.info(row.draftId,skip);
   }
+  retired(active:Set<string>,skip=new Set<string>()) {
+    return this.rows.filter(r=>r.state==="draft" && this.current(r) && r.projectId && !active.has(r.projectId) &&
+      !skip.has(r.draftId)).map(r=>({id:r.draftId,updatedAt:r.updatedAt})).sort((a,b)=>b.updatedAt-a.updatedAt);
+  }
+  releaseProjectDraft(id:string,active:Set<string>,skip=new Set<string>()) {
+    const row=this.draft(id);
+    if(!row.projectId || active.has(row.projectId) || skip.has(id)) throw new Error("无法取回这个项目草稿");
+    this.update(row,{projectId:undefined});
+  }
   touchDraft(id:string) { this.update(this.draft(id),{}); }
   writable(id: string) {
     return this.rows.some(r => r.draftId === id && r.state === "draft" && this.current(r));

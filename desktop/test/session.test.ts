@@ -3537,3 +3537,23 @@ test("issue #93: without a server that takes messages mid-turn, a queued message
     assert.deepEqual(f.session.aux().nextQueue?.map(x => x.text), ["排着"]);
   } finally { await f.cleanup(); }
 });
+
+test("project Code rechecks its root before a queued prompt leaves and returns the unsent draft",async()=>{
+  let occupied=1,valid=true;
+  const queue=new RunQueue(()=>occupied);
+  queue.setLimit(1);
+  const recovered:string[]=[];
+  const f=await fixture({scope:{surface:"code",projectId:"synthetic"},verifyWorkspace:()=>{
+    if(!valid) throw new Error("测试目录已改变");
+  },keepUnsent:text=>{recovered.push(text);}},{blank:true,runQueue:queue});
+  try {
+    f.session.sendUser("应保留的草稿");
+    assert.equal(f.session.queueAhead,0);
+    valid=false;
+    occupied=0;
+    queue.drain();
+    assert.equal(userMessages(f.socket).length,0);
+    assert.deepEqual(recovered,["应保留的草稿"]);
+    assert(!f.session.items.some(i=>i.kind==="user"));
+  } finally {await f.cleanup();}
+});

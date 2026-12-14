@@ -21,8 +21,8 @@ export interface Source {
   size: number;
   count: number;
 }
-export type Citation = Pick<Source,"id" | "version"> & { part: number };
-export type Passage = { part:number; locator:string; text:string; heading?:string };
+export type Citation = Pick<Source,"id" | "version"> & { part: number; through?:number };
+export type Passage = { part:number; through?:number; locator:string; text:string; heading?:string };
 export type Match = Passage & { source:Source };
 export interface Coverage {
   total: number; complete: number; partial: number; skipped: number; failed: number; pending: number;

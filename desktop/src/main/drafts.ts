@@ -52,6 +52,11 @@ export class DraftStore {
     this.removeStrayImages();
   }
 
+  entriesWithPrefix(prefix:string) {
+    return [...this.drafts].filter(([key])=>key.startsWith(prefix))
+      .map(([key,entry])=>({id:key.slice(prefix.length),updatedAt:entry.at})).sort((a,b)=>b.updatedAt-a.updatedAt);
+  }
+
   get(id: string): string {
     return this.drafts.get(id)?.text ?? "";
   }

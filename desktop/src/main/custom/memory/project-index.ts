@@ -304,7 +304,7 @@ export class ProjectIndex {
         if(next) {
           const right=String(next.body).slice(0,96).replace(/[\uD800-\uDBFF]$/u,"");
           const pair=normalize(row.body.slice(-1)+right.slice(0,1));
-          if(pair.length===2 && needle.includes(pair)) hit.text+=right;
+          if(pair.length===2 && needle.includes(pair)) {hit.text+=right;hit.through=row.part+1;}
         }
       }
       if(needle.length<=2 && ![row.rel,hit.text,row.heading??""].some(text=>normalize(text).includes(needle))) continue;

@@ -6,6 +6,10 @@ import type { Bridge, MainEvent } from "../shared/types";
 const call = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
 
 const bridge: Bridge = {
+  retiredCode: (...args) => call("retiredCode", ...args),
+  recoverCode: (...args) => call("recoverCode", ...args),
+  bindCodeDraft: (...args) => call("bindCodeDraft", ...args),
+  recoverProjectDraft: (...args) => call("recoverProjectDraft", ...args),
   projects: (...args) => call("projects", ...args),
   pickProject: (...args) => call("pickProject", ...args),
   createProject: (...args) => call("createProject", ...args),

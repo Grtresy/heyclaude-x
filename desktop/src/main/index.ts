@@ -11,7 +11,7 @@ import { MODEL_ID, EFFORT_LEVELS, PROTOCOL_VERSION } from "../../../src/protocol
 import { PeerDirectory, type PeerSession } from "./session-peers";
 import { randomUUID, createHash } from "node:crypto";
 import { draftScope } from "../shared/types";
-import { ChatWorkspaces, managedRoots, assertExternalSource, type ChatLaunch } from "./custom/chat-workspaces";
+import { ChatWorkspaces, managedRoots, uuid, assertExternalSource, type ChatLaunch } from "./custom/chat-workspaces";
 import { Projects, type ProjectChange } from "./custom/memory/service";
 import { allowed, sourceKind, verifyRoot } from "./custom/memory/paths";
 import type { AccessLevel, Citation, Format } from "../shared/projects";
@@ -278,7 +278,10 @@ function followDraft(session: LiveSession) {
   draftIds.set(session, session.meta.id);
 }
 /** The draft key for an ID the window knows: a live session's current ID (matching its old or local ID too). */
+const projectDraftPrefix=(scope:string)=>"project-code:"+createHash("sha256").update(scope).digest("hex")+":";
 function draftKey(id: string, owner = selectedId): string {
+  if(id.startsWith("code:[") && id.at(-37)===":" && uuid(id.slice(-36)))
+    return projectDraftPrefix(id.slice(5,-37))+id.slice(-36);
   if (id.startsWith("code:[")) return "code:" + createHash("sha256").update(id).digest("hex");
   const running = inSpace(owner).find((s) => s.meta.id === id || s.meta.localId === id || draftIds.get(s) === id);
   return running ? running.meta.id : id;
@@ -658,6 +661,11 @@ function updatePowerBlock() {
 
 function validateSessionWorkspace(workspace: string, scope?: ConversationScope, owner = selectedId) {
   if (scope?.surface === "chat") return chats(owner).validate(workspace, scope);
+  if(scope?.projectId) {
+    const project=projectService().catalog.get(scope.projectId,true);
+    if(project.root!==workspace) throw new Error("项目工作目录已改变");
+    verifyRoot(project);
+  }
   validateWorkspace(workspace);
 }
 function validateWorkspace(workspace: string, settings = store.getSettings()): void {
@@ -674,6 +682,8 @@ const peers = new PeerDirectory({
   open: (owner, workspace, peerOptions, signal, source) => {
     const scope: ConversationScope | undefined = source.meta.surface === "chat" ? {
       surface:"chat", workspaceId:source.meta.workspaceId, projectId:source.meta.projectId, conversationKey:randomUUID(), memoryOff:true,
+    } : source.meta.projectId && source.meta.workspace===workspace ? {
+      surface:"code",projectId:source.meta.projectId,conversationKey:randomUUID(),memoryOff:true,
     } : undefined;
     return openInteractive(workspace, connectionById(owner), { scope, peerOptions, signal });
   },
@@ -751,6 +761,17 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
   const session: LiveSession = new LiveSession(
     {
       scope,
+      keepUnsent:(text,images)=>{
+        const key=projectDraftPrefix(draftScope(profile))+randomUUID();
+        local.drafts.set(key,text);
+        local.drafts.setImages(key,images);
+        local.drafts.flush();
+        emit({type:"link_notice",message:"本轮未发送。可从新 Code 的工作文件夹菜单取回。"});
+      },
+      verifyWorkspace:()=> {
+        const bound=resume?.meta??scope;
+        if(bound?.projectId || bound?.surface==="chat") validateSessionWorkspace(workspace,bound,profile.id);
+      },
       promptSuggestions: () => store.getSettings().promptSuggestions === true,
       localUi: () => { const now = store.getSettings(); return { enabled: now.localUi === true, autoVerify: now.localUiAutoVerify !== false }; },
       serverUrl: connection.getUrl, serverIdentity: connection.identity, connectionId: profile.id, connectionName: profile.name, authMode: profile.authMode,
@@ -1316,7 +1337,7 @@ function filesFor(target: unknown): WorkspaceFiles {
   if (typeof target === "object" && target !== null && "workspace" in target) {
     const workspace = (target as { workspace: unknown }).workspace;
     if (typeof workspace !== "string" || !path.isAbsolute(workspace)) throw new Error("工作文件夹无效");
-    validateWorkspace(workspace);
+    validateSessionWorkspace(workspace,{surface:"code",projectId:(target as {projectId?:string}).projectId});
     let files = startFolders.get(workspace);
     if (!files) {
       if (startFolders.size >= 8) startFolders.clear();
@@ -1754,15 +1775,53 @@ if (primaryInstance) app.whenReady().then(async () => {
     return r.filePaths[0];
   });
   handle("showStart", () => resetView());
+  const pendingChatIds=()=>new Set([...pendingStarts.values()].flatMap(p => p.chat ? [p.chat.draftId] : []));
+  const activeProjectIds=()=>new Set(projectService().catalog.list().map(p=>p.id));
+  function retiredCode(owner:string) {
+    checkOrigin(owner);
+    const prefix=projectDraftPrefix(draftScope(connectionById(owner)));
+    const active=activeProjectIds();
+    return space(owner).drafts.entriesWithPrefix(prefix).filter(row=>uuid(row.id)&&!active.has(row.id));
+  }
+  handle("retiredCode",retiredCode);
+  handle("recoverCode",(owner:string,id:string)=>{
+    if(!retiredCode(owner).some(row=>row.id===id)) throw new Error("无法取回这份草稿");
+    const scope=draftScope(connectionById(owner)),drafts=space(owner).drafts;
+    const key=draftKey("code:"+scope,owner);
+    if(drafts.get(key) || drafts.getImages(key).length) throw new Error("未选目录下还有草稿，请先保留到其他目录。");
+    drafts.rename(projectDraftPrefix(scope)+id,key);
+    drafts.flush();
+  });
+  handle("bindCodeDraft",(owner:string,scope:string,dir:string)=>{
+    checkOrigin(owner);
+    if(scope!==draftScope(connectionById(owner))) throw new Error("连接已变化");
+    validateWorkspace(dir);
+    const from=draftKey("code:"+scope,owner),to=draftKey("code:"+scope+":"+JSON.stringify(dir),owner);
+    const drafts=space(owner).drafts;
+    if(!drafts.get(from)&&!drafts.getImages(from).length) return "empty";
+    if(drafts.get(to)||drafts.getImages(to).length) return "conflict";
+    drafts.rename(from,to);
+    drafts.flush();
+    return "moved";
+  });
+  handle("recoverProjectDraft",(owner:string,id:string)=>{
+    checkOrigin(owner);
+    chats(owner).releaseProjectDraft(id,activeProjectIds(),pendingChatIds());
+    resetView({connectionId:owner,draftId:id});
+  });
   function prepareChat(owner:string, projectId?:string, existingId?:string, fresh?:boolean) {
     if (!selectedId || owner !== selectedId) throw new Error("当前服务器已切换");
     connectionById(owner);
     if(projectId!==undefined && !existingId) projectService().catalog.get(projectId,true);
-    const skip = new Set([...pendingStarts.values()].flatMap(p => p.chat ? [p.chat.draftId] : []));
+    const skip=pendingChatIds();
     if (existingId && skip.has(existingId)) throw new Error("请从侧栏打开未完成的消息");
     if (existingId) chats(owner).touchDraft(existingId);
     const draft = existingId ? chats(owner).info(existingId,skip) : chats(owner).prepare(projectId,skip,fresh);
     if (draft.projectId!==projectId) throw new Error("草稿与项目不匹配，请重新打开");
+    if(!projectId && projects) {
+      try {draft.retired=chats(owner).retired(activeProjectIds(),skip);}
+      catch { /* The ordinary Chat remains usable while the catalog is damaged. */ }
+    }
     const offline = space(UNASSIGNED).drafts;
     draft.offline = !!offline.get("offline-chat") || !!offline.getImages("offline-chat").length;
     return draft;
@@ -1794,6 +1853,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (!first || !target?.revision) throw new Error("请先检查草稿和附件");
     return fromChat(target).launch(target.draftId, requestId, launch => {
       if (memoryOff === true) launch.scope.memoryOff = true;
+      if (launch.scope.projectId) projectService().catalog.get(launch.scope.projectId,true);
       if (target.projectId!==launch.scope.projectId) throw new Error("草稿与项目不匹配");
       return startInteractive(launch.workspace,target.connectionId,first,{
         target:{draftId:target.draftId,connectionId:target.connectionId,projectId:launch.scope.projectId},launch});

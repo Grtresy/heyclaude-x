@@ -54,6 +54,8 @@ interface FirstDispatch {
 }
 export interface SessionConfig {
   scope?: import("../shared/types").ConversationScope;
+  verifyWorkspace?:()=>void;
+  keepUnsent?:(text:string,images:Uint8Array[])=>void;
   promptSuggestions?: () => boolean;
   /**
    * Local UI (设置 → 权限与文件): whether Claude gets the preview and window capture tools at all, and whether it checks
@@ -937,6 +939,7 @@ export class LiveSession {
    * Code reads it when it is ready. Background events still wait for an idle agent.
    */
   private sendPrompt(text: string, options: { continued?: boolean; images?: UserImageBlock[]; dispatch?: FirstDispatch } = {}) {
+    this.cfg.verifyWorkspace?.();
     const append = this.canAppend;
     if (this.status !== "ready" && !append) throw new Error(this.status === "busy" ? "上一轮还没结束" : "还没连上服务器");
     this.keepWarmState?.active();
@@ -984,7 +987,7 @@ export class LiveSession {
       if (this.serverMessageIds) this.sentMessages.set(id, message);
       if (this.transmit(message) && !append) this.setStatus("busy");
       this.save(true);
-    }, { item, managed:!!options.dispatch, display: () => { options.dispatch?.waiting(); display(); }, cancel: closing => {
+    }, { item, images, managed:!!options.dispatch, display: () => { options.dispatch?.waiting(); display(); }, cancel: closing => {
       if (firstTitle && this.meta.title === firstTitle && !this.meta.titleByUser) this.meta.title = "新会话";
       return options.dispatch?.cancelled(closing);
     } });
@@ -992,18 +995,29 @@ export class LiveSession {
 
   /** 所有本机发起的新一轮在这里准入；追加沿用本轮。等候期间只保留本机回调。 */
   private admit(append: boolean, start: () => void, pending: {
-    managed?:boolean; item?: UserItem; original?: UserItem; display?: () => void; cancel?: (closing: boolean) => Uint8Array[] | void;
+    managed?:boolean; item?: UserItem; images?:UserImageBlock[]; original?: UserItem; display?: () => void; cancel?: (closing: boolean) => Uint8Array[] | void;
   } = {}) {
     const queue = this.services.runQueue;
     if (!queue) { start(); return; }
     queue.request(this, append, deferred => {
       if (deferred) this.waiting = undefined;
-      try { start(); }
+      try { this.cfg.verifyWorkspace?.(); start(); }
       catch (error) {
         if (!deferred) throw error;
         if (pending.managed && pending.item) {
           this.rollbackFirst(pending.item,pending.cancel,false);
           return;
+        }
+        if (pending.original) this.push(pending.original);
+        else if (pending.item) {
+          const index=this.items.indexOf(pending.item);
+          if(index>=0) this.items.splice(index,1);
+          this.sentMessages.delete(pending.item.id);
+          if(this.cfg.keepUnsent && this.meta.projectId && this.meta.surface==="code") {
+            try {this.cfg.keepUnsent(pending.item.text,(pending.images??[]).map(i=>Buffer.from(i.data,"base64")));}
+            catch(e){ this.emit.saveFailed?.(e); }
+            this.emit.queueCancelled?.();
+          } else this.emit.queueCancelled?.({text:pending.item.text});
         }
         this.push({ kind: "notice", id: randomUUID(), message: "没能启动这一轮：" + String(error) });
         this.save();
@@ -1101,6 +1115,7 @@ export class LiveSession {
    * instead of running it twice). cancelled: send its text again as a new message.
    */
   resend(id: string) {
+    this.cfg.verifyWorkspace?.();
     const item = this.userItem(id);
     if (!item) return;
     // Issue #21: image bytes are kept only in the wire copy of a message still waiting for confirmation.
@@ -2223,7 +2238,7 @@ export class LiveSession {
     const item: ToolItem = existing ?? { kind: "tool", id, parentId, name, input, status: "pending" };
     const fileEdit = editsFile(name);
     let filePath: string | undefined;
-    try { filePath = this.preflightTool(name, input); }
+    try { this.cfg.verifyWorkspace?.(); filePath = this.preflightTool(name, input); }
     catch (error) {
       const text = String((error as Error).message);
       if (!existing) this.push(item);
@@ -2294,6 +2309,7 @@ export class LiveSession {
     if (this.markWithdrawn(item)) return;
     if (verdict.ok) {
       try {
+        this.cfg.verifyWorkspace?.();
         if (filePath !== this.preflightTool(name, input)) throw new Error("文件路径在审批期间发生变化，请重新发起请求。");
       } catch (error) {
         const message = String((error as Error).message);

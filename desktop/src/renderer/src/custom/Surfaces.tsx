@@ -20,8 +20,9 @@ export function SurfaceSwitch({ project, surface, onChange, nav, waiting, onWait
 }
 
 export type LoadDraft = (id?:string, fresh?:boolean) => Promise<void>;
-export function StartScope({ surface, owner, projectId, existingId, onError, children, newDraft }: {
+export function StartScope({ remembered, onSelectDraft, surface, owner, projectId, existingId, onError, children, newDraft }: {
   surface: Surface; owner?: string; projectId?: string; existingId?: string; onError: (error: unknown) => void;
+  remembered?:string; onSelectDraft?:(id:string)=>void;
   newDraft: RefObject<(() => void) | null>; children: (load: LoadDraft, chat?: ChatDraft) => ReactNode;
 }) {
   const [draft, setDraft] = useState<ChatDraft>();
@@ -30,7 +31,7 @@ export function StartScope({ surface, owner, projectId, existingId, onError, chi
     if (!owner || surface !== "chat") return;
     const serial = ++latest.current;
     const next = await api.prepareChat(owner,projectId,id,fresh);
-    if (serial === latest.current) setDraft(next);
+    if (serial === latest.current) { setDraft(next); onSelectDraft?.(next.draftId); }
   }
   useEffect(() => {
     if (surface !== "chat" || !draft) return;
@@ -40,13 +41,20 @@ export function StartScope({ surface, owner, projectId, existingId, onError, chi
     };
     return () => { newDraft.current = null; };
   }, [draft,owner,surface,newDraft]);
+  const initial=useRef(remembered);
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
   useEffect(() => {
     if (surface !== "chat" || !owner) return;
     let current = true;
     setFailed(false);
-    void api.prepareChat(owner, projectId, existingId).then(next => { if (current) setDraft(next); })
+    void api.prepareChat(owner, projectId, existingId??initial.current).catch(error=>{
+      if(!current || existingId || !initial.current) throw error;
+      initial.current=undefined;
+      return api.prepareChat(owner,projectId);
+    }).then(next => {
+      if (current) {setDraft(next);onSelectDraft?.(next.draftId);}
+    })
       .catch(error => { if (current) { setFailed(true); onError(error); } });
     return () => { current = false; latest.current++; };
   }, [owner, surface, projectId, existingId, attempt, onError]);
