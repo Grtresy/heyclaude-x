@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { indexPermission } from "../src/main/custom/memory/catalog";
 import { projectLab } from "./fixtures/project-lab";
 import { checkFile, inventory, readSource } from "../src/main/custom/memory/paths";
 
@@ -160,4 +161,24 @@ test("Linux fixtures avoid excluded scratch roots without relaxing product check
   assert.equal(projectTemp("/tmp/sub","linux",""),process.cwd());
   assert.equal(projectTemp("/home/test/scratch","linux","/runner"),"/home/test/scratch");
   assert.equal(projectTemp("/private/tmp","darwin","/runner"),"/private/tmp");
+});
+
+test("worker reads only the checked current registration, including after lost stop or stale restore",t=>{
+  const {catalog,scope,add,b}=projectLab(t);
+  const check=indexPermission(catalog.home,scope);
+  const json=path.join(catalog.home,"catalog.json");
+  const old=readFileSync(json);
+  check();
+  add(b);
+  catalog.setRanking(scope.id,true);
+  check();
+  assert.throws(indexPermission(catalog.home,{...scope,excluded:["new.md"]}));
+  catalog.configure(scope.id,{enabled:false});
+  assert.throws(check);
+  const next=catalog.configure(scope.id,{enabled:true});
+  assert.throws(check);
+  indexPermission(catalog.home,next)();
+  writeFileSync(json,old);
+  assert.throws(check);
+  assert.deepEqual(readFileSync(json),old);
 });

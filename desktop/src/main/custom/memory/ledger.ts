@@ -21,6 +21,27 @@ function read(file:string,maxBytes=defaultLimit) {
   return readFileSync(file,"utf8");
 }
 
+function checkpointPath(home:string,name:string) {
+  const parent=path.dirname(home);
+  const root=path.basename(parent)==="servers"?path.dirname(parent):parent;
+  return path.join(root,".memory-checkpoints",sha(JSON.stringify([path.basename(home),name])));
+}
+
+/** Worker-side check only. Never create files, migrate old data, or modify permissions. */
+export function readCheckpointed(home:string,name:string,maxBytes:number) {
+  const file=path.join(home,name+".json");
+  const checkpoint=checkpointPath(home,name);
+  for (const dir of [home,path.dirname(checkpoint)]) {
+    const st=lstatSync(dir);
+    if(!st.isDirectory() || (process.getuid && st.uid!==process.getuid()))throw damaged();
+  }
+  const raw=read(file,maxBytes);
+  if(raw===undefined || read(file+".blocked")!==undefined)throw damaged();
+  const digest=sha(raw);
+  if(read(file+".head")!==digest || read(checkpoint)!==digest)throw damaged();
+  return raw;
+}
+
 /** Single main-process writer. A partial publish or stale restore may never enable reads implicitly. */
 export class Ledger<T extends {schema:1;revision:number}> {
   private blocked=false;
@@ -34,11 +55,8 @@ export class Ledger<T extends {schema:1;revision:number}> {
     privateFolder(home);
     this.file=path.join(home,name+".json");
     try {
-      const parent=path.dirname(home);
-      const root=path.basename(parent)==="servers"?path.dirname(parent):parent;
-      const guards=path.join(root,".memory-checkpoints");
-      privateFolder(guards);
-      this.checkpoint=path.join(guards,sha(JSON.stringify([path.basename(home),name])));
+      this.checkpoint=checkpointPath(home,name);
+      privateFolder(path.dirname(this.checkpoint));
       const guard=read(this.checkpoint);
       if(read(this.file+".blocked")!==undefined)throw damaged();
       const raw=read(this.file,this.options.maxBytes),head=read(this.file+".head");

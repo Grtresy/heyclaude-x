@@ -320,7 +320,9 @@ function draftKey(id: string, owner = selectedId): string {
 const sessionConnections = new WeakMap<LiveSession, { id: string; kind: Connection["kind"]; hostUse?: HostUse; url: string; getUrl: () => string }>();
 let openingInteractive = false;
 
-const emit = (e: MainEvent) => win?.webContents.send("heyclaude:event", e);
+const emit = (e: MainEvent) => {
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send("heyclaude:event",e);
+};
 let reviewTimer:NodeJS.Timeout|undefined;
 let screenLocked=false;
 const reviews=new ReviewDesk({

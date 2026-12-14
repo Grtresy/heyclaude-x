@@ -13,7 +13,7 @@ export class Vectors {
   private failedQuery=false;
   private state:SemanticProgress["state"];
   private active:Promise<void>=Promise.resolve();
-  constructor(private db:DatabaseSync,private encode?:Encode,private notify=()=>{}) {
+  constructor(private db:DatabaseSync,private encode?:Encode,private notify=()=>{},private permit?:()=>void) {
     this.state=encode?"pending":"off";
     db.exec("CREATE TABLE IF NOT EXISTS vectors(chunk INTEGER PRIMARY KEY REFERENCES parts(id) ON DELETE CASCADE,model TEXT NOT NULL,value BLOB NOT NULL)");
     if(!encode) db.exec("DELETE FROM vectors");
@@ -52,8 +52,10 @@ export class Vectors {
         for(const row of rows) {
           signal.throwIfAborted();
           const text=(row.heading&&!row.body.startsWith(row.heading)?row.heading.slice(-140)+"\n":"")+row.body;
+          this.permit?.();
           const vec=await encode(text,false,signal);
           signal.throwIfAborted();
+          this.permit?.();
           if(vec.length!==dimension || !vec.every(Number.isFinite)) throw new Error("向量无效");
           insert.run(model,new Uint8Array(vec.buffer,vec.byteOffset,vec.byteLength),row.key,row.part,row.source,row.version);
           last=row.key;

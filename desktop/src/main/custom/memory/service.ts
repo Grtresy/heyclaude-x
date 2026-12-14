@@ -34,12 +34,15 @@ export class Projects {
   }
   private changing=new Set<string>();
   private selections=new Map<string,{root:string;identity:string;expires:number}>();
-  constructor(private fork:(env:NodeJS.ProcessEnv)=>UtilityProcess,private safety:Safety,endpoint:(owner:string)=>string,private changed:(id:string)=>void) {
+  constructor(private fork:(env:NodeJS.ProcessEnv)=>UtilityProcess,private safety:Safety,endpoint:(owner:string)=>string,private notify:(id:string)=>void) {
     this.catalog=new ProjectCatalog(safety,endpoint,undefined,()=>{
       // A broken registry is global. No other project in this process may continue its previous watch.
       this.stop();
       this.changed("");
     });
+  }
+  private changed(id:string) {
+    try { this.notify(id); } catch { /* Window teardown cannot cancel a revocation or stop. */ }
   }
   pick(dir:string) {
     const chosen=this.catalog.inspect(dir);
@@ -100,13 +103,22 @@ export class Projects {
     this.changed("");
     this.terminate(proc);
   }
+  private terminating = new WeakSet<UtilityProcess>();
   private terminate(proc:UtilityProcess) {
     // A very early fork may not have a PID yet. Only this exact utility process may be retried.
-    const kill=()=>{try{return this.worker!==proc || proc.kill();}catch{return false;}};
-    if(kill())return;
+    if (this.terminating.has(proc)) return;
+    this.terminating.add(proc);
+    let timer:NodeJS.Timeout|undefined, delay=500;
+    const kill=()=>{
+      clearTimeout(timer);
+      if (this.worker!==proc) return;
+      try { if (proc.kill()) { proc.off("spawn",kill); return; } } catch { /* retry below */ }
+      timer=setTimeout(kill,delay).unref();
+      delay=Math.min(5000,delay*2);
+    };
     proc.once("spawn",kill);
-    const retry=(left:number)=>setTimeout(()=>{if(!kill() && left>1)retry(left-1);},500).unref();
-    retry(3);
+    proc.once("exit",()=>{clearTimeout(timer);proc.off("spawn",kill);});
+    kill();
   }
   private cancel(project?:string) {
     for(const [id,req] of this.requests) if(!project || req.project===project) {

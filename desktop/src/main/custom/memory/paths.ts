@@ -76,8 +76,9 @@ export function checkFile(scope:Scope,rel:string, expected?:string) {
   return { file, stamp:stamp(st), size:Number(st.size) };
 }
 
-export async function readSource(scope:Scope,entry:Entry, signal?:AbortSignal) {
+export async function readSource(scope:Scope,entry:Entry, signal?:AbortSignal, permit?:()=>void) {
   signal?.throwIfAborted();
+  permit?.();
   const {file,size} = checkFile(scope,entry.rel,entry.stamp);
   if (entry.skip || credentialPathReason(file) || size !== entry.size || size > (["md","txt"].includes(entry.kind) ? MAX_TEXT : MAX_FILE))
     throw new Error("无法读取该资料");
@@ -93,34 +94,39 @@ export async function readSource(scope:Scope,entry:Entry, signal?:AbortSignal) {
     const bytes = Buffer.alloc(size);
     for (let offset=0; offset<size;) {
       signal?.throwIfAborted();
+      permit?.();
       const {bytesRead} = await handle.read(bytes,offset,Math.min(128*1024,size-offset),offset);
       if (!bytesRead) throw new Error("读取不完整");
       offset += bytesRead;
     }
     await validate();
+    permit?.();
     return bytes;
   } finally { await handle.close(); }
 }
 
 export const scanLimits = {entries:50_000, sources:10_000, depth:16};
-export async function inventory(scope:Scope,signal:AbortSignal,limits=scanLimits) {
+export async function inventory(scope:Scope,signal:AbortSignal,limits=scanLimits,permit?:()=>void) {
+  permit?.();
   verifyRoot(scope);
   const entries:Entry[] = [];
   let ignored = 0, seen = 0, clipped = false;
   const visit = async (dir:string, rel:string, depth:number) => {
     signal.throwIfAborted();
+    permit?.();
     if (depth > limits.depth) { clipped = true; return; }
     if (realpathSync.native(dir) !== dir || !lstatSync(dir).isDirectory()) throw new Error("资料目录已变化");
     const handle = await fs.opendir(dir);
     for await (const item of handle) {
       signal.throwIfAborted();
+      if (seen%64===0)permit?.();
       if (++seen > limits.entries || entries.length >= limits.sources) { clipped = true; break; }
       const next = rel ? rel+"/"+item.name : item.name;
       if (!allowed(scope,next) || item.isSymbolicLink()) { ignored++; continue; }
       const target = path.join(dir,item.name);
       if (item.isDirectory()) {
         try { await visit(target,next,depth+1); }
-        catch { signal.throwIfAborted(); clipped = true; }
+        catch { signal.throwIfAborted(); permit?.(); clipped = true; }
         continue;
       }
       const kind = sourceKind(next);
@@ -135,6 +141,7 @@ export async function inventory(scope:Scope,signal:AbortSignal,limits=scanLimits
     }
   };
   if (scope.enabled) await visit(scope.root,"",0);
+  permit?.();
   verifyRoot(scope);
   return { entries, ignored, clipped };
 }

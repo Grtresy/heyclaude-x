@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Ledger } from "./ledger";
+import { Ledger, readCheckpointed } from "./ledger";
 export {privateFolder} from "./ledger";
 import path from "node:path";
 import { formats, type Format, type AccessLevel, type Project } from "../../../shared/projects";
@@ -33,6 +33,20 @@ function validate(data:Registry) {
   }
   return data;
 }
+const registryBytes=8*1024*1024;
+/** A lost control message must not let a worker keep reading a disabled directory. */
+export function indexPermission(home:string,scope:Scope) {
+  return () => {
+    try {
+      const data=validate(JSON.parse(readCheckpointed(home,"catalog",registryBytes)));
+      const p=data.projects.find(q=>q.id===scope.id);
+      if(data.integrity===1 && p?.enabled && p.epoch===scope.epoch && p.identity===scope.identity &&
+        p.root===scope.root && !!p.semantic===!!scope.semantic &&
+        JSON.stringify([p.formats,p.excluded])===JSON.stringify([scope.formats,scope.excluded]))return;
+    } catch { /* interrupted writes and inaccessible registries also stop reads */ }
+    throw new Error("项目已暂停或权限已改变");
+  };
+}
 export interface Authorization {
   projectId:string;
   owner:string;
@@ -59,7 +73,7 @@ export class ProjectCatalog {
     this.home=databaseHome(safety.userData);
     try {
       this.records=new Ledger<Registry>(this.home,"catalog",{schema:1,integrity:1,revision:0,projects:[]},validate,write,{
-        maxBytes:8*1024*1024,
+        maxBytes:registryBytes,
         upgradeUnsigned:data=>{
           if (data.integrity!==undefined) throw new Error(corrupt);
           data.integrity=1;

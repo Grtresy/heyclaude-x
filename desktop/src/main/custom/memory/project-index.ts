@@ -76,7 +76,8 @@ export class ProjectIndex {
   private error?:string;
   private generation=0;
   private readonly vectors:Vectors;
-  constructor(readonly scope:Scope,home:string,private parse:Parse=parseDocument,private notify:()=>void=()=>{},encode?:Encode) {
+  constructor(readonly scope:Scope,home:string,private parse:Parse=parseDocument,private notify:()=>void=()=>{},encode?:Encode,private permit?:()=>void) {
+    permit?.();
     privateFolder(home);
     const name=dbFile(home,scope.id);
     inspectDb(name);
@@ -96,7 +97,7 @@ export class ProjectIndex {
         db.prepare("INSERT INTO meta VALUES (?,?,?)").run(scope.id,scope.epoch,parserVersion);
       });
       const meta=db.prepare("SELECT * FROM meta").get();
-      this.vectors=new Vectors(db,encode,this.notify);
+      this.vectors=new Vectors(db,encode,this.notify,permit);
       if(!meta || meta.project!==scope.id) throw new Error("wrong project");
       if(meta.epoch!==scope.epoch || meta.parser!==parserVersion || !scope.enabled) this.purge();
     } catch {
@@ -128,6 +129,7 @@ export class ProjectIndex {
     this.db.close();
   }
   private assertUsable() {
+    this.permit?.();
     if(this.closed || !this.scope.enabled || !this.ready) throw new Error(this.error ?? "项目正在核对文件，请稍后再试");
     verifyRoot(this.scope);
   }
@@ -227,10 +229,11 @@ export class ProjectIndex {
     }
     const version=sha(JSON.stringify([this.scope.id,entry.rel,entry.stamp,digest,parserVersion]));
     if(entries.length) {
-      const bytes=await readSource(this.scope,entry,signal);
+      const bytes=await readSource(this.scope,entry,signal,this.permit);
       if(digest!==sha(bytes)) throw new Error("文件已变化");
     }
     signal.throwIfAborted();
+    this.permit?.();
     const row=this.row(id);
     if(!row || row.state!=="pending" || row.stamp!==entry.stamp) return;
     checkFile(this.scope,entry.rel,entry.stamp);
@@ -255,8 +258,9 @@ export class ProjectIndex {
     this.error=undefined;
     this.notify();
     try {
-      const snapshot=await inventory(this.scope,signal);
+      const snapshot=await inventory(this.scope,signal,undefined,this.permit);
       signal.throwIfAborted();
+      this.permit?.();
       this.ignored=snapshot.ignored;
       this.clipped=snapshot.clipped;
       const pending=this.reconcile(snapshot.entries,retry);
@@ -266,17 +270,20 @@ export class ProjectIndex {
         await yieldLoop();
         signal.throwIfAborted();
         try {
-          const bytes=await readSource(this.scope,entry,signal);
+          const bytes=await readSource(this.scope,entry,signal,this.permit);
           const digest=sha(bytes);
           const result=await this.parse(bytes,entry.kind,signal);
           signal.throwIfAborted();
+          this.permit?.();
           await this.publish(id,entry,digest,result,signal);
         } catch {
           signal.throwIfAborted();
+          this.permit?.();
           this.db.prepare("UPDATE sources SET state='failed',reason=? WHERE id=? AND state='pending'").run("读取中发生变化或暂时不可用",id);
         }
         this.notify();
       }
+      this.permit?.();
       this.lastScan=Date.now();
       this.vectors.build();
     } catch {
@@ -301,7 +308,7 @@ export class ProjectIndex {
     const refs=[...new Map(citations.map(c=>[c.id+":"+c.version,c])).values()];
     for (const c of refs) {
       const r=this.requireSource(c.id,c.version,folder);
-      const bytes=await readSource(this.scope,r);
+      const bytes=await readSource(this.scope,r,undefined,this.permit);
       if(this.closed || this.generation!==generation || sha(bytes)!==r.digest) throw new Error("来源已改变");
     }
     // The first file could have moved while the last hash was being checked.

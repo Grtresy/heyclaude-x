@@ -5,7 +5,7 @@ import { EmbeddingQueue } from "./embedding-queue";
 import { retrieve } from "./retrieval";
 import { ProjectWatch } from "./watch";
 import { ProjectIndex, clearIndex } from "./project-index";
-import { databaseHome } from "./catalog";
+import { databaseHome, indexPermission } from "./catalog";
 import { projectRoot, type Safety, type Scope } from "./paths";
 import type { Request, Response } from "./rpc";
 
@@ -25,14 +25,35 @@ class Active {
   private stopped=false;
   private lastPing=0;
   private ping?:NodeJS.Timeout;
+  private readonly audit:NodeJS.Timeout;
+  private recheck?:NodeJS.Timeout;
+  readonly permit:()=>void;
   constructor(readonly scope:Scope,safety:Safety) {
+    const home=databaseHome(safety.userData);
+    const check=indexPermission(home,scope);
+    check();
+    this.permit=()=>{
+      try { check(); } catch (error) {
+        // Any failed read stops this operation immediately. An unrelated catalog write
+        // may be between checkpoints, so recheck once before closing the watcher.
+        if(!this.stopped && !this.recheck)this.recheck=setTimeout(()=>{
+          this.recheck=undefined;
+          if(this.stopped || active.get(scope.id)!==this)return;
+          try { check(); } catch { deactivate(scope.id); return; }
+          this.scan();
+        },250);
+        throw error;
+      }
+    };
     const root=projectRoot(scope.root,safety);
     if(root.identity!==scope.identity || !scope.enabled) throw new Error("目录身份已改变");
-    this.index=new ProjectIndex(scope,databaseHome(safety.userData),undefined,()=>{
+    this.index=new ProjectIndex(scope,home,undefined,()=>{
       const now=Date.now();
       if(now-this.lastPing>=200) {this.lastPing=now; reply({changed:scope.id});}
       else if(!this.ping)this.ping=setTimeout(()=>{this.ping=undefined;reply({changed:scope.id});},200);
-    },scope.semantic?encoding(safety):undefined);
+    },scope.semantic?encoding(safety):undefined,this.permit);
+    this.audit=setInterval(()=>{try{this.permit();}catch{/* recheck scheduled */}},1000);
+    this.audit.unref();
     this.watcher=new ProjectWatch(scope,this.index,()=>reply({changed:scope.id}),()=>this.scan());
     this.scan();
   }
@@ -41,29 +62,35 @@ class Active {
   }
   close() {
     this.stopped=true;
+    clearInterval(this.audit);
+    clearTimeout(this.recheck);
     this.watcher.close();
     clearTimeout(this.ping);
     this.index.close();
   }
 }
 const active=new Map<string,Active>();
+function deactivate(id:string) {
+  active.get(id)?.close();
+  active.delete(id);
+  if(encoder && ![...active.values()].some(a=>a.scope.semantic)){encoder.stop();encoder=undefined;}
+}
 async function dispatch(m:Request) {
   const existing=active.get(m.project);
   if(m.method==="stop") {
-    existing?.close();
-    active.delete(m.project);
-    if(encoder && ![...active.values()].some(a=>a.scope.semantic)){encoder.stop();encoder=undefined;}
+    deactivate(m.project);
     if (m.data.action!=="close") clearIndex(m.data.home,m.project);
     return;
   }
   if(m.method==="start") {
-    if(existing?.scope.epoch===m.epoch) return;
+    if(existing?.scope.epoch===m.epoch) return existing.permit();
     existing?.close();
     active.delete(m.project);
     active.set(m.project,new Active(m.data.scope,m.data.safety));
     return;
   }
   if(!existing || existing.scope.epoch!==m.epoch) throw new Error("项目已暂停或权限已改变");
+  existing.permit();
   const db=existing.index;
   switch(m.method) {
     case "refresh":return existing.scan(m.data.retry);

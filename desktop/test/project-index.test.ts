@@ -264,3 +264,25 @@ test("adjoining partial spans never synthesize a shorter ticket number",async t=
   assert(!hit.text.includes("H-01"));
   assert(hit.text.includes("火车"));
 });
+
+test("a worker with a lost stop command cannot publish across revocation",async t=>{
+  const {scope,catalog,file}=projectLab(t);
+  const {indexPermission}=await import("../src/main/custom/memory/catalog");
+  const check=indexPermission(catalog.home,scope);
+  file("stable.txt","synthetic material");
+  const index=new ProjectIndex(scope,catalog.home,async(...args)=>{
+    const result=await parseDocument(...args);
+    catalog.configure(scope.id,{enabled:false});
+    return result;
+  },undefined,undefined,check);
+  t.after(()=>index.close());
+  await assert.rejects(index.scan());
+  file("after.txt","cannot be read by this process");
+  await assert.rejects(index.scan());
+  assert.throws(()=>index.lookup("synthetic"));
+  const db=new DatabaseSync(dbFile(catalog.home,scope.id),{readOnly:true});
+  try{
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM parts").get()!.n,0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sources WHERE rel='after.txt'").get()!.n,0);
+  } finally {db.close();}
+});

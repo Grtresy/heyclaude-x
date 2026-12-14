@@ -26,7 +26,7 @@ class Port extends EventEmitter {
   end(){this.emit("exit",0);}
 }
 
-async function setup(t:TestContext){
+async function setup(t:TestContext,changed:()=>void=()=>{}){
   const {add,b,scope,safety}=projectLab(t);
   const other=add(b);
   const ports:Port[]=[];
@@ -34,7 +34,7 @@ async function setup(t:TestContext){
     const port=new Port();
     ports.push(port);
     return port as unknown as UtilityProcess;
-  },safety,()=>"test",()=>{});
+  },safety,()=>"test",changed);
   t.after(()=>service.stop());
   const a=scope.id,second=other.id;
   await Promise.all([service.refresh(a),service.refresh(second)]);
@@ -107,4 +107,29 @@ test("termination requested during process startup is retried on that worker's s
   assert.equal(first.kills,2);
   first.end();
   assert.equal(ports.length,1);
+});
+
+test("a destroyed renderer cannot interrupt an ordinary pause or a forced retirement",async t=>{
+  const {service,a,b,first}=await setup(t,()=>{throw Error("destroyed");});
+  await service.configure(a,{enabled:false});
+  assert.equal(first.sent.filter(r=>r.method==="stop").length,1);
+  first.failure="throw";
+  await assert.rejects(service.configure(b,{enabled:false}),/尚未确认/);
+  assert.equal(first.kills,1);
+  first.end();
+});
+test("persistent termination failure keeps retrying only that process until exit",async t=>{
+  const {service,b,first,ports}=await setup(t);
+  first.failure="throw";
+  first.kill=()=>{first.kills++;return false;};
+  t.mock.timers.enable({apis:["setTimeout"]});
+  await assert.rejects(service.configure(b,{enabled:false}),/尚未确认/);
+  for(let i=0;i<12;i++)t.mock.timers.tick(5_000);
+  const attempts=first.kills;
+  assert(attempts>6&&attempts<20);
+  first.end();
+  await new Promise(resolve=>setImmediate(resolve));
+  t.mock.timers.tick(60_000);
+  assert.equal(first.kills,attempts);
+  assert.equal(ports[1].kills,0);
 });
