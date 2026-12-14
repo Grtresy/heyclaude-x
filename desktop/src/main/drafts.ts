@@ -146,14 +146,17 @@ export class DraftStore {
 
   openReply(id:string,scope:string,cycle=false) {
     const prefix=scoped(id,scope);
-    const other=[...this.drafts.keys()].find(k=>k.startsWith(prefix)&&!this.pending.has(k));
+    const waiting=[...this.drafts.keys()].filter(k=>k.startsWith(prefix)&&!this.pending.has(k));
     const before=this.drafts.get(id);
-    const recovered=!!other&&(cycle||!before);
-    if(recovered) {
-      this.snapshot(other); // Do not replace a usable draft with an unreadable one.
+    let recovered=false;
+    if(waiting.length && (cycle||!before)) {
+      // Leave an unreadable attachment in its own slot. The next intact draft is still available.
+      const other=waiting.find(k=>{try{this.snapshot(k);return true;}catch{return false;}});
+      if(!other)throw Error("这份草稿图片暂时无法读取，已保留原稿");
       if(before)this.rename(id,prefix+randomUUID());
       this.rename(other,id);
       this.flushChecked();
+      recovered=true;
     }
     const additional=[...this.drafts.keys()].some(k=>k.startsWith(prefix)&&!this.pending.has(k));
     return {...this.snapshot(id),additional,recovered};

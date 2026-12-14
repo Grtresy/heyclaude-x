@@ -347,3 +347,24 @@ test("editor identity follows rename and cancelled Code, never resurrecting a co
     store.flushChecked();
   }
 });
+
+test("an unreadable first attachment does not block a later valid reply or destroy the original",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"drafts.json"),store=new DraftStore({file});
+  store.reserveReply("s","A","first",[Uint8Array.of(2)])(false);
+  const [name]=await readdir(path.join(dir,"draft-images"));
+  const image=path.join(dir,"draft-images",name);
+  const original=await readFile(image);
+  store.reserveReply("s","A","second",[Uint8Array.of(4)])(false);
+  await writeFile(image,"broken");
+  const restored=store.openReply("s","A");
+  assert.equal(restored.text,"second");
+  assert(restored.additional&&restored.recovered);
+  assert.throws(()=>store.openReply("s","A",true),/图片/);
+  assert.equal(store.snapshot("s").text,"second");
+  await writeFile(image,original);
+  const first=store.openReply("s","A",true);
+  assert.equal(first.text,"first");
+  assert.deepEqual(first.images,[Uint8Array.of(2)]);
+});

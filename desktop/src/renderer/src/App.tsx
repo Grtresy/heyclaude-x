@@ -723,8 +723,8 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
         <CacheExpiry view={view} lastTurn={cache.lastTurn} ttl={ttl} price={cache.latestPrice} onNew={onRestart} onError={onError} />
         {draft.additional&&draft.seed&&<div className="draft-files">还有一份待核对的草稿。
           <button className="link" data-testid="cycle-reply" onClick={draft.cycle}>切换草稿</button></div>}
-        {!draft.seed?<DraftLoading draft={draft}/>:<Composer {...draft.seed} ref={composer} view={view} mode={mode}
-          onRecovered={async token=>{await flushDraft();await api.completeRestore(view.meta!.localId!,token);}}
+        {!draft.seed?<DraftLoading draft={draft} session/>:<Composer {...draft.seed} ref={composer} view={view} mode={mode}
+          onRecovered={async token=>{if(!await flushDraft())throw Error("原草稿尚未保存，已保留备份");await api.completeRestore(view.meta!.localId!,token);}}
           onMode={view.live ? onMode : () => {}} onError={onError} files={files} onSend={send}
           onDraftChange={draft.onText} onImagesChange={draft.onImages}
           onQueue={(text, images) => api.queueNext(text, images.length ? images : undefined, view.meta?.localId)}
@@ -742,8 +742,9 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
   </div></TerminalRunner.Provider></ReviewSession.Provider>;
 }
 
-function DraftLoading({draft}:{draft:ReturnType<typeof useDraft>}){
-  return draft.failed?<div role="alert">未能读完整份草稿，原稿已保留。<button className="link" onClick={draft.retry}>重试</button></div>:
+function DraftLoading({draft,session}:{draft:ReturnType<typeof useDraft>;session?:boolean}){
+  return draft.failed?<div role="alert">未能读完整份草稿，原稿已保留。<button className="link" onClick={draft.retry}>重试</button>
+    {session&&<button className="link" data-testid="skip-broken-reply" onClick={draft.cycle}>尝试其他草稿</button>}</div>:
     <div className="muted" role="status">正在读取草稿…</div>;
 }
 

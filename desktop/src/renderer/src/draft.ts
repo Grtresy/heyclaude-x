@@ -20,26 +20,31 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
   const [seed,load]=useState<Seed|undefined>(()=>enabled&&skipRestore?empty:undefined);
   const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const changes=useRef<{text?:string;images?:Uint8Array[]}>({});
-  const inflight=useRef<Promise<boolean>|undefined>(undefined);
+  const inflight=useRef<{patch:typeof changes.current;result:Promise<boolean>}|undefined>(undefined);
   const flush=useCallback(async()=>{
     clearTimeout(timer.current);
     const {key,owner,onError}=target.current;
-    const {text,images}=changes.current;
-    if(text===undefined&&images===undefined)return inflight.current??true;
-    changes.current={};
+    const patch=changes.current;
+    const {text,images}=patch;
+    if(text===undefined&&images===undefined)return true;
+    if(inflight.current?.patch===patch)return inflight.current.result;
+    // Each newer IPC contains every still-unconfirmed field. A failed picture must
+    // survive a newer text-only edit, without rolling back a more recent clear.
     const request=writer.current ? api.writeComposerDraft(key,owner,text,images,writer.current)
       : api.writeComposerDraft(key,owner,text,images);
-    const write=request.then(()=>true,error=>{
-      if(inflight.current===write)changes.current={text,images,...changes.current};
-      onError(error);
+    const write=request.then(()=>{
+      if(changes.current===patch)changes.current={};
+      return true;
+    },error=>{
+      if(inflight.current?.patch===patch)onError(error);
       return false;
-    });
-    inflight.current=write;
+    }).finally(()=>{if(inflight.current?.patch===patch)inflight.current=undefined;});
+    inflight.current={patch,result:write};
     return write;
   },[]);
   const later=useCallback(()=>{clearTimeout(timer.current);timer.current=setTimeout(flush,300);},[flush]);
-  const onText=useCallback((value:string)=>{changes.current.text=value;later();},[later]);
-  const onImages=useCallback((value:Uint8Array[])=>{changes.current.images=value;later();},[later]);
+  const onText=useCallback((value:string)=>{changes.current={...changes.current,text:value};later();},[later]);
+  const onImages=useCallback((value:Uint8Array[])=>{changes.current={...changes.current,images:value};later();},[later]);
   useEffect(()=>{
     if(!enabled){load(undefined);return;}
     let active=true;
@@ -52,11 +57,15 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
       writer.current=token;
       cycling.current=false;
       showOthers(!!additional);
-      if(recovered)target.current.onError(Error("已取回一份草稿，请先核对原会话再发送。"));
-      return composerSeed(text,images);
-    })
-      .then(value=>{if(active)load(value);})
-      .catch(error=>{if(active){setFailed(true);target.current.onError(error);}});
+      return composerSeed(text,images).then(value=>{
+        if(!active)return;
+        setFailed(false);
+        load(value);
+        if(recovered)target.current.onError(Error("已取回一份草稿，请先核对原会话再发送。"));
+      });
+    }).catch(error=>{
+      if(active){cycling.current=false;setFailed(true);target.current.onError(error);}
+    });
     const unsubscribe=api.onEvent?.(e=>{if(e.type==="draft_waiting"&&e.session===target.current.key&&e.owner===owner)showOthers(true);});
     const hidden=()=>{if(document.visibilityState==="hidden")void flush();};
     document.addEventListener("visibilitychange",hidden);
@@ -76,6 +85,7 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
   const cycle=async()=>{
     if(!await flush()||changes.current.text!==undefined||changes.current.images!==undefined||cycling.current)return;
     cycling.current=true;
+    setFailed(false);
     load(undefined);showOthers(false);
     retry(n=>n+1);
   };

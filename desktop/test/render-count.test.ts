@@ -377,3 +377,68 @@ test("the editor waits for the whole draft, including image decoding, before acc
     Object.assign(api,original);
   }
 });
+
+test("the next text save includes an image whose earlier save is not yet confirmed",async()=>{
+  const {useDraft}=await import("../src/renderer/src/draft");
+  const container=document.createElement("div");
+  document.body.appendChild(container);
+  const root=createRoot(container as unknown as Element);
+  const original={...api},image=Uint8Array.of(9,7);
+  const saved:{text?:string;images?:Uint8Array[]}[]=[];
+  let reject!:(error:Error)=>void,draft!:ReturnType<typeof useDraft>;
+  Object.assign(api,{
+    readComposerDraft:async()=>({text:"",images:[]}),
+    writeComposerDraft:async(_id:string,_owner:string,text?:string,images?:Uint8Array[])=>{
+      saved.push({text,images});
+      if(saved.length===1)return new Promise<void>((_,fail)=>reject=fail);
+      if(saved.length===2)reject(Error("image failed"));
+    },
+  });
+  function Probe(){draft=useDraft("session-1","test",()=>{});return null;}
+  try{
+    await React.act(async()=>root.render(React.createElement(Probe)));
+    draft.onImages([image]);
+    const first=draft.flush();
+    draft.onText("latest");
+    assert(await draft.flush());
+    assert(!await first);
+    assert.deepEqual(saved[1],{text:"latest",images:[image]});
+    assert(await draft.flush());
+    assert.equal(saved.length,2,"no stale field re-queued after a later successful write");
+  }finally{
+    await React.act(()=>root.unmount());
+    Object.assign(api,original);
+  }
+});
+
+test("after a broken reply picture the user can still open another reply, with success only after decoding",async()=>{
+  const container=document.createElement("div");
+  document.body.appendChild(container);
+  const root=createRoot(container as unknown as Element);
+  const original={...api},messages:string[]=[];
+  let reads=0;
+  Object.assign(api,{
+    readComposerDraft:async(_id:string,_owner:string,cycle:boolean)=>{
+      reads++;
+      if(reads===1)return {text:"bad",images:[Uint8Array.of(2)],additional:true,recovered:true};
+      if(reads===2&&cycle)throw Error("bad stored picture");
+      return {text:"reachable",images:[],additional:true,recovered:true};
+    },
+    inspectImage:async()=>{throw Error("cannot decode");},
+  });
+  try{
+    const view:SessionView={meta:{...meta,connectionId:"test"},items:transcript(1),status:"ready",live:true,aux:{tasks:[]}};
+    await React.act(async()=>root.render(React.createElement(Conversation,{view,mode:"ask",pane:null,...stable,onError:(e:unknown)=>messages.push(String(e))})));
+    const next=()=>container.querySelector('[data-testid="skip-broken-reply"]') as FakeElement;
+    assert(!messages.some(m=>m.includes("已取回")));
+    assert(next());
+    await React.act(async()=>next().dispatchEvent(new FakeEvent("click")));
+    assert(next());
+    await React.act(async()=>next().dispatchEvent(new FakeEvent("click")));
+    assert.equal(container.querySelector('[data-testid="composer-input"]')!.value,"reachable");
+    assert.equal(messages.filter(m=>m.includes("已取回")).length,1);
+  }finally{
+    await React.act(()=>root.unmount());
+    Object.assign(api,original);
+  }
+});
