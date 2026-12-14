@@ -13,7 +13,7 @@ export type MemoryOptions={
   background:boolean;
 };
 export type MemorySettings=MemoryOptions & {revision:number;projectPreferences:boolean;projectOverview?:boolean};
-export type Support={citation:Citation;name:string;locator:string;quoteHash:string};
+export type Support={citation:Citation;name:string;locator:string;quoteHash:string;lineHash?:string};
 export type Decision={
   id:string;
   kind:"decision"|"external";

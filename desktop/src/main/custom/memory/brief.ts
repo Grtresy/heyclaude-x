@@ -5,6 +5,7 @@ import { projectLabel } from "../../../../../src/project-label";
 import { plain, type Knowledge, type BriefRecord, type BriefScope } from "./knowledge";
 import type { Projects } from "./service";
 import { sha } from "./paths";
+import { lineKey } from "./outline";
 import { normalize } from "./lexical";
 
 // Compare a complete task, including its identifiers, dates and qualifiers. Never use fuzzy similarity.
@@ -27,7 +28,12 @@ export async function projectBrief(db:Store,book:Knowledge,scope:BriefScope,rece
   const automatic:BriefRecord[]=[];
   for(const hit of files.matches) {
     const {source,text,section}=hit;
-    if(recent&&section!=="change"||known.hidden.has(hit.quoteHash)||book.suppressed(project,hit.quoteHash))continue;
+    if(recent&&section!=="change")continue;
+    const key=lineKey(source.id,text);
+    if(known.hidden.has(key)||book.suppressed(project,key)||known.uncertain.has(source.id+":"+section)) {
+      partial=true;
+      continue;
+    }
     if(folder&&!source.name.startsWith(folder+"/"))continue;
     const name=projectLabel(source.name.split("/").at(-1)!,80);
     const title=hit.heading?projectLabel(hit.heading,76):"";
@@ -35,7 +41,7 @@ export async function projectBrief(db:Store,book:Knowledge,scope:BriefScope,rece
     if(!source.version||!plain(text,300)||!plain(name,160)||!plain(locator,192)) {partial=true;continue;}
     const citation={id:source.id,version:source.version,part:hit.part};
     automatic.push({section,item:{kind:"file",excerpt:text,name,locator,version:source.version.slice(0,12)},
-      local:{kind:"file",name,locator,citation,digest:sha(text),observedAt:source.observedAt}});
+      local:{kind:"file",name,locator:hit.locator,citation,digest:sha(text),observedAt:source.observedAt}});
   }
   const records:BriefRecord[]=[];
   if(recent)records.push(...known.records,...automatic);
@@ -43,7 +49,9 @@ export async function projectBrief(db:Store,book:Knowledge,scope:BriefScope,rece
     const other:BriefRecord[]=[];
     for(const section of BRIEF_SECTIONS) {
       const choices=known.records.filter(r=>r.section===section);
-      if(!choices.some(r=>r.item.status==="confirmed"))choices.push(...automatic.filter(r=>r.section===section));
+      for(const row of automatic.filter(r=>r.section===section)) {
+        if(!choices.some(r=>r.item.status==="confirmed"&&task(r)===task(row)))choices.push(row);
+      }
       if(!choices.length)continue;
       const [first,...rest]=choices;
       records.push(first);

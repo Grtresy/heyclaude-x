@@ -345,3 +345,70 @@ test("B4 direct progress statements, no guesses from a question or hypothetical,
   assert.equal(both.filter(r=>r.section==="stage"&&r.item.conflict).length,2);
   assert(both.filter(r=>r.item.status==="proposal").every(r=>!r.item.conflict));
 });
+
+test("B4.3 obsolete, conditional and unconfirmed statements don't become progress even under a heading. Preserve times, names and task codes",async t=>{
+  const {file,index,book,db,full}=active(t);
+  file("甲.md",[
+    "## 已完成","照片授权尚未收到","- 尚未完成核验。","- 我们已经完成设备检查了吗？","已完成：是否寄出？",
+    "## 旧计划（已作废）","下一步：向全校公开照片",
+    "## 下一步","- 周五 15:00 拿到授权","- 张老师：寄出校样","- [ ] B-02：联系印厂",
+  ].join("\n"));
+  file("乙.txt","这是旧模板示例，已撤销：\n已完成：核准发布\n下一步：直接公开受访者照片。");
+  file("会议.txt","我们完成率只有20%。\n团队完成申请后再讨论。");
+  await index.scan();
+  const data=await projectBrief(db,book,full);
+  const rows=data.records.map(r=>r.item.excerpt);
+  assert.deepEqual(rows.sort(),["- 周五 15:00 拿到授权","- 张老师：寄出校样","- [ ] B-02：联系印厂"].sort());
+  assert(data.partial);
+});
+
+test("B4.3 a separate confirmation cannot bring back an old task or hide ongoing work",async t=>{
+  const {file,index,addRecord,book,db,full}=active(t);
+  file("任务.md","已完成：交付访谈稿\n下一步：交付访谈稿\n下一步：核对图注");
+  await index.scan();
+  await addRecord({section:"done",statement:"已收到签证",status:"confirmed"});
+  const rows=(await projectBrief(db,book,full)).records.map(r=>r.item.excerpt);
+  assert(rows.some(r=>r==="已完成：交付访谈稿")&&!rows.some(r=>r==="下一步：交付访谈稿"));
+  assert(rows.includes("下一步：核对图注")&&rows.includes("已收到签证"));
+});
+
+test("B4.3 replacing a line suppresses the retired instruction even after nearby edits, without suppressing its neighbours",async t=>{
+  const {begin,file,index,addRecord,book,db,project,open}=active(t);
+  const lines="已完成：发出邀请函\n下一步：计划提交旧稿\n待定：照片授权\n约束：授权前不发布肖像";
+  file("本周.md",lines);
+  await index.scan();
+  const m=(await db.search(project,"计划提交旧稿")).matches[0];
+  await addRecord({section:"next",status:"confirmed",statement:"计划提交旧稿",citation:{id:m.source.id,version:m.source.version,part:m.part}});
+  const old=(await book.list(project)).records[0];
+  await addRecord({section:"change",status:"confirmed",statement:"只交付新稿",supersedes:old.id});
+  for(const i of [0,1]){
+    if(i){file("本周.md",lines+"\n登记人：乙");await index.scan();}
+    const brief=JSON.stringify((await begin("继续",{},open())!.prepare())!.contextV1.overview);
+    assert(!brief.includes("旧稿")&&brief.includes("只交付新稿")&&brief.includes("授权前不发布肖像"),brief);
+    assert(brief.includes("照片授权")&&brief.includes("发出邀请函"));
+  }
+});
+
+test("B4.3 a new scoped file refreshes a previously empty handoff, unrelated edits never resend it",async t=>{
+  const {begin,file,index,catalog,scope,root,project}=active(t);
+  file("外部/甲.md","当前阶段：秘密");
+  file("公开/乙.md","没有段落");
+  await index.scan();
+  catalog.allow(project,"A","full",grantFolder(scope,path.join(root,"公开")));
+  const ask=async()=>{
+    const j=begin("继续")!,data=(await j.prepare())!.contextV1;
+    j.received();j.end();
+    assert(!JSON.stringify(data).includes("秘密"));
+    return data.overview;
+  };
+  assert.equal((await ask())!.items.length,0);
+  file("公开/丙.md","当前阶段：核对照片。");
+  await index.scan();
+  assert((await ask())?.items.some(r=>r.excerpt.includes("核对照片")));
+  file("外部/甲.md","当前阶段：新的秘密");
+  await index.scan();
+  assert.equal(await ask(),undefined);
+  file("公开/新增.md","待确认：授权材料");
+  await index.scan();
+  assert((await ask())?.items.some(r=>r.excerpt.includes("授权材料")));
+});

@@ -22,7 +22,7 @@ export type EvidenceInput={
   valid:()=>boolean;read:boolean;brief?:boolean;
 };
 export type EvidencePayload={contextV1:ProjectContext;projectReadGrant?:string};
-type Prior={stamp:string;refs:LocalEvidence[];brief:boolean};
+type Prior={stamp:string;refs:LocalEvidence[];briefStamp?:string};
 const progress=/(?:项目(?:概览|背景|进展|进度)|上次的工作|接下来|当前进度|下一步|做到哪|最近(?:的)?变化|(?:project |current )?(?:progress|overview|status)\b|what.?s next|where we left off)/i;
 const obsolete=()=>new Error("本次记忆的范围已变化。消息没有发送，请重新核对。");
 const denied:ToolResult={text:'{"code":"unavailable"}',isError:true};
@@ -57,12 +57,12 @@ export class ConversationEvidence {
     if(this.prior&&this.prior.stamp!==stamp)this.reset();
     const previous=this.prior?.refs??[];
     const allow=!!(input.brief&&auth&&meta.surface==="chat"&&settings.projectOverview);
-    const initial=allow&&(!this.prior?.brief||progress.test(input.text));
-    return new EvidenceJob(this.resources,{...input,brief:allow},auth,revision,history,initial,
+    const previousScope=allow&&!progress.test(input.text)?this.prior?.briefStamp:undefined;
+    return new EvidenceJob(this.resources,{...input,brief:allow},auth,revision,history,previousScope,
       {preferences:prefs,changed:this.changed},previous,(refs,changed,overview)=>{
         const kept=unique([...(changed?[]:this.prior?.refs??[]),...refs.filter(r=>!r.previous)]);
-        const brief=!!(overview||!changed&&this.prior?.brief);
-        this.prior=kept.length||brief?{stamp,brief,refs:kept.slice(-MAX_ACTIVE)}:undefined;
+        const briefStamp=overview??(changed?undefined:this.prior?.briefStamp);
+        this.prior=kept.length||briefStamp?{stamp,briefStamp,refs:kept.slice(-MAX_ACTIVE)}:undefined;
         this.changed=false;
       });
   }
@@ -72,6 +72,7 @@ export class EvidenceJob {
   private turn?:ProjectTurn;
   private stop=new AbortController();
   private historyRevision?:number;
+  private fileStamp?:string;
   private verifyHistory?:()=>boolean;
   private delivered=false;
   private prepared=false;
@@ -84,8 +85,8 @@ export class EvidenceJob {
   private context?:ProjectContext;
   constructor(
     private resources:EvidenceResources,private input:EvidenceInput,private auth:Authorization|undefined,
-    private revision:number,private history:PrivateHistory|undefined,private initialBrief:boolean,private extras:Extras,
-    private previous:LocalEvidence[],private save:(refs:LocalEvidence[],changed:boolean,overview?:boolean)=>void,
+    private revision:number,private history:PrivateHistory|undefined,private previousScope:string|undefined,private extras:Extras,
+    private previous:LocalEvidence[],private save:(refs:LocalEvidence[],changed:boolean,overview?:string)=>void,
   ) {
     this.historyRevision=history?.readRevision(input.meta.projectId);
     if(auth)this.turn=new ProjectTurn(resources.db,{
@@ -152,7 +153,10 @@ export class EvidenceJob {
     this.extras.partial=!!(history?.partial||decisions?.partial);
     this.extras.dependencies=decisions?.dependencies;
     if(auth&&this.input.brief) {
-      if(this.initialBrief||this.extras.changed) {
+      // Only the current subtree contributes to this stamp. Include additions absent from prior citations.
+      this.fileStamp=(await db.list(auth.projectId,0,1,auth.folder?.rel,"*")).stamp;
+      this.verify();
+      if(!this.fileStamp||this.previousScope!==this.fileStamp||this.extras.changed) {
         const page=await projectBrief(db,book,auth);
         this.verify();
         this.extras.overview=page;
@@ -206,7 +210,7 @@ export class EvidenceJob {
   received(){
     if(!this.delivered&&this.context&&this.valid) {
       this.turn?.acknowledge(this.initial);
-      this.save(this.initial,this.replace,!!this.context.overview);
+      this.save(this.initial,this.replace,this.fileStamp);
       this.delivered=true;
     }
   }

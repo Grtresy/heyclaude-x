@@ -8,6 +8,7 @@ import type {
 import type { Citation } from "../../../shared/projects";
 import { uuid } from "../chat-workspaces";
 import type { Authorization } from "./catalog";
+import { lineBasis } from "./outline";
 import { Ledger } from "./ledger";
 import { bigrams, exactAllowed, exactKeys, exactPassage, normalize } from "./lexical";
 import { unsafeText } from "./parse";
@@ -68,6 +69,7 @@ function validate(d:LibraryData) {
       e.kind==="external" && (!e.asOf || e.status!=="proposal" || e.support || e.supersedes) ||
       !Number.isSafeInteger(e.recordedAt) || e.status==="confirmed" && !Number.isSafeInteger(e.confirmedAt) ||
       e.support && (!referenceValid(e.support.citation)|| !digestValid(e.support.quoteHash) ||
+        e.support.lineHash!==undefined&&!digestValid(e.support.lineHash) ||
         typeof e.support.locator!=="string" || typeof e.support.name!=="string"))throw invalid();
     if(e.supersedes) {
       if(ids.get(e.supersedes)!==project || replaced.has(e.supersedes))throw invalid();
@@ -194,13 +196,14 @@ export class Knowledge {
     },true,[project]);
     this.changed(project);
   }
-  private async support(project:string,c:Citation,folder?:string):Promise<Support> {
+  private async support(project:string,c:Citation,folder?:string,data?:DecisionInput):Promise<Support> {
     if(!referenceValid(c))throw invalid();
     const citation={id:c.id,version:c.version,part:c.part};
     const {source,passages}=await this.db.read(project,citation,1,folder);
     const p=passages[0];
     if(!p || p.part!==c.part || source.version!==c.version || source.id!==c.id || unsafeText(p.text))throw changed();
-    return {citation,name:source.name,locator:p.locator,quoteHash:sha(p.text)};
+    const lineHash=data?lineBasis(c.id,p.text,data.section??"decision",data.statement):undefined;
+    return {citation,name:source.name,locator:p.locator,quoteHash:sha(p.text),...(lineHash?{lineHash}:{})};
   }
   private async check(project:string,support:Support,folder?:string) {
     const current=await this.support(project,support.citation,folder);
@@ -216,7 +219,7 @@ export class Knowledge {
       id:randomUUID(),kind:data.kind??"decision",status:data.status,enabled:true,statement:data.statement.trim(),
       section:data.section,aliases:data.aliases&&[...data.aliases],topic:data.topic?.trim()||undefined,asOf:data.asOf||undefined,recordedAt:now,
       confirmedAt:data.status==="confirmed"?now:undefined,supersedes:data.supersedes,
-      support:data.citation!==undefined?await this.support(project,data.citation):undefined,
+      support:data.citation!==undefined?await this.support(project,data.citation,undefined,data):undefined,
     };
   }
 
@@ -276,7 +279,7 @@ export class Knowledge {
               delete r.entry.supersedes;
               r.entry.historyIncomplete=true;
             }
-            for(const digest of new Set([sha(normalize(target.statement)),sha(topicKey(target.statement)),target.support?.quoteHash])) {
+            for(const digest of new Set([sha(normalize(target.statement)),sha(topicKey(target.statement)),target.support?.quoteHash,target.support?.lineHash])) {
               if(digest&&!this.suppressed(project,digest))d.suppressed.push({project,digest});
             }
             break;
@@ -337,7 +340,9 @@ export class Knowledge {
     const eligible=this.ledger.current.data.filter(r=>r.project===project).map(r=>r.entry)
       .filter(d=>!folder||d.support?.name.startsWith(folder+"/"));
     // Retired or disabled source passages must not silently become automatic file suggestions.
-    const hidden=new Set(eligible.filter(d=>!d.enabled||d.status==="superseded").flatMap(d=>d.support?[d.support.quoteHash]:[]));
+    const retired=eligible.filter(d=>!d.enabled||d.status==="superseded");
+    const hidden=new Set(retired.flatMap(d=>d.support?.lineHash?[d.support.lineHash]:[]));
+    const uncertain=new Set(retired.flatMap(d=>d.support&&!d.support.lineHash?[d.support.citation.id+":"+sectionOf(d)]:[]));
     const current=eligible.filter(d=>d.enabled&&d.status!=="superseded");
     const when=(d:Decision)=>d.confirmedAt??d.recordedAt;
     const sorted=current.reverse().sort((a,b)=>
@@ -363,7 +368,7 @@ export class Knowledge {
       if(hasTopic(d)&&unverified.has(topicOf(d)))d.conflict=true;
       return {...supplement(d),section:sectionOf(d),supersedes:d.supersedes,dispute:d.conflict?topicOf(d):undefined};
     });
-    return {records,dependencies,hidden,verify,changed:stale,partial:stale||candidates.length>20};
+    return {records,dependencies,hidden,uncertain,verify,changed:stale,partial:stale||candidates.length>20};
   }
 
   /** A superseded name can locate a current answer, but never grants access to its successor. */
