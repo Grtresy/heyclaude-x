@@ -16,13 +16,20 @@ export const manifest={
   "heldout.json":"4b5c03da3c8071cc2198e10780f87b519d4c9e04279b61af03b926725b90b292",
   "labels.json":"36486d07454e9c0b8e6bde1c81fd333d5ac6f5aeb967cc9eb3caf690127880b5",
 };
+export const auditManifest={
+  "SHA256SUMS":"4b5482c205d50ce928fa30de3b6f1cfa9f81f17e053453967e690e271fa2e2c5",
+  "heldout.json":"9617d2f4b0e01ee37125357d75f323b5fc350c9ef3d48f1ab9384c6e97f89540",
+  "labels.json":"23af8cd6b02f2ba5280113b3c36edb0d6ea7ca3acb63b7e942bb3abfc7f9e2eb",
+};
+export const auditMethods=["oldBasic","oldHybrid","oldHybridTools","basic","vector","hybrid","rerank","basicTools","hybridTools","rerankTools"] as const;
 export function requireValid(value:unknown):asserts value {
   if(!value)throw new Error("Invalid evaluation input or unexpected runtime output");
 }
-export function loadCorpus(directory:string){
+export function loadCorpus(directory:string,audit=false){
+  const pins=audit?auditManifest:manifest;
   const read=(name:keyof typeof manifest)=>{
     const bytes=readFileSync(path.join(directory,name));
-    requireValid(sha(bytes)===manifest[name]);
+    requireValid(sha(bytes)===pins[name]);
     return bytes.toString();
   };
   read("SHA256SUMS");
@@ -42,7 +49,17 @@ export function loadCorpus(directory:string){
   return {...files,labels};
 }
 
-// The corpus has one passage per file. Requiring the actual interval prevents credit for titles or partial snippets.
+/** A synthetic page boundary must never become evidence or be stripped to join two unrelated words. */
+export function syntheticPassages(text:string,kind:string,paginate:boolean){
+  if(kind!=="pdf"||!paginate)return [{part:0,locator:"行 1–"+text.split("\n").length,text}];
+  const pages=text.split("\f").map((text,i)=>({text,locator:"第 "+(i+1)+" 页"})).filter(p=>p.text.trim());
+  requireValid(pages.length);
+  return pages.map((p,part)=>({...p,part}));
+}
+
+export const citationPattern=(audit:boolean)=>audit?/\[ {0,2}(R[1-9]\d*) {0,2}\]/g:/\[(R[1-9]\d*)\]/g;
+
+// The actual interval must be covered by a single unambiguous passage, not just by a title or partial snippet.
 export function covered(anchor:Anchor,delivered:Piece[],sources:Map<string,Source>) {
   const source=sources.get(anchor.sid);
   requireValid(source?.project==="a");

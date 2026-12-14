@@ -1,5 +1,6 @@
 /**
  * E01 local benchmark. Run from desktop/ with an independently sealed set. Only counts go to stdout.
+ * Add --audit to select the paired second set. First-set replays keep the original scoring and instructions.
  * --smoke uses invented public fixtures and a deterministic stand-in. --smoke-mlx tries the real local pipe.
  */
 import {randomUUID} from "node:crypto";
@@ -16,14 +17,20 @@ import {retrieve,type Method} from "../src/main/custom/memory/retrieval";
 import {sha} from "../src/main/custom/memory/paths";
 import {projectModel} from "../src/shared/project-model";
 import {CrossEncoder,rankerSha} from "./fixtures/cross-encoder";
-import {loadCorpus,measure,manifest,parsePlan,requireValid,type Source,type Piece,type Labels,type Question} from "./fixtures/blind";
+import {loadCorpus,measure,manifest,auditManifest,auditMethods,syntheticPassages,citationPattern,parsePlan,requireValid,type Source,type Piece,type Labels,type Question} from "./fixtures/blind";
 import {acceptsContext,assistantContract,assistantInstructions,checkedReply,withReferences} from "../../src/server/project-tools";
 import {validContext,validReadParams,type EvidenceItem,type ProjectTool,type ReadParams} from "../../src/project-context";
 
-type Variant=Method|"bge"|"basic"|"basicTools"|"hybridTools"|"rerankTools";
+type Variant=typeof auditMethods[number]|Method|"bge"|"basic"|"basicTools"|"hybridTools"|"rerankTools";
 const methods:Variant[]=["lexical","basic","vector","fusion","hybrid","rerank","bge","basicTools","hybridTools","rerankTools"];
 const asOf="2031-12-31 23:59:59 +08:00";
-const [flag,destination]=process.argv.slice(2);
+const audit=process.argv.includes("--audit");
+const params=process.argv.slice(2).filter(p=>p!=="--audit");
+const [flag,destination]=params;
+const control=JSON.parse(readFileSync(new URL("./fixtures/control-instructions.json",import.meta.url),"utf8")) as string[];
+const digest=(instructions:string[])=>sha(JSON.stringify({planning,answering,asOf,instructions}));
+const controlSha=digest(control);
+requireValid(controlSha==="446ec564b507caa2c59f65b1577d4258426b5b98dfebc1860e98f15da19a8f50");
 const simulated=flag==="--smoke",smoke=simulated||flag==="--smoke-mlx";
 const language=()=>localLanguage(simulated);
 function example():ReturnType<typeof loadCorpus>{
@@ -38,9 +45,9 @@ function example():ReturnType<typeof loadCorpus>{
     labels:{s:{anchors:[{sid:"x",quote:body,start:0,end:body.length}],primary:false}},
   };
 }
-const parse:Parse=async bytes=>{
+const parse:Parse=async (bytes,kind)=>{
   const text=Buffer.from(bytes).toString("utf8");
-  return {state:"ready",passages:[{part:0,locator:"行 1–"+text.split("\n").length,text}]};
+  return {state:"ready",passages:syntheticPassages(text,kind,audit)};
 };
 type Bank={catalog:ProjectCatalog;all:Map<string,ProjectIndex>;visible:string;names:Map<string,string>};
 async function build(root:string,sources:Source[],opened:ProjectIndex[],enc?:EmbeddingQueue):Promise<Bank>{
@@ -86,11 +93,13 @@ async function build(root:string,sources:Source[],opened:ProjectIndex[],enc?:Emb
 
 const contract=(tools:boolean)=>assistantContract({assistantSurfaceV1:true,userMessageStatus:true,contextV1:true,
   projectReadV1:tools,cancel:true},"chat");
-const system=(tools:boolean)=>assistantInstructions(contract(tools));
-async function assess(bank:Bank,model:ReturnType<typeof language>,cross:CrossEncoder,method:Variant,question:string){
+const candidate=(tools:boolean)=>assistantInstructions(contract(tools));
+const variant=(m:string)=>m==="oldBasic"?"basic":m==="oldHybrid"?"hybrid":m==="oldHybridTools"?"hybridTools":m;
+async function assess(bank:Bank,model:ReturnType<typeof language>,cross:CrossEncoder|undefined,method:Variant,question:string,prefix:number){
   const {names,visible,catalog,all}=bank;
   const canRead=method.endsWith("Tools");
-  const kind=method.replace(/Tools$/,"");
+  const system=(tools:boolean)=>audit&&!method.startsWith("old")?candidate(tools):control[Number(tools)];
+  const kind=variant(method).replace(/Tools$/,"");
   const rank:Method=kind==="basic"?"hybrid":kind==="bge"?"rerank":kind as Method;
   const authorized=catalog.allow(visible,"offline",canRead?"full":"excerpts");
   requireValid(authorized);
@@ -112,7 +121,7 @@ async function assess(bank:Bank,model:ReturnType<typeof language>,cross:CrossEnc
     search:async(id,query,count=10,folder)=>{
       const then=performance.now();
       const result=await retrieve(index(id),query,count,{method:rank,folder});
-      if(kind==="bge")result.matches=await cross.rank(query,result.matches);
+      if(kind==="bge")result.matches=await cross!.rank(query,result.matches);
       const raw=result.matches.map(m=>({sid:source(m.source.id),text:m.text}));
       searches.push({raw,elapsed:Math.round(performance.now()-then),fallback:/超时|不可用/.test(result.method)});
       return result;
@@ -121,6 +130,8 @@ async function assess(bank:Bank,model:ReturnType<typeof language>,cross:CrossEnc
     validate:(id,refs,folder)=>index(id).validate(refs,folder),
   },{authorized,owner:"offline",conversation:randomUUID(),message,valid:()=>true});
   try{
+    // Paired comparisons use the same opaque tag sequence for this repetition, in the isolated harness only.
+    if(audit)turn["prefix"]=prefix;
     const context=await turn.prepare(question);
     requireValid(validContext(context)&&acceptsContext(contract(canRead),{
       type:"user_message",id:message,text:question,contextV1:context,projectReadGrant:canRead?turn.grant:undefined,
@@ -152,10 +163,11 @@ async function assess(bank:Bank,model:ReturnType<typeof language>,cross:CrossEnc
     }
     await turn.revalidate();
     const {text:answer,...responseCost}=await model.generate("answer",system(canRead)+"\n"+answering,{...prompt,tools});
-    const refs=Array.from(answer.matchAll(/\[(R[1-9]\d*)\]/g),m=>m[1]);
+    const refs=Array.from(answer.matchAll(citationPattern(audit)),m=>m[1]);
     const wrongRef=refs.some(r=>!turn.refs.has(r));
     const cited=delivered.filter(p=>refs.includes(p.ref));
     return {method,initial,delivered,cited,answer,wrongRef,searches,planCost,responseCost,prepareMs,
+      ...(audit?{contextSha:sha(JSON.stringify(prompt))}:{}),
       badPlan,rejected,requests,reads,bytes:bytes(context),usage:turn.usage};
   } finally {turn.end();catalog.revoke(visible);}
 }
@@ -171,8 +183,10 @@ function mark(item:Observation,q:Question,label:Labels,sources:Map<string,Source
 
 async function main(){
   const e5=process.env.HC_E5_DIR,bge=process.env.HC_BGE_DIR;
-  requireValid(flag&&e5&&bge);
-  const {sources,queries,labels}=smoke?example():loadCorpus(flag);
+  requireValid(flag&&e5&&(audit||bge)&&params.length===(smoke?1:2));
+  const promptSha=audit?digest([candidate(false),candidate(true)]):controlSha;
+  if(audit)requireValid(promptSha==="46f36b7afeeacb129334478d38e44ac5f0aa53ce3f2e94686f9f09b1c70d24ec");
+  const {sources,queries,labels}=smoke?example():loadCorpus(flag,audit);
   if(!smoke){
     requireValid(destination&&path.isAbsolute(destination));
     mkdirSync(destination,{mode:0o700});
@@ -185,19 +199,25 @@ async function main(){
     const sourcesById=new Map(sources.map(s=>[s.id,s]));
     const basic=await build(path.join(temp,"base"),sources,opened);
     const enhanced=await build(path.join(temp,"semantic"),sources,opened,enc);
-    cross=await CrossEncoder.create(bge);
+    if(!audit)cross=await CrossEncoder.create(bge!);
     console.log("Both profiles indexed, sources",sources.length);
     model=language();
     const log=smoke?"":path.join(destination,"observations.jsonl");
     const entries=(rep:number)=>queries.filter(q=>rep===1||labels[q.id].primary).map(q=>({q,rep}));
     const all=entries(1).concat(entries(2),entries(3));
-    const chosen=flag==="--smoke-mlx"?["rerankTools" as const]:methods;
-    const promptSha=sha(JSON.stringify({planning,answering,asOf,instructions:[system(false),system(true)]}));
+    const chosen=flag==="--smoke-mlx"?["rerankTools" as const]:audit?auditMethods:methods;
     let total=0;
     for(const {q,rep} of all){
+      const prefix=(1000+parseInt(sha(JSON.stringify([q.id,rep])).slice(0,8),16)%999000)*1000;
+      const pairs=new Map<string,string>();
       for(const method of chosen) {
-        const bank=method.startsWith("basic")||method==="lexical"?basic:enhanced;
-        const result=await assess(bank,model,cross,method,q.question);
+        const bank=variant(method).startsWith("basic")||method==="lexical"?basic:enhanced;
+        const result=await assess(bank,model,cross,method,q.question,prefix);
+        if(audit){
+          const key=variant(method);
+          requireValid(result.contextSha&&(!pairs.has(key)||pairs.get(key)===result.contextSha));
+          pairs.set(key,result.contextSha);
+        }
         const row=mark(result,q,labels[q.id],sourcesById,rep);
         if(smoke){
           requireValid(result.answer.length>0&&row.grade.sent.complete);
@@ -207,7 +227,8 @@ async function main(){
         if(total%50===0)console.log("Completed",total,"of",all.length*chosen.length,new Date().toISOString());
       }
     }
-    const meta={total,methods:chosen,startedWith:manifest,e5:projectModel.revision,bge:rankerSha,promptSha,
+    const meta={total,methods:chosen,startedWith:audit?auditManifest:manifest,e5:projectModel.revision,promptSha,
+      ...(audit?{controlSha}:{bge:rankerSha}),
       calls:await model.done()};
     if(!smoke)writeFileSync(path.join(destination,"metadata.json"),JSON.stringify({
       ...meta,observationsSha:sha(readFileSync(log)),

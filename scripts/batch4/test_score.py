@@ -2,7 +2,7 @@
 import random
 import unittest
 
-from score import blinded, compare, decide, measure, score, validate
+from score import AUDIT_REF, PAIRS, blinded, check_pairs, compare, decide, measure, score, validate
 
 
 class ReviewTest(unittest.TestCase):
@@ -31,6 +31,24 @@ class ReviewTest(unittest.TestCase):
         row["grade"]["sent"]["complete"] = False
         with self.assertRaises(ValueError):
             validate(row, self.q, self.label, self.sources)
+
+    def test_audit_spacing_and_pair_checks(self):
+        row = self.row()
+        row["answer"] = "abc [ R1 ]"
+        with self.assertRaises(ValueError):
+            validate(row, self.q, self.label, self.sources)
+        validate(row, self.q, self.label, self.sources, AUDIT_REF)
+        b = blinded(self.q, self.label, [row], self.sources, random.Random(3), AUDIT_REF)
+        self.assertEqual(b["answers"], ["abc [1]"])
+        rows = [dict(row, id="q", rep=1, method=m, contextSha="a"*64) for pair in PAIRS for m in pair]
+        check_pairs(rows)
+        rows[0]["contextSha"] = "b"*64
+        with self.assertRaises(ValueError):
+            check_pairs(rows)
+        rows[0]["contextSha"] = "a"*64
+        rows[1]["initial"] = []
+        with self.assertRaises(ValueError):
+            check_pairs(rows)
 
     def test_merge_identical_spans_only(self):
         rows = [self.row("R2"), self.row("R9"), self.row("R3")]

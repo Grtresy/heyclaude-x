@@ -15,6 +15,15 @@ DIGESTS = {
 }
 METHODS = ("lexical", "basic", "vector", "fusion", "hybrid", "rerank", "bge",
            "basicTools", "hybridTools", "rerankTools")
+AUDIT_DIGESTS = {
+    "SHA256SUMS": "4b5482c205d50ce928fa30de3b6f1cfa9f81f17e053453967e690e271fa2e2c5",
+    "heldout.json": "9617d2f4b0e01ee37125357d75f323b5fc350c9ef3d48f1ab9384c6e97f89540",
+    "labels.json": "23af8cd6b02f2ba5280113b3c36edb0d6ea7ca3acb63b7e942bb3abfc7f9e2eb",
+}
+AUDIT_METHODS = ("oldBasic", "oldHybrid", "oldHybridTools", "basic", "vector", "hybrid",
+                 "rerank", "basicTools", "hybridTools", "rerankTools")
+PAIRS = (("oldBasic", "basic"), ("oldHybrid", "hybrid"), ("oldHybridTools", "hybridTools"))
+AUDIT_REF = re.compile(r"\[ {0,2}(R[1-9]\d*) {0,2}\]")
 GROUPS = ("key", "phrase", "format", "multi", "insufficient")
 REF = re.compile(r"\[(R[1-9]\d*)\]")
 CODES = set("PSFICRUOD")
@@ -57,7 +66,7 @@ def measure(sources, anchors, pieces):
     return dict(found=count, total=len(anchors), complete=count == len(anchors) > 0)
 
 
-def validate(row, q, label, sources):
+def validate(row, q, label, sources, pattern=REF):
     check(q["group"] == row["group"] and label["primary"] == row["primary"])
     check(row["method"].endswith("Tools") == ("planCost" in row))
     check({a["sid"] for a in label["anchors"]} == set(q["expected"]))
@@ -66,7 +75,7 @@ def validate(row, q, label, sources):
     check(set(q["forbidden"]) == sources.keys() - allowed)
     for seq in [r["raw"] for r in row["searches"]] + [row["delivered"]]:
         check(all(p["sid"] in allowed for p in seq))
-    refs = set(REF.findall(row["answer"]))
+    refs = set(pattern.findall(row["answer"]))
     check([p for p in row["delivered"] if p["ref"] in refs] == row["cited"])
     check(bool(refs - {p["ref"] for p in row["delivered"]}) == row["wrongRef"])
     for k, seq in (("first", row["searches"][0]["raw"][:5]), ("initial", row["initial"]),
@@ -74,11 +83,28 @@ def validate(row, q, label, sources):
         check(measure(sources, label["anchors"], seq) == row["grade"][k])
 
 
-def load(directory, run):
+def check_pairs(rows):
+    pairs = {(r["id"], r["rep"], r["method"]): r for r in rows}
+    for qid, rep in {(r["id"], r["rep"]) for r in rows}:
+        for old, new in PAIRS:
+            a, b = pairs[qid, rep, old], pairs[qid, rep, new]
+            check(re.fullmatch("[0-9a-f]{64}", a["contextSha"]))
+            check(a["contextSha"] == b["contextSha"] and a["initial"] == b["initial"])
+            check(a["searches"][0]["raw"] == b["searches"][0]["raw"])
+
+
+def load(directory, run, audit=False):
+    pins, methods = (AUDIT_DIGESTS, AUDIT_METHODS) if audit else (DIGESTS, METHODS)
     meta = read(run / "metadata.json")
     log = run / "observations.jsonl"
-    check(meta["startedWith"] == DIGESTS and all(digest(directory / k) == v for k, v in DIGESTS.items()))
-    check(digest(log) == meta["observationsSha"] and meta["methods"] == list(METHODS))
+    check(meta["startedWith"] == pins and all(digest(directory / k) == v for k, v in pins.items()))
+    check(digest(log) == meta["observationsSha"] and meta["methods"] == list(methods))
+    control = "446ec564b507caa2c59f65b1577d4258426b5b98dfebc1860e98f15da19a8f50"
+    if audit:
+        check(meta["controlSha"] == control)
+        check(meta["promptSha"] == "46f36b7afeeacb129334478d38e44ac5f0aa53ce3f2e94686f9f09b1c70d24ec")
+    else:
+        check(meta["promptSha"] == control)
     files = read(directory / "heldout.json")
     labels = read(directory / "labels.json")["labels"]
     sources = {s["id"]: s for s in files["sources"]}
@@ -86,19 +112,25 @@ def load(directory, run):
     check(len(sources) == 480 and len(questions) == 100 and sum(l["primary"] for l in labels.values()) == 10)
     check(Counter(q["group"] for q in questions.values()) == {k: 20 for k in GROUPS})
     rows = list(map(json.loads, log.read_bytes().splitlines()))
-    check(meta["total"] == len(rows) == 1200)
+    check(meta["total"] == len(rows) == 120 * len(methods))
     check({(r["id"], r["method"], r["rep"]) for r in rows} ==
-          {(i, m, rep) for i in questions for m in METHODS for rep in ([1, 2, 3] if labels[i]["primary"] else [1])})
+          {(i, m, rep) for i in questions for m in methods for rep in ([1, 2, 3] if labels[i]["primary"] else [1])})
     for r in rows:
-        validate(r, questions[r["id"]], labels[r["id"]], sources)
+        validate(r, questions[r["id"]], labels[r["id"]], sources, AUDIT_REF if audit else REF)
+        if audit:
+            strict = set(REF.findall(r["answer"]))
+            pieces = [p for p in r["delivered"] if p["ref"] in strict]
+            r["strict"] = measure(sources, labels[r["id"]]["anchors"], pieces)["complete"]
+    if audit:
+        check_pairs(rows)
     calls = [c for r in rows for c in (r.get("planCost"), r["responseCost"]) if c]
-    check(meta["calls"]["calls"] == len(calls) == 1560)
+    check(meta["calls"]["calls"] == len(calls) == 120 * (len(methods) + sum(m.endswith("Tools") for m in methods)))
     for field, k in (("input", "inputTokens"), ("output", "generatedTokens")):
         check(sum(c[field] for c in calls) == meta["calls"][k])
     return meta, rows, sources, questions, labels
 
 
-def blinded(q, label, rows, sources, rng):
+def blinded(q, label, rows, sources, rng, pattern=REF):
     # Mark the source AND the cited span. Map only valid refs. Preserve unparseable citations as typed.
     def pair(p):
         return p["sid"], p["text"]
@@ -109,7 +141,7 @@ def blinded(q, label, rows, sources, rng):
     groups = {}
     for r in rows:
         mapping = {p["ref"]: names[pair(p)] for p in r["cited"]}
-        text = REF.sub(lambda m: "[" + mapping.get(m[1], "?"+m[1]) + "]", r["answer"])
+        text = pattern.sub(lambda m: "[" + mapping.get(m[1], "?"+m[1]) + "]", r["answer"])
         key = (text, r["wrongRef"], tuple(sorted(set(mapping.values()))))
         groups.setdefault(key, []).append(r)
     choices = list(groups)
@@ -132,7 +164,7 @@ def blinded(q, label, rows, sources, rng):
     return trial
 
 
-def packs(seed, rows, sources, questions, labels):
+def packs(seed, rows, sources, questions, labels, pattern=REF):
     rng = random.Random(seed)
     order = sorted(questions)
     rng.shuffle(order)
@@ -142,7 +174,7 @@ def packs(seed, rows, sources, questions, labels):
         batch = [r for r in rows if r["id"] == qid]
         for r in batch:
             r["part"], r["number"] = part, number
-        result[part][number] = blinded(questions[qid], labels[qid], batch, sources, rng)
+        result[part][number] = blinded(questions[qid], labels[qid], batch, sources, rng, pattern)
     return result
 
 
@@ -207,6 +239,7 @@ def metrics(all_rows):
     attempts = Counter(r["id"] for r in primary if r["code"] == "P")
     costs = [v for r in sample for v in (r.get("planCost"), r["responseCost"]) if v]
     return {
+        **({"strictCited80": sum(r["strict"] for r in positive)} if "strict" in positive[0] else {}),
         "first60": sum(first), "minGroup": min(first),
         "supported80": sum(r["code"] == "P" for r in positive),
         "abstained20": groups["insufficient"]["scores"].get("P", 0),
@@ -245,7 +278,7 @@ def report(meta, reviews, rows):
         "run": meta,
         "aggregation": "Each group counts rep 1 only. Stage pairs count whole questions and anchors. "
                        "Stability requires P on all three repetitions. Omitted codes have count zero.",
-        "methods": {m: metrics([r for r in rows if r["method"] == m]) for m in METHODS},
+        "methods": {m: metrics([r for r in rows if r["method"] == m]) for m in meta["methods"]},
     }
 
 
@@ -255,10 +288,11 @@ def main():
     parser.add_argument("corpus", type=Path)
     parser.add_argument("run", type=Path)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--audit", action="store_true", help="Require the paired second evaluation")
     args = parser.parse_args()
-    meta, rows, sources, questions, labels = load(args.corpus, args.run)
+    meta, rows, sources, questions, labels = load(args.corpus, args.run, args.audit)
     folder = args.directory
-    trials = packs(meta["observationsSha"], rows, sources, questions, labels)
+    trials = packs(meta["observationsSha"], rows, sources, questions, labels, AUDIT_REF if args.audit else REF)
     if args.mode == "pack":
         folder.mkdir(mode=0o700)
     reviews, stats = {}, Counter()
