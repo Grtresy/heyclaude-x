@@ -825,3 +825,52 @@ test("cancelled and revoked reads spend a call but no delivery bytes, and never 
     }
   }
 });
+
+test("each durable next message is released exactly once, kept on close and dropped on a real dispatch",async t=>{
+  const {make}=await setup(t);
+  const actions:string[]=[];
+  const a=make({userMessageIds:true,userImages:true},{reserveNext(text,images){
+    if(text==="超额")throw Error("ENOSPC");
+    if(text===" 图片 ")assert.deepEqual(images,[Buffer.from("test picture")]);
+    return {
+      optOut(){actions.push("off"+text);},edit(){actions.push("edit"+text);return "receipt";},
+      keep(){actions.push("keep"+text);},drop(){actions.push("drop"+text);},
+    };
+  }});
+  a.send();a.received();
+  a.s.queueNext("编辑");
+  assert.throws(()=>a.s.queueNext("超额"),/ENOSPC/);
+  assert.equal(a.s.aux().nextQueue!.length,1);
+  assert.equal(a.s.withdrawNext(a.s.aux().nextQueue![0].id,true)?.recovery,"receipt");
+  a.s.queueNext(" 图片 ",[pixel]);
+  a.s.queueNext("留稿");
+  assert(!a.s.disableMemory().draftFailed);
+  a.done();
+  await settle(()=>prompts(a.socket).length===2);
+  assert.equal(last(a.socket).text," 图片 ");
+  assert.deepEqual(last(a.socket).content,[pixel]);
+  assert(!last(a.socket).contextV1);
+  a.s.invalidateMemory(true);
+  await a.s.close();await a.s.close();
+  assert.deepEqual(actions,["edit编辑","off 图片 ","off留稿","drop 图片 ","keep留稿"]);
+});
+
+test("a failed cleanup cannot leave an explicitly withdrawn message eligible for delivery",async t=>{
+  const {make}=await setup(t);
+  const cleanups:string[]=[];
+  const a=make({userMessageIds:true},{reserveNext:text=>({
+    optOut(){},edit(){return "receipt";},keep(){assert.fail("cancelled entry recovered");},
+    drop(){cleanups.push(text);if(text!=="last")throw Error("EIO");}
+  })});
+  a.send();a.received();
+  a.s.queueNext("a");
+  assert.throws(()=>a.s.withdrawNext(a.s.aux().nextQueue![0].id),/EIO/);
+  assert(!a.s.hasQueuedDrafts);
+  a.s.queueNext("b");a.s.queueNext("last");
+  assert.throws(()=>a.s.clearNext(),/EIO/);
+  assert(!a.s.hasQueuedDrafts);
+  a.done();
+  await a.s.close();
+  assert.deepEqual(cleanups,["a","b","last"]);
+  assert.equal(prompts(a.socket).length,1);
+});

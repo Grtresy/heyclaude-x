@@ -16,7 +16,7 @@ export const DRAFT_MAX_SESSIONS = 200;
 export const DRAFT_MAX_IMAGE_SETS = 20;
 const replyPrefix=(id:string)=>"reply:"+createHash("sha256").update(id).digest("hex")+":";
 const scoped=(id:string,scope:string)=>replyPrefix(id)+createHash("sha256").update(scope).digest("hex")+":";
-const reserved=(key:string)=>key.startsWith("reply:")||key.startsWith("first-code:")||key.startsWith("chat:");
+const reserved=(key:string)=>key.startsWith("reply:")||key.startsWith("first-code:")||key.startsWith("chat:")||key.startsWith("project-code:");
 const IMAGE_FILE = /^[0-9a-f]{32}\.json$/;
 
 export interface DraftStoreOptions {
@@ -137,11 +137,11 @@ export class DraftStore {
   }
 
   /** Reserve only for the original reconnect. No saved entry is ever automatically replayed. */
-  reserveReply(id:string,scope:string,text:string,images:Uint8Array[]) {
+  reserveReply(id:string,scope:string,text:string,images:Uint8Array[],stable=id) {
     if(!id||!scope||text.length>DRAFT_MAX_CHARS||!text.trim()&&!images.length)
       throw Error("请等接续成功后再发送这条消息");
     this.checkRoom(!!images.length);
-    const key=scoped(id,scope)+randomUUID();
+    const key=scoped(stable,scope)+randomUUID();
     this.setImages(id,images);
     this.set(id,text);
     this.rename(id,key);
@@ -159,15 +159,50 @@ export class DraftStore {
     };
   }
 
-  openReply(id:string,scope:string,cycle:boolean|"fresh"=false,welcome=false) {
+  /** Each next-turn item owns a committed draft before the editor may be cleared. */
+  reserveNext(id:string,stable:string,scope:string,text:string,images:Uint8Array[],memoryOff=false) {
+    if(!id||!stable||!scope||!text.trim()&&!images.length)throw Error("需要排队的消息");
+    checkDraftLength(text);
+    this.checkRoom(!!images.length);
+    const key=scoped(stable,scope)+randomUUID();
+    const current=this.drafts.get(id);
+    const same=!!current&&current.text===(text.trim()?text:"")&&this.matchesImages(id,images);
+    if(same)this.rename(id,key);
+    else {
+      this.setImages(key,images);
+      this.set(key,text);
+    }
+    if(memoryOff)this.drafts.get(key)!.memoryOff=true;
+    try {this.flushChecked();}
+    catch(error){
+      if(same)this.rename(key,id);else this.delete(key);
+      throw error;
+    }
+    this.pending.add(key);
+    return {
+      key,
+      // A recovered or edited entry is never deleted by its old queue handle.
+      keep:()=>this.pending.delete(key)&&this.drafts.has(key),
+      drop:()=>{
+        this.pending.delete(key);
+        this.delete(key);
+        this.confirmDeletion();
+      },
+      optOut:()=>{if(this.pending.has(key)&&this.drafts.has(key))this.memoryOff(key,true);},
+    };
+  }
+
+  openReply(id:string,scope:string,cycle:boolean|"fresh"=false,welcome=false,stable?:string) {
     const prefix=scoped(id,scope);
-    const waiting=[...this.drafts.keys()].filter(k=>k.startsWith(prefix)&&!this.pending.has(k));
+    const otherPrefix=stable&&scoped(stable,scope);
+    const available=(k:string)=>(k.startsWith(prefix)||!!otherPrefix&&k.startsWith(otherPrefix))&&!this.pending.has(k);
+    const waiting=[...this.drafts.keys()].filter(available);
     const before=this.drafts.get(id);
     let recovered=false;
     if(cycle==="fresh"){
       // The last image may not even decode. Preserve the exact file and the original scope.
       if(before&&this.hasContent(id)) {
-        const backup=prefix+randomUUID();
+        const backup=(otherPrefix??prefix)+randomUUID();
         this.rename(id,backup);
         try {
           if(before.memoryOff)this.put(id,{text:"",memoryOff:true,at:this.now()});
@@ -181,13 +216,13 @@ export class DraftStore {
       // Leave an unreadable attachment in its own slot. The next intact draft is still available.
       const other=waiting.find(k=>{try{this.snapshot(k);return true;}catch{return false;}});
       if(!other)throw Error("这份草稿图片暂时无法读取，已保留原稿");
-      if(before&&this.hasContent(id))this.rename(id,prefix+randomUUID());
+      if(before&&this.hasContent(id))this.rename(id,(otherPrefix??prefix)+randomUUID());
       this.rename(other,id);
       if(before?.memoryOff)this.drafts.get(id)!.memoryOff=true;
       this.flushChecked();
       recovered=true;
     }
-    const additional=[...this.drafts.keys()].some(k=>k.startsWith(prefix)&&!this.pending.has(k));
+    const additional=[...this.drafts.keys()].some(available);
     return {...this.snapshot(id),additional,recovered,...(this.drafts.get(id)?.memoryOff?{memoryOff:true}:{})};
   }
 

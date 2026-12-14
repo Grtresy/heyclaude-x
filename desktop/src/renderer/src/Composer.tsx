@@ -174,9 +174,9 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
       onError(Error("合并后超过草稿上限，待取回的图文仍单独保留。"));return;
     }
     void prepare((async()=>{
-      const ok=await restoreImages(images,true);
+      const ok=!images.length||await restoreImages(images,true);
       if(!mounted.current)return;
-      if(!ok)throw new Error("图片未能全部放回输入框，图文已单独保留。可在新 Chat 的对话范围或 Code 的工作文件夹菜单取回。");
+      if(!ok)throw new Error("图片未能全部放回输入框。请检查原会话草稿、新 Chat 的对话范围或 Code 的工作文件夹菜单。");
       if(text&&!restoreDraft(text))return;
       await onRecovered?.(recovery);
     })());

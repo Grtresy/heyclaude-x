@@ -853,6 +853,36 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
     recoveries.set(session,pending);
     return token;
   };
+  const reserveNext=(text:string,images:Uint8Array[])=>{
+    const {drafts}=local;
+    const {id,conversationKey,memoryOff}=session.meta;
+    const copy=drafts.reserveNext(id,conversationKey??id,draftScope(profile),text,images,memoryOff);
+    const keep=()=>{
+      if(copy.keep()&&profile.id===selectedId)
+        emit({type:"draft_waiting",owner:profile.id,session:session.meta.id});
+    };
+    return {
+      keep,drop:copy.drop,optOut:copy.optOut,
+      edit:()=>{
+        const token=randomUUID(),expected=images.map(sha);
+        const pending=recoveries.get(session)??new Map<string,()=>void>();
+        if(pending.size>=16)pending.delete(pending.keys().next().value!);
+        pending.set(token,()=>{
+          drafts.flushChecked();
+          if(!drafts.hasContent(copy.key))return;
+          const saved=drafts.snapshot(session.meta.id);
+          if(!saved.text.includes(text)||expected.length&&
+            JSON.stringify(saved.images.slice(-expected.length).map(sha))!==JSON.stringify(expected))
+            throw new Error("未能确认编辑结果，待发消息已保留在原会话草稿中。");
+          copy.drop();
+        });
+        recoveries.set(session,pending);
+        // With no renderer acknowledgement it stays recoverable through the original conversation.
+        copy.keep();
+        return token;
+      },
+    };
+  };
   const scheduler = schedulers.get(profile.id)!;
   if (profile.authMode === "api-key" && !sec.apiKey) throw new Error("还没有设置 API key，请先在设置里填写");
   if ("authStatus" in connection && connection.authStatus !== "logged-in") throw new Error(AUTH_MESSAGE[connection.authStatus]);
@@ -912,6 +942,7 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
       }):undefined,
       keepUnsent:(text,images,uncertain)=>{retainPrompt(text,images,false,uncertain);},
       reserveImages:(text,images)=>retainPrompt(text,images,true),
+      reserveNext,
       verifyWorkspace:()=> {
         const bound=resume?.meta??scope;
         if(bound?.projectId || bound?.surface==="chat") validateSessionWorkspace(workspace,bound,profile.id);
@@ -2312,6 +2343,7 @@ if (primaryInstance) app.whenReady().then(async () => {
       live.delete(running);
     }
     const removed = running?.meta ?? local.transcripts.load(id)?.meta;
+    if(removed?.conversationKey)local.drafts.forgetReplies(removed.conversationKey);
     if(removed?.projectId&&local.id===selectedId)reviews.clear(removed.projectId);
     try {historyBank(local.id).forget({session:id});}
     catch {reportStateWarning("history-"+local.id,"历史记忆清单无法更新，原会话删除后不能再读取。");}
@@ -2401,7 +2433,7 @@ if (primaryInstance) app.whenReady().then(async () => {
       }
     }
     if(owner&&view.meta?.id===key&&view.meta.connectionId===owner) {
-      const value=drafts.openReply(key,draftScope(connectionById(owner)),cycle);
+      const value=drafts.openReply(key,draftScope(connectionById(owner)),cycle,false,view.meta.conversationKey);
       return edit===true?{...value,writer:drafts.edit(key)}:value;
     }
     const code=owner?"code:"+draftScope(connectionById(owner)):undefined;
@@ -2489,7 +2521,7 @@ if (primaryInstance) app.whenReady().then(async () => {
       if(composer===true&&localId&&nextStepId===undefined) {
         const profile=savedProfile(attempt.saved),owner=profile.id,session=attempt.saved.meta.id;
         const scope=draftScope(profile);
-        const finish=space(owner).drafts.reserveReply(session,scope,text,blocks.map(b=>Buffer.from(b.data,"base64")));
+        const finish=space(owner).drafts.reserveReply(session,scope,text,blocks.map(b=>Buffer.from(b.data,"base64")),attempt.saved.meta.conversationKey);
         // Resolve the IPC after durable local admission. The editor can now hold the next draft.
         void attempt.done.then(resumed=>{
           if(currentLive()!==resumed||resumed.meta.id!==session||owner!==selectedId||
@@ -2535,7 +2567,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (typeof text !== "string" || (!text.trim() && !blocks.length)) return;
     const s = queueSession(localId);
     if (sendSideQuestion(s, text, blocks.length)) return;
-    s.queueNext(text.trim(), blocks);
+    s.queueNext(text, blocks);
   });
   handle("withdrawNext", (localId: string, id: string, edit?:boolean) => queueSession(localId).withdrawNext(String(id),edit===true));
   handle("completeRestore",(localId:string,token:string)=>{

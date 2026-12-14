@@ -576,3 +576,69 @@ test("one over-limit edit cannot publish an incomplete character or a different 
   assert.deepEqual(await readFile(file),before);
   assert.deepEqual(new DraftStore({file}).snapshot("chat:a"),{text,images});
 });
+
+test("next replies are durable even before a close callback, scoped to the stable ID and destination",async t=>{
+  const dir=await folder(),file=path.join(dir,"drafts.json");
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const store=new DraftStore({file});
+  const image=Uint8Array.of(5,9);
+  store.update("server","  编辑中  ",[image]);
+  const first=store.reserveNext("server","local","A","  编辑中  ",[image]);
+  first.optOut();
+  const second=store.reserveNext("server","local","A","后来的",[]);
+  assert(!store.openReply("server","A",false,false,"local").additional);
+  assert(!store.hasContent("server"));
+  assert.equal((await readdir(path.join(dir,"draft-images"))).length,1);
+  // Simulate the process dying before the close handler can unpark either item.
+  const again=new DraftStore({file});
+  assert(!again.openReply("renamed","B",false,false,"local").recovered);
+  assert(!again.openReply("renamed","A",false,false,"another").recovered);
+  const recovered=again.openReply("renamed","A",false,false,"local");
+  assert.deepEqual([recovered.text,recovered.images,recovered.memoryOff,recovered.additional],["  编辑中  ",[image],true,true]);
+  const other=again.openReply("renamed","A",true,false,"local");
+  assert.equal(other.text,"后来的");
+  assert(other.additional);
+  again.forgetReplies("local");
+  again.forgetReplies("renamed");
+  again.delete("renamed");
+  again.confirmDeletion();
+  assert(!new DraftStore({file}).openReply("renamed","A",false,false,"local").recovered);
+  assert.notEqual(first.key,second.key);
+});
+
+test("the last editor slot survives pressure from both Code recoveries and queued replies",async t=>{
+  const dir=await folder(),file=path.join(dir,"drafts.json");
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const store=new DraftStore({file});
+  for(let i=0;i<18;i++)store.update("project-code:"+i,"",[Uint8Array.of(i)]);
+  store.update("server","",[Uint8Array.of(18)]);
+  const first=store.reserveNext("server","local","A","",[Uint8Array.of(18)]);
+  store.update("server","仍在编辑",[Uint8Array.of(19)]);
+  assert.throws(()=>store.reserveNext("server","local","A","仍在编辑",[Uint8Array.of(19)]),/先处理/);
+  assert(first.keep());
+  const again=new DraftStore({file});
+  assert.deepEqual(again.snapshot("server"),{text:"仍在编辑",images:[Uint8Array.of(19)]});
+  assert.deepEqual(again.openReply("server","A",true,false,"local").images,[Uint8Array.of(18)]);
+  for(let i=0;i<18;i++)assert.deepEqual(again.getImages("project-code:"+i),[Buffer.from([i])]);
+});
+
+test("next admission rolls the same editor back on a manifest write error",async t=>{
+  const dir=await folder(),file=path.join(dir,"drafts.json");
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  let fail=false;
+  const store=new DraftStore({file,write:(name,data)=>{if(fail)throw Error("EIO");fs.writeFileSync(name,data);}});
+  const image=Uint8Array.of(7);
+  store.update("s","未发",[image]);
+  fail=true;
+  assert.throws(()=>store.reserveNext("s","local","A","未发",[image]),/磁盘/);
+  assert.deepEqual(store.snapshot("s"),{text:"未发",images:[image]});
+  fail=false;
+  store.flushChecked();
+  const again=new DraftStore({file});
+  assert.deepEqual(again.snapshot("s"),store.snapshot("s"));
+  assert(!again.openReply("s","A",false,false,"local").additional);
+  const copy=again.reserveNext("s","local","A","未发",[image]);
+  copy.drop();
+  assert(!copy.keep());
+  assert(!new DraftStore({file}).openReply("s","A",false,false,"local").recovered);
+});

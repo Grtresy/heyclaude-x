@@ -741,7 +741,10 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
           onRecovered={async token=>{if(!await flushDraft())throw Error("原草稿尚未保存，已保留备份");await api.completeRestore(view.meta!.localId!,token);}}
           onMode={view.live ? onMode : () => {}} onError={onError} files={files} onSend={send}
           onDraftChange={draft.onText} onImagesChange={draft.onImages}
-          onQueue={(text, images) => api.queueNext(text, images.length ? images : undefined, view.meta?.localId)}
+          onQueue={async(text, images) => {
+            if(!await flushDraft())throw Error("草稿尚未保存，消息未排队。请检查空间或减少附件。");
+            await api.queueNext(text, images.length ? images : undefined, view.meta?.localId);
+          }}
           onContinue={() => { follow.resume(scroller.current); api.continueTurn().catch(onError); }} />}
       </div> : <div className="readonly-footer"><SessionCost items={view.items} authMode={authMode} cache={cache} /><div className="readonly-bar">{view.archive ? "未归属的历史，仅供查看。" : "这是保存的对话记录。"}
         {view.resumeAvailable && !view.memoryLow && <button className="link" data-testid="continue-session" onClick={() => void api.continueSession(sessionId, view.meta?.connectionId).catch(onError)}>重试接续</button>}

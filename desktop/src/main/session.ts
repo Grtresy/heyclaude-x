@@ -49,6 +49,7 @@ import { isLoopbackHost } from "./preview/net-policy";
 import { fitResult } from "../../../src/client/result-budget";
 import type { ProcessRegistry } from "../../../src/client/process-registry";
 
+type QueueCopy={keep:()=>void;drop:()=>void;edit:()=>string;optOut:()=>void};
 interface FirstDispatch {
   optOut?(): void;
   waiting(): void;
@@ -63,6 +64,7 @@ export interface SessionConfig {
   verifyWorkspace?:()=>void;
   keepUnsent?:(text:string,images:Uint8Array[],uncertain?:boolean)=>void;
   reserveImages?:(text:string,images:Uint8Array[])=>string;
+  reserveNext?:(text:string,images:Uint8Array[])=>QueueCopy;
   promptSuggestions?: () => boolean;
   /**
    * Local UI (设置 → 权限与文件): whether Claude gets the preview and window capture tools at all, and whether it checks
@@ -316,7 +318,7 @@ const MAX_UI_RESULT = 6000;
 const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n) + `\n…（共 ${s.length} 字符，已截断）`);
 
 type PendingPrompt={
-  ticket?:string;desktop?:boolean;managed?:boolean; item?: UserItem; images?:UserImageBlock[]; original?:UserItem;
+  copy?:QueueCopy;ticket?:string;desktop?:boolean;managed?:boolean; item?: UserItem; images?:UserImageBlock[]; original?:UserItem;
   display?:()=>void;optOut?:()=>void;cancel?:(closing:boolean)=>Uint8Array[]|void;
 };
 type Preflight={job:EvidenceJob;pending:PendingPrompt;timer:NodeJS.Timeout};
@@ -897,6 +899,7 @@ export class LiveSession {
     const pending=this.retrieving?.pending??this.waiting;
     let draftFailed=false;
     try { pending?.optOut?.(); } catch { draftFailed=true; }
+    for(const next of this.nextQueue)try {next.copy?.optOut();} catch {draftFailed=true;}
     this.invalidateMemory();
     const saved=this.save();
     this.emit.status(this.status);
@@ -982,7 +985,7 @@ export class LiveSession {
    * While Claude works, a server that queues messages (issue #17) takes this one into the same input stream; Claude
    * Code reads it when it is ready. Background events still wait for an idle agent.
    */
-  private sendPrompt(text: string, options: { beforeDispatch?:()=>void; continued?: boolean; images?: UserImageBlock[]; dispatch?: FirstDispatch; desktop?:boolean;allowMemory?:boolean } = {}) {
+  private sendPrompt(text: string, options: { copy?:QueueCopy;beforeDispatch?:()=>void; continued?: boolean; images?: UserImageBlock[]; dispatch?: FirstDispatch; desktop?:boolean;allowMemory?:boolean } = {}) {
     this.cfg.verifyWorkspace?.();
     const append = this.canAppend;
     if (this.status !== "ready" && !append) throw new Error(this.status === "busy" ? "上一轮还没结束" : "还没连上服务器");
@@ -1009,7 +1012,8 @@ export class LiveSession {
       this.push(item);
     };
     let parked=false;
-    const pending:PendingPrompt={item,images,desktop:options.desktop,managed:!!options.dispatch,optOut:options.dispatch?.optOut,
+    const pending:PendingPrompt={item,images,copy:options.copy,desktop:options.desktop,managed:!!options.dispatch,
+      optOut:options.dispatch?.optOut??options.copy?.optOut,
       display:()=>{if(!parked){options.dispatch?.waiting();parked=true;}display();},
       cancel:closing=>{
         if (firstTitle && this.meta.title === firstTitle && !this.meta.titleByUser) this.meta.title = "新会话";
@@ -1060,7 +1064,12 @@ export class LiveSession {
         const {contextV1,projectReadGrant,...base}=message;
         this.sentMessages.set(id,base);
       }
-      if (this.transmit(message,options.desktop||options.dispatch?images:undefined) && !append) this.setStatus("busy");
+      const sent=this.transmit(message,options.desktop||options.dispatch?images:undefined,options.copy);
+      if(options.copy){
+        try {if(sent)options.copy.drop();else options.copy.keep();}
+        catch(error){this.emit.saveFailed?.(error);}
+      }
+      if(sent&&!append)this.setStatus("busy");
       this.save(true);
     };
     this.admit(append,()=>{
@@ -1134,6 +1143,7 @@ export class LiveSession {
     const {pending}=this.retrieving;
     const item=pending.item!;
     this.releasePreparation();
+    pending.copy?.keep();
     this.memoryChannel.finish(true);
     if(pending.managed)this.rollbackFirst(item,pending.cancel,false);
     else {
@@ -1183,7 +1193,10 @@ export class LiveSession {
           const index=this.items.indexOf(pending.item);
           if(index>=0) this.items.splice(index,1);
           this.sentMessages.delete(pending.item.id);
-          if(this.cfg.keepUnsent && (pending.desktop||this.meta.projectId&&this.meta.surface==="code")) {
+          if(pending.copy) {
+            pending.copy.keep();
+            this.emit.queueCancelled?.();
+          } else if(this.cfg.keepUnsent && (pending.desktop||this.meta.projectId&&this.meta.surface==="code")) {
             try {this.cfg.keepUnsent(pending.item.text,(pending.images??[]).map(i=>Buffer.from(i.data,"base64")));}
             catch(e){ this.emit.saveFailed?.(e); }
             this.emit.queueCancelled?.();
@@ -1227,7 +1240,7 @@ export class LiveSession {
     if (!entry || ticket !== entry.ticket) return;
     if(origin==="mobile"&&entry.desktop&&entry.item?.images?.length)throw new Error("这条消息含电脑上的图片，请在电脑上取回");
     const imageBytes=entry.desktop&&entry.images?.length?entry.images.map(i=>Buffer.from(i.data,"base64")):undefined;
-    const recovery=origin==="desktop"&&imageBytes&&!entry.original&&!entry.managed&&entry.item?
+    let recovery=!entry.copy&&origin==="desktop"&&imageBytes&&!entry.original&&!entry.managed&&entry.item?
       this.cfg.reserveImages?.(entry.item.text,imageBytes):undefined;
     if(!preparing&&!this.services.runQueue?.remove(this))return;
     if(preparing)this.releasePreparation(!leaving&&!closing);
@@ -1248,7 +1261,12 @@ export class LiveSession {
       }
     }
     let kept=false;
-    if(!this.deleting && item&&!entry.original&&entry.desktop&&(leaving||closing&&imageBytes)&&this.cfg.keepUnsent){
+    if(entry.copy){
+      if(this.deleting){
+        try { entry.copy.drop(); }catch(e){this.emit.saveFailed?.(e);}
+      }else if(!leaving&&!closing&&origin==="desktop")recovery=entry.copy.edit();
+      else {entry.copy.keep();kept=true;}
+    }else if(!this.deleting && item&&!entry.original&&entry.desktop&&(leaving||closing&&imageBytes)&&this.cfg.keepUnsent){
       try {this.cfg.keepUnsent(item.text,imageBytes??[]);kept=true;}
       catch(e){this.emit.saveFailed?.(e);}
     }
@@ -1269,7 +1287,7 @@ export class LiveSession {
   private get canAppend() { return this.status === "busy" && this.connected && this.serverQueues; }
 
   /** False when the connection turned out to be gone; the message then waits for a resend. */
-  private transmit(message: UserMessage, originalImages?:UserImageBlock[]): boolean {
+  private transmit(message: UserMessage, originalImages?:UserImageBlock[],copy?:QueueCopy): boolean {
     // The draft is sealed. A synchronous close during send must only reconcile delivery.
     if(this.retrieving&&this.retrieving.pending.item?.id===message.id)this.retrieving=undefined;
     try { send(this.ws, message); return true; }
@@ -1278,7 +1296,7 @@ export class LiveSession {
       if (!this.serverMessageIds) {
         if(!originalImages||!item)throw error;
         item.legacyUnconfirmed=true;
-        try {this.cfg.keepUnsent?.(item.text,originalImages.map(i=>Buffer.from(i.data,"base64")),true);}
+        try {if(!copy)this.cfg.keepUnsent?.(item.text,originalImages.map(i=>Buffer.from(i.data,"base64")),true);}
         catch(e){this.emit.saveFailed?.(e);}
       }
       if (item) this.setDelivery(item, "unconfirmed");
@@ -1520,7 +1538,7 @@ export class LiveSession {
    * first one goes as soon as the turn ends; a turn the user stopped pauses the queue until they continue or clear it.
    * On close, keep remaining user messages as independent local drafts. Never resume the queue automatically.
    */
-  private nextQueue: Array<{ id: string; text: string; images: UserImageBlock[];allowMemory:boolean }> = [];
+  private nextQueue: Array<{ id: string; text: string; images: UserImageBlock[];allowMemory:boolean;copy?:QueueCopy }> = [];
   private nextPaused = false;
 
   queueNext(text: string, images: UserImageBlock[] = []) {
@@ -1528,7 +1546,8 @@ export class LiveSession {
     if (this.status === "closed") throw new Error("会话已关闭");
     if (this.status === "ready" && !this.nextQueue.length && !this.nextPaused) { this.sendPrompt(text, { images,desktop:true }); return; } // nothing to wait for
     if (this.nextQueue.length >= MAX_NEXT_QUEUE) throw new Error(`最多排 ${MAX_NEXT_QUEUE} 条，先撤回或等前面的发出去`);
-    this.nextQueue.push({ id: randomUUID(), text, images,allowMemory:!this.meta.memoryOff&&!!this.cfg.memoryEnabled?.() });
+    const copy=this.cfg.reserveNext?.(text,images.map(i=>Buffer.from(i.data,"base64")));
+    this.nextQueue.push({ id:randomUUID(),text,images,copy,allowMemory:!this.meta.memoryOff&&!!this.cfg.memoryEnabled?.() });
     this.emitAux();
   }
 
@@ -1538,10 +1557,12 @@ export class LiveSession {
     if (index === -1) return undefined;
     const entry=this.nextQueue[index];
     const images=entry.images.map(i=>new Uint8Array(Buffer.from(i.data,"base64")));
-    const recovery=edit&&images.length?this.cfg.reserveImages?.(entry.text,images):undefined;
+    const recovery=edit?(entry.copy?entry.copy.edit():images.length?this.cfg.reserveImages?.(entry.text,images):undefined):undefined;
     this.nextQueue.splice(index,1);
     if (!this.nextQueue.length) this.nextPaused = false;
     this.emitAux();
+    // An on-disk cleanup error must never re-enable a message the user just discarded.
+    if(!edit)entry.copy?.drop();
     return {text:entry.text,images,...(recovery?{recovery}:{})};
   }
 
@@ -1556,7 +1577,7 @@ export class LiveSession {
     if (this.queueAhead !== undefined || this.waiting || this.retrieving) throw new Error("请先等待已提交的消息发出，或将它取消。");
     const [entry] = this.nextQueue.splice(index, 1);
     try {
-      this.sendPrompt(entry.text, { images: entry.images,desktop:true,allowMemory:entry.allowMemory });
+      this.sendPrompt(entry.text, { images:entry.images,desktop:true,allowMemory:entry.allowMemory,copy:entry.copy });
       if (!this.nextQueue.length) this.nextPaused = false;
     }
     catch (error) { this.nextQueue.splice(index, 0, entry); throw error; }
@@ -1564,12 +1585,21 @@ export class LiveSession {
   }
 
   resumeNext() { this.nextPaused = false; this.emitAux(); this.flush(); }
-  clearNext() { this.nextQueue = []; this.nextPaused = false; this.emitAux(); }
+  clearNext() {
+    const removed=this.nextQueue.splice(0);
+    this.nextPaused=false;
+    this.emitAux();
+    let failure:unknown;
+    for(const entry of removed){
+      try {entry.copy?.drop();}catch(error){failure??=error;}
+    }
+    if(failure)throw failure;
+  }
 
   private drainNext(): boolean {
     if (this.status !== "ready" || this.queueAhead !== undefined || this.needsInput || this.nextPaused || !this.nextQueue.length) return false;
     const next = this.nextQueue.shift()!;
-    try { this.sendPrompt(next.text, { images: next.images,desktop:true,allowMemory:next.allowMemory }); }
+    try { this.sendPrompt(next.text, { images:next.images,desktop:true,allowMemory:next.allowMemory,copy:next.copy }); }
     catch (error) {
       this.nextQueue.unshift(next);
       this.nextPaused = true;
@@ -2005,7 +2035,6 @@ export class LiveSession {
   /** Only the explicit delete action opts out of recovering pending input. */
   closeForDeletion() {
     this.deleting = true;
-    this.clearNext();
     return this.close();
   }
 
@@ -2018,7 +2047,11 @@ export class LiveSession {
     const quietForPeers = this.status === "ready" && !this.awaitingUser && !this.hasPendingWork;
     this.cancelQueued(undefined, true);
     for (const entry of this.nextQueue.splice(0)) {
-      try { this.cfg.keepUnsent?.(entry.text,entry.images.map(i=>Buffer.from(i.data,"base64"))); }
+      try {
+        if(entry.copy){
+          if(this.deleting)entry.copy.drop();else entry.copy.keep();
+        }else if(!this.deleting)this.cfg.keepUnsent?.(entry.text,entry.images.map(i=>Buffer.from(i.data,"base64")));
+      }
       catch (error) { this.emit.saveFailed?.(error); }
     }
     this.memoryChannel.finish(true);
