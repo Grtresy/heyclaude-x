@@ -1,6 +1,6 @@
 # 分批实施与验证记录
 
-批次 1–4 的开发之后，见[联调与独立审查](integration.md)、[批次 4 离线实验](lab.md)和[本地试用条件](acceptance.md#本地试用与发布)。以下各批记录按当时状态保留。
+批次 1–4 的开发之后，见[联调与独立审查](integration.md)、[批次 4 离线实验](lab.md)和[本地试用条件](acceptance.md#本地试用与发布)。以下各批记录按当时状态保留。下一步见[项目接续设计和验证](project-brief.md)。
 
 [总体设计](README.md) · [验收依据](acceptance.md) · [版本管理](../fork-workflow.md)
 
