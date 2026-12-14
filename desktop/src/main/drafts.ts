@@ -389,6 +389,20 @@ export class DraftStore {
     for (const name of names) if (IMAGE_FILE.test(name) && !used.has(name)) this.removeImageFile(name);
   }
 
+  moveIntoEmpty(from:string,to:string) {
+    if(!this.hasContent(from))return "empty";
+    if(this.hasContent(to))return "conflict";
+    const empty=this.drafts.get(to);
+    this.rename(from,to);
+    try {this.flushChecked();}
+    catch(error){
+      this.rename(to,from);
+      if(empty)this.drafts.set(to,empty);
+      throw error;
+    }
+    return "moved";
+  }
+
   /** A new session gets its server ID after connecting: move its draft along. */
   rename(from: string, to: string): void {
     if (from === to) return;

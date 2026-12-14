@@ -396,3 +396,24 @@ test("a pre-saved Code follow-up and existing stored side copies keep their opt-
     assert.equal(next.getImages("destination").length,1);
   }
 });
+
+test("an unreadable image-only Code target can never be overwritten as an empty folder",async t=>{
+  const {rename}=await import("node:fs/promises");
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"drafts.json"),store=new DraftStore({file});
+  store.update("folder","",[Uint8Array.of(9)]);
+  store.update("unbound","new");
+  const images=path.join(dir,"draft-images"),[image]=await readdir(images);
+  const original=path.join(images,image);
+  await rename(original,original+".missing");
+  assert.throws(()=>store.snapshot("folder"));
+  assert.equal(store.moveIntoEmpty("unbound","folder"),"conflict");
+  await rename(original+".missing",original);
+  const failing=new DraftStore({file,write(){throw Error("ENOSPC");}});
+  assert.throws(()=>failing.moveIntoEmpty("unbound","other"));
+  assert.equal(failing.get("unbound"),"new");
+  const fresh=new DraftStore({file});
+  assert.deepEqual(fresh.snapshot("folder"),{text:"",images:[Uint8Array.of(9)]});
+  assert.equal(fresh.get("unbound"),"new");
+});

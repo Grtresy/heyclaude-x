@@ -833,7 +833,7 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
       const drafts=local.drafts;
       drafts.flushChecked();
       const saved=drafts.get(key);
-      const before=drafts.getImages(key).map(sha),after=drafts.getImages(session.meta.id).map(sha);
+      const before=drafts.getImages(key,true).map(sha),after=drafts.getImages(session.meta.id,true).map(sha);
       if(sha(saved)!==expected||!drafts.get(session.meta.id).includes(saved)||
         JSON.stringify(before)!==JSON.stringify(digests)||JSON.stringify(after.slice(-digests.length))!==JSON.stringify(digests))
         throw new Error("没有核实取回的图文，请检查保留的独立草稿。");
@@ -2113,9 +2113,8 @@ if (primaryInstance) app.whenReady().then(async () => {
     if(!retiredCode(owner).some(row=>row.id===id)) throw new Error("无法取回这份草稿");
     const scope=draftScope(connectionById(owner)),drafts=space(owner).drafts;
     const key=draftKey("code:"+scope,owner);
-    if(drafts.get(key) || drafts.getImages(key).length) throw new Error("未选目录下还有草稿，请先保留到其他目录。");
-    drafts.rename(projectDraftPrefix(scope)+id,key);
-    drafts.flush();
+    if(drafts.hasContent(key)) throw new Error("未选目录下还有草稿，请先保留到其他目录。");
+    drafts.moveIntoEmpty(projectDraftPrefix(scope)+id,key);
   });
   handle("bindCodeDraft",(owner:string,scope:string,dir:string)=>{
     checkOrigin(owner);
@@ -2123,11 +2122,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     validateWorkspace(dir);
     const from=draftKey("code:"+scope,owner),to=draftKey("code:"+scope+":"+JSON.stringify(dir),owner);
     const drafts=space(owner).drafts;
-    if(!drafts.get(from)&&!drafts.getImages(from).length) return "empty";
-    if(drafts.get(to)||drafts.getImages(to).length) return "conflict";
-    drafts.rename(from,to);
-    drafts.flush();
-    return "moved";
+    return drafts.moveIntoEmpty(from,to);
   });
   handle("recoverProjectDraft",(owner:string,id:string)=>{
     checkOrigin(owner);
@@ -2148,7 +2143,7 @@ if (primaryInstance) app.whenReady().then(async () => {
       catch { /* The ordinary Chat remains usable while the catalog is damaged. */ }
     }
     const offline = space(UNASSIGNED).drafts;
-    draft.offline = !!offline.get("offline-chat") || !!offline.getImages("offline-chat").length;
+    draft.offline = offline.hasContent("offline-chat");
     return draft;
   }
   handle("prepareChat",prepareChat);
@@ -2166,7 +2161,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("importOffline",(target:ChatTarget) => {
     fromChat(target).info(target.draftId);
     const store = space(UNASSIGNED).drafts;
-    const text = store.get("offline-chat"), images = store.getImages("offline-chat").map(buf => new Uint8Array(buf));
+    const {text,images}=store.snapshot("offline-chat");
     return { text,images };
   });
   handle("discardChat", (target: ChatTarget) => {

@@ -417,13 +417,18 @@ function Welcome({ reportMemory, boundId, project, openLibrary, surface, chat, l
     window.addEventListener("blur", blur);
     return () => { document.removeEventListener("mousedown", close); window.removeEventListener("blur", blur); };
   }, [menu]);
+  const [binding,setBinding]=useState(false);
   async function selectFolder(dir:string) {
+    if(binding||starting)return;
     setMenu(false);
     if(dir===workspace) return;
     if(!workspace && selected && dir) {
-      draft.flush();
-      await Promise.resolve();
-      const result=await api.bindCodeDraft(selected.id,scope,dir);
+      setBinding(true);
+      let result:Awaited<ReturnType<typeof api.bindCodeDraft>>;
+      try {
+        if(!await draft.flush())return;
+        result=await api.bindCodeDraft(selected.id,scope,dir);
+      } finally {setBinding(false);}
       if(!composer.current)return;
       if(result==="conflict" && !confirm("此目录已有草稿。切换将保留两份，可从「回到未选择目录」找回当前输入。继续吗？")) return;
       const key=scope+":"+JSON.stringify(dir);
@@ -474,7 +479,7 @@ function Welcome({ reportMemory, boundId, project, openLibrary, surface, chat, l
         <AuthAction state={state} onLogin={onLogin} onRetry={onRetry} />
       </div>}
       {needsSetup && <button className="primary" onClick={onSettings}>{selected ? "配置服务器" : "添加服务器"}</button>}</div>
-    <fieldset className="composer-wrap" disabled={starting||codeLoading}>
+    <fieldset className="composer-wrap" disabled={starting||codeLoading||binding}>
       {missing && !chat && <div className="draft-files" role="alert">项目不可用。可从工作文件夹菜单取回已移除项目的草稿。</div>}
       {missing && chat && <div className="draft-files" role="alert">原项目已移除或登记暂不可用。草稿和文件仍保留。
         <button className="link" onClick={()=>void api.recoverProjectDraft(chat!.connectionId,chat!.draftId).catch(onError)}>转为独立草稿</button></div>}
@@ -524,8 +529,12 @@ function Welcome({ reportMemory, boundId, project, openLibrary, surface, chat, l
             {folders.map(dir => <button key={dir} title={dir} onClick={() => void selectFolder(dir).catch(onError)}><Icon name="folder" size={15} /><span>{folderName(dir)}</span>{dir === workspace && <Icon name="check" size={15} />}</button>)}
             <button onClick={() => { setMenu(false); void api.pickWorkspace().then(dir => dir?selectFolder(dir):undefined).catch(onError); }}>选择其他文件夹…</button>
             {selected && retired.map(row=><button key={row.id} onClick={()=>{
-              setMenu(false);draft.flush();
-              void Promise.resolve().then(()=>api.recoverCode(selected.id,row.id)).then(()=>onFolder("")).catch(onError);
+              setMenu(false);setBinding(true);
+              void draft.flush().then(async saved=>{
+                if(!saved)return;
+                await api.recoverCode(selected.id,row.id);
+                if(composer.current)onFolder("");
+              }).catch(onError).finally(()=>setBinding(false));
             }}>取回未发送的 Code 草稿 · {new Date(row.updatedAt).toLocaleString()}</button>)}
             {workspace && <button onClick={()=>void selectFolder("").catch(onError)}>回到未选择目录</button>}</>}
             <button className="choose-server" aria-expanded={servers} onClick={() => setServers(!servers)}>选择服务器 <Icon name="down" size={14} /></button>

@@ -22,6 +22,7 @@ const second = await startE2EStack().catch(async error => { await stack.stop(); 
 const quotaServer = new WebSocketServer({ host: "127.0.0.1", port: 0 });
 await once(quotaServer, "listening");
 let quotaSession = 0, refusedOnce = false, manualCloses = 0;
+const disconnected:string[]=[];
 let holdTurn = false, finishTurn: (() => void) | undefined;
 function finishHeldTurn() {
   if (!finishTurn) throw new Error("测试服务器没有等待结束的轮次");
@@ -30,7 +31,7 @@ function finishHeldTurn() {
   reply();
 }
 quotaServer.on("connection", socket => {
-  let suggestions = false;
+  let suggestions = false, sessionId="";
   socket.on("message", bytes => {
     const m = JSON.parse(bytes.toString());
     const send = (frame: unknown) => socket.send(JSON.stringify(frame));
@@ -43,7 +44,8 @@ quotaServer.on("connection", socket => {
         socket.close(4005, "low memory");
         return;
       }
-      send({ type: "ready", sessionId: m.resumeTranscript?.sessionId ?? "quota-session-" + ++quotaSession, model: "Sonnet", secret: "offline", resumed: m.resumeTranscript ? "transcript" : false, nativeAuto: false, capabilities: { subscriptionUsage: true, promptSuggestions: suggestions } });
+      sessionId=m.resumeTranscript?.sessionId ?? "quota-session-" + ++quotaSession;
+      send({ type: "ready", sessionId, model: "Sonnet", secret: "offline", resumed: m.resumeTranscript ? "transcript" : false, nativeAuto: false, capabilities: { subscriptionUsage: true, promptSuggestions: suggestions } });
       if (m.capabilities.subscriptionUsage) send({ type: "subscription_usage", usage: {
         plan: { available: true, fetchedAt: Date.now(), windows: [
           { label: "5 小时", percent: 87, resetsAt: Date.now() + 3600000 }, { label: "本周", percent: 42, resetsAt: Date.now() + 86400000 },
@@ -51,7 +53,7 @@ quotaServer.on("connection", socket => {
       send({ type: "context_usage", usedTokens: 1200, maxTokens: 10000 });
     } else if (m.type === "transcript_info") {
       send({ type: "transcript_info", sessionId: m.sessionId, available: true });
-    } else if (m.type === "close_session") { manualCloses++; socket.close(); }
+    } else if (m.type === "close_session") { manualCloses++; disconnected.push(sessionId); socket.close(); }
     else if (m.type === "user_message") {
       const reply = () => {
         send({ type: "text_delta", text: "已收到。" });
@@ -446,10 +448,13 @@ try {
   await clock.waitFor();
   await page.locator(".session-row").filter({ hasText: "重试后打开的会话" }).click();
   await tid("interrupt").waitFor();
+  const releasing=await page.evaluate(async()=>(await window.heyclaude.getView()).meta!.id);
+  const beforeRelease=disconnected.length;
   holdTurn = true;
   finishHeldTurn();
   await waitFor("队首自动开始", async () => !!finishTurn && await page.evaluate(async () => !!(await window.heyclaude.getView()).resumeOnSend));
-  check("释放屏幕上刚跑完的进程，保留输入框", Number(manualCloses) === 2 && await tid("composer-input").isEnabled());
+  check("释放屏幕上刚跑完的进程，保留输入框", disconnected.length===beforeRelease+1 &&
+    disconnected[beforeRelease]===releasing && await tid("composer-input").isEnabled());
   // 直接在已经让出进程的会话里输入：接回原记录，再按同一上限排在第二轮之后。
   await tid("composer-input").fill("继续原会话");
   await tid("composer-input").press("Enter");
@@ -717,6 +722,8 @@ try {
   const side = page.getByRole("combobox", { name: "侧栏服务器" });
   for (const id of ["first", "second"]) {
     await side.selectOption(id);
+    await waitFor("migrated group",async()=>!!(await tid("archived-group").count()) || !!(await page.locator(".session-row").count()));
+    if(await tid("archived-group").count() && await tid("archived-group").getAttribute("aria-expanded")==="false")await tid("archived-group").click();
     await waitFor("migrated sidebar", async () => (await page.locator(".session-row").allTextContents()).join().includes("旧会话 " + id));
     check("migrated history in " + id, await page.locator(".session-row").count() === 1);
     await side.selectOption(":tasks");
