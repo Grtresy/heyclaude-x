@@ -38,7 +38,8 @@ export type DecisionInput={
 };
 export type DecisionOperation=
   | {op:"add";data:DecisionInput}
-  | {op:"confirm"|"forget";id:string}
+  | {op:"confirm";id:string}
+  | {op:"forget";id:string;excludeSource?:boolean}
   | {op:"toggle";id:string;enabled:boolean};
 export type DecisionRequest={revision:number;request:string;project:string;action:DecisionOperation};
 export interface KnowledgeApi {

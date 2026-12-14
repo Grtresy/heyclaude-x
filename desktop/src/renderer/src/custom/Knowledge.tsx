@@ -90,13 +90,12 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
   const ready=p.enabled&&!p.unavailable;
   const items=value?.records??[];
   const order=focus?[...items].sort((a,b)=>Number(b.id===focus)-Number(a.id===focus)):items;
-  const mutate=(action:DecisionOperation,excludeFile?:string)=>{
+  const mutate=(action:DecisionOperation)=>{
     if(!value||busy)return;
     void act(async()=>{
       try {
         await api.updateDecision({project:p.id,revision:value.revision,request:crypto.randomUUID(),action});
         deleting(undefined);alsoExclude(false);edit(undefined);search("");
-        if(excludeFile)await api.configureProject(p.id,{exclude:excludeFile});
       } finally {refresh(n=>n+1);}
     });
   };
@@ -153,9 +152,9 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
             <Icon name="folder" size={13}/> {d.support.name} · {d.support.locator}</button>:<p>{d.kind==="external"?"手动登记，实时状态未核验":"用户独立声明"}</p>}
           {remove?.id===d.id ? <div className="forget-confirm">
             <p>删除保存的内容和派生记录。已发送内容无法收回。单独授权的原文件仍可能被找到。</p>
-            {d.support&&<label><input type="checkbox" checked={exclude} onChange={e=>alsoExclude(e.target.checked)}/> 同时排除此来源并重置项目发送许可</label>}
+            {d.support&&<label><input type="checkbox" checked={exclude} onChange={e=>alsoExclude(e.target.checked)}/> 同时排除「{d.support.name}」并重置项目发送许可</label>}
             <div className="library-buttons"><button className="secondary" disabled={busy} onClick={()=>deleting(undefined)}>取消</button>
-              <button className="link danger" data-testid="delete-decision" disabled={busy} onClick={()=>mutate({op:"forget",id:d.id},exclude?d.support?.name:undefined)}>确认删除</button></div>
+              <button className="link danger" data-testid="delete-decision" disabled={busy} onClick={()=>mutate({op:"forget",id:d.id,excludeSource:exclude})}>确认删除</button></div>
           </div> : <div className="library-buttons">
             {d.kind==="decision"&&d.enabled&&d.status==="proposal"&&<button className="link" disabled={!available||!!d.stale}
               onClick={()=>mutate({op:"confirm",id:d.id})}>确认采用</button>}

@@ -338,3 +338,64 @@ test("every topic in a multi-subject question expands verified conflicting claim
   assert.equal(JSON.parse(extra.text).coverage,"partial");
   next.end();
 });
+
+test("exclude with forget resolves the stored path and survives interruption without deleting first",async t=>{
+  const {id,db,index,book,file,make,full,list,record,catalog,open}=lab(t);
+  const name="会议/行程.md";
+  file(name,"第三站为丙城，当日返回乙城过夜。");
+  await index.scan();
+  const src=index.lookup("乙城").matches[0].source;
+  await record({...confirmed,citation:{id:src.id,version:src.version,part:0}});
+  const chosen=(await list())[0];
+  const request=make({op:"forget",id:chosen.id,excludeSource:true});
+  const other=catalog.allow(id,"B","full")!;
+  let release!:()=>void;
+  const cleanup=new Promise<void>(r=>{release=r;});
+  const pending=book.update(request,async(project,path)=>{
+    assert.equal(project,id);
+    assert.equal(path,name);
+    catalog.configure(project,{enabled:false,exclude:path});
+    await cleanup;
+    throw Error("worker stopped");
+  });
+  assert(!catalog.valid(full)&&!catalog.valid(other));
+  assert.deepEqual(open().get(id,true).excluded,[name]);
+  assert(!open().get(id,true).enabled);
+  assert.equal((await new Knowledge(db).list(id)).records[0].id,chosen.id);
+  release();
+  await assert.rejects(pending,/worker stopped/);
+  assert.equal((await list())[0].id,chosen.id);
+  // A fresh process can finish the same intent even with the original no longer indexed.
+  const next=new Knowledge(db);
+  await next.update(request,async(project,exclude)=>{catalog.configure(project,{exclude});});
+  assert.equal((await next.list(id)).records.length,0);
+  assert(next.suppressed(id,sha(confirmed.statement)));
+  catalog.configure(id,{enabled:true});
+  const later=catalog.allow(id,"A","full")!;
+  await next.update(request,async()=>assert.fail("duplicate cleanup"));
+  assert(catalog.valid(later));
+});
+
+test("missing source, malformed intent, concurrent edits or a reversed exclusion cannot authorize deletion",async t=>{
+  const {id,index,book,file,make,list,record,catalog}=lab(t);
+  await record(confirmed);
+  await assert.rejects(book.update(make({op:"forget",id:(await list())[0].id,excludeSource:true}),
+    async()=>assert.fail("no bound source")));
+  file("行程.md","第三站为丙城，当日返回乙城过夜。");
+  await index.scan();
+  const src=index.lookup("乙城").matches[0].source;
+  await record({...confirmed,statement:"新纪要",citation:{id:src.id,version:src.version,part:0}});
+  const ref=(await list())[0].id;
+  for(const excludeSource of [null,"file",1])await assert.rejects(book.update(
+    make({op:"forget",id:ref,excludeSource} as unknown as DecisionOperation),async()=>assert.fail("bad intent")));
+  const forget=make({op:"forget",id:ref,excludeSource:true});
+  await assert.rejects(book.update(forget));
+  await assert.rejects(book.update(forget,async()=>{}));
+  await assert.rejects(book.update(forget,async(project,exclude)=>{
+    catalog.configure(project,{exclude});
+    await record({statement:"另一项记录",status:"proposal"});
+  }));
+  await assert.rejects(book.update(forget,async()=>assert.fail("stale revision")));
+  assert((await list()).some(r=>r.id===ref));
+  assert.deepEqual(catalog.get(id).excluded,["行程.md"]);
+});

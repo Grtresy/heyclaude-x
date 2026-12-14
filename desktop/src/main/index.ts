@@ -2126,7 +2126,14 @@ if (primaryInstance) app.whenReady().then(async () => {
     return {...reviews.view(project,page),outcome};
   });
   handle("projectDecisions",(id:string)=>knowledgeService().list(id));
-  handle("updateDecision",(req:DecisionRequest)=>knowledgeService().update(req));
+  function invalidateProject(id:string) {
+    for(const session of live)if(session.meta.projectId===id)session.invalidateMemory();
+    reviews.clear(id);
+  }
+  handle("updateDecision",(req:DecisionRequest)=>knowledgeService().update(req,async(id,file)=>{
+    invalidateProject(id);
+    await projectService().configure(id,{exclude:file});
+  }));
   handle("projects",()=>projectService().catalog.list(selectedId));
   handle("setProjectRanking",(id:string,enabled:boolean)=>projectService().setRanking(id,enabled));
   handle("projectModelInfo",()=>projectService().modelInfo());
@@ -2154,8 +2161,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   });
   handle("createProject",(ticket:string,name:string,formats:Format[])=>projectService().add(ticket,name,formats));
   handle("configureProject",(id:string,patch:ProjectChange|"remove"|"rebuild")=>{
-    for(const s of live)if(s.meta.projectId===id)s.invalidateMemory();
-    reviews.clear(id);
+    invalidateProject(id);
     return projectService().configure(id,patch,()=>{
       for(const owner of spaces.keys())historyBank(owner).forget({project:id});
       knowledgeService().remove(id);

@@ -176,7 +176,7 @@ export class Knowledge {
     };
   }
 
-  async update(input:DecisionRequest) {
+  async update(input:DecisionRequest,exclude?:(project:string,file:string)=>Promise<void>) {
     const {revision,project,request,action}=input;
     if(!uuid(request)||!uuid(project)||!action)throw invalid();
     const transaction=sha(JSON.stringify([project,request,revision,action]));
@@ -188,6 +188,15 @@ export class Knowledge {
     const existingId=action.op==="add"?added?.supersedes:action.id;
     const old=this.ledger.current.data.find(d=>d.entry.id===existingId&&d.project===project)?.entry;
     if((action.op!=="add"||existingId!==undefined) && !old)throw changed();
+    const forgetFile=action.op==="forget"&&action.excludeSource;
+    if(forgetFile!==undefined&&typeof forgetFile!=="boolean")throw invalid();
+    if(forgetFile) {
+      // Only the checked ledger can name this path, even when its original bytes are no longer readable.
+      if(!old?.support||!exclude)throw invalid();
+      const name=old.support.name;
+      await exclude(project,name);
+      if(!this.db.catalog.get(project,true).excluded.includes(name))throw changed();
+    }
     const restrictive=action.op==="forget" || action.op==="toggle" && action.enabled===false;
     if(!restrictive) {
       this.db.catalog.get(project);
@@ -201,7 +210,7 @@ export class Knowledge {
     // Both an identical, concurrently retried request and a conflicting replacement can finish here.
     if(this.ledger.current.requests.includes(transaction))return;
     this.assert(revision);
-    if(epoch!==this.db.catalog.get(project,restrictive).epoch)throw changed();
+    if(!forgetFile&&epoch!==this.db.catalog.get(project,restrictive).epoch)throw changed();
     const duplicate=(item:Decision)=>this.ledger.current.data.some(row=>
       row.project===project&&row.entry.id!==item.id&&sameAdoption(row.entry,item));
     if(added&&!added.supersedes&&duplicate(added))return;

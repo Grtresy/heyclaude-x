@@ -68,6 +68,18 @@ try {
   writeFileSync(note,makeDocx(wordParagraph("新内容")));
   await text("依据已变化 · 待核验").waitFor();
   await lab.shot("stale-decision");
+  await lab.app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});});
+  await page.evaluate(id=>window.heyclaude.allowProject(id,"local","full"),id);
+  await t("decision").filter({hasText:"依据已变化"}).getByText("删除…").click();
+  await page.getByLabel(/同时排除「例会纪要.docx」/).check();
+  await t("delete-decision").click();
+  await t("delete-decision").waitFor({state:"hidden"});
+  await page.waitForFunction(async id=>(await window.heyclaude.projectDecisions(id)).records.length===1,id);
+  const scope=(await page.evaluate(()=>window.heyclaude.projects()))[0];
+  assert.deepEqual(scope.excluded,["例会纪要.docx"]);
+  assert.equal(scope.access,"local");
+  assert(!(await page.evaluate(id=>window.heyclaude.projectSearch(id,"新内容"),id)).matches.length);
+  console.log("PASS stale source and decision forgotten together, project permission reset");
   assert(!lab.events.some(e=>e.type==="user_message"));
   await t("open-project-code").click();
   await page.getByLabel("工作文件夹",{exact:true}).click();
