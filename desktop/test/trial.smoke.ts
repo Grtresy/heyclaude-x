@@ -1,6 +1,6 @@
 // Test only a local arm64 Trial package under dist-app, never a registered application or real profile.
 import {execFileSync} from "node:child_process";
-import {existsSync,mkdirSync,mkdtempSync,readdirSync,realpathSync,rmSync,writeFileSync} from "node:fs";
+import {existsSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,realpathSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
@@ -61,7 +61,13 @@ try {
   const check=execFileSync(executablePath,["--heyclaude-update-self-check"],{env,encoding:"utf8",timeout:30000});
   assert.match(check,/release=0 version=dev source=no/);
   const text="第三站为丙城，当日返回乙城过夜。";
-  writeFileSync(path.join(sample,"试用纪要.docx"),makeDocx(wordParagraph("行程")+wordParagraph(text)));
+  const next="下一步：复核行程页的往返标注。";
+  const example=path.join(path.dirname(appPath),"示例项目","handoff.md");
+  assert.equal(realpathSync(example),example);
+  const contents=readFileSync(example);
+  assert(contents.equals(readFileSync(new URL("../../docs/v1/sample-project/handoff.md",import.meta.url))));
+  writeFileSync(path.join(sample,"handoff.md"),contents);
+  writeFileSync(path.join(sample,"试用纪要.docx"),makeDocx(wordParagraph("行程")+wordParagraph(text)+wordParagraph(next)));
   const page=await launch();
   const t=(name:string)=>page.getByTestId(name);
   await t("trial-note").waitFor();
@@ -79,16 +85,33 @@ try {
   await t("add-project").click();
   await page.getByLabel("项目名称").fill("行程筹备");
   await t("confirm-project").click();
-  await page.locator(".library-status").getByText("1 份完整",{exact:false}).waitFor({timeout:20000});
+  await page.locator(".library-status").getByText("2 份完整",{exact:false}).waitFor({timeout:20000});
   await page.getByLabel("搜索项目资料").fill("乙城");
   await t("source-entry").filter({hasText:"第 2 段"}).click();
   await t("source-passage").getByText(text,{exact:true}).waitFor();
   await shot("local");
+  await t("brief-tab").click();
+  await t("brief-row").nth(9).waitFor();
+  assert.equal(await t("brief-row").count(),10);
+  assert.match(await t("brief-panel").innerText(),/仅在本机/);
+  assert.match(await t("brief-panel").innerText(),/核对图注和署名/);
+  assert(!(await page.evaluate(()=>window.heyclaude.projectModelInfo())).present);
+  await shot("brief");
+  await t("brief-row").filter({hasText:next}).getByTestId("brief-source").click();
+  await t("source-passage").getByText(next,{exact:true}).waitFor();
   await app!.close();
   const again=await launch();
   const rows=await again.evaluate(()=>window.heyclaude.projects());
   assert.equal(rows.length,1);
   assert.equal(rows[0].access,"local");
+  assert(!rows[0].semantic&&!rows[0].rerank);
+  await again.getByTestId("projects").click();
+  await again.locator(".library-status").getByText("2 份完整",{exact:false}).waitFor({timeout:20000});
+  const preview=await again.evaluate(id=>window.heyclaude.projectOverview(id),rows[0].id);
+  assert.equal(preview.rows.length,10);
+  assert(preview.rows.some(row=>row.section==="next"&&row.statement===next&&!!row.citation));
+  assert(preview.rows.some(row=>row.section==="open"&&row.statement.includes("照片发布授权尚未收到")));
+  assert(!preview.partial);
   const matches=await again.evaluate(id=>window.heyclaude.projectSearch(id,"过夜"),rows[0].id);
   assert(matches.matches.some(r=>r.text===text));
   assert(!existsSync(attempt));
@@ -96,7 +119,7 @@ try {
   assert(!existsSync(path.join(support,"HeyWorkspace")));
   assert(!existsSync(path.join(fallback,"settings.json")));
   assert.deepEqual(errors,[]);
-  console.log("PASS isolated Trial bundle, credentials and plugin defaults, no SSH invocation, offline Word search before and after restart");
+  console.log("PASS isolated Trial bundle, credentials and plugin defaults, no SSH invocation, offline Word search and ten sourced handoff entries before and after restart, no models");
 } catch(e) {
   await shot("problem").catch(()=>{});
   throw e;

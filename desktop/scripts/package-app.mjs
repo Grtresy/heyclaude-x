@@ -17,7 +17,7 @@
 // node_modules/electron/checksums.json; only when it is not there does packager download it (same checksum).
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -181,6 +181,13 @@ export async function packageApp({ out = path.join(desktop, "dist-app"), force =
     sizeKiB = Math.ceil(bytes / 1024);
   } else {
     sizeKiB = Number(execFileSync("/usr/bin/du", ["-sk", app], { encoding: "utf8" }).split(/\s/)[0]);
+  }
+  if (trial) {
+    // An editable, synthetic project outside the signed app. Never enumerate or copy a user directory.
+    const sample = path.join(dir, "示例项目");
+    mkdirSync(sample, { mode: 0o700 });
+    const text = readFileSync(new URL("../../docs/v1/sample-project/handoff.md", import.meta.url));
+    writeFileSync(path.join(sample, "handoff.md"), text, { flag: "wx", mode: 0o600 });
   }
   const summary = {
     app, identity: windows ? "unsigned" : identity === "-" ? "ad-hoc" : "named", release: build?.release ?? 0, version: build?.version ?? "dev",

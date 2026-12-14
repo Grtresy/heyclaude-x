@@ -14,6 +14,12 @@
 
 <p align="center"><sub>右侧的「改动」面板显示本地文件的差异。你可以逐个文件撤销 Claude 的编辑。</sub></p>
 
+## 试用这个分支的桌面版
+
+[本机试用指南](docs/v1/trial.md) · [项目记忆设计与验证](docs/v1/project-brief.md)
+
+在本分支构建的 **heyClaude Trial** 中，Chat 自动分配独立目录，Code 在你选择的工作目录中操作。Apple 芯片 Mac 可先用附带的虚构项目离线查看进度和原文。新项目 Chat 自动参考概览还需要支持该功能的服务和本次授权。下方的下载链接和克隆命令指向上游项目。
+
 ## 快速开始
 
 [下载最新版](https://github.com/CosmoFrontProject/heyclaude-releases/releases/latest) · [看图安装与手机配对](https://github.com/CosmoFrontProject/heyclaude-releases#readme)

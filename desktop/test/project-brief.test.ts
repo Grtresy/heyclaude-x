@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import path from "node:path";
-import {mkdirSync,writeFileSync} from "node:fs";
+import {mkdirSync,readFileSync,writeFileSync} from "node:fs";
 import {validContext,validProjectReply} from "../../src/project-context";
 import type {SessionMeta} from "../src/shared/types";
 import {lineKey,lineBasis} from "../src/main/custom/memory/outline";
@@ -10,6 +10,10 @@ import {projectBrief} from "../src/main/custom/memory/brief";
 import {grantFolder} from "../src/main/custom/memory/paths";
 import {Knowledge} from "../src/main/custom/memory/knowledge";
 import {briefLab,handoff,materials,prompts} from "./fixtures/project-brief";
+
+test("the editable Trial handoff matches the synthetic nine-item comparison",()=>{
+  assert.equal(readFileSync(new URL("../../docs/v1/sample-project/handoff.md",import.meta.url),"utf8").trim(),handoff);
+});
 
 test("B0 no keywords, negotiated file tools only. Measure first context separately from an informed search",async t=>{
   const {meta,file,scope,open,index,db,addRecord}=briefLab(t);

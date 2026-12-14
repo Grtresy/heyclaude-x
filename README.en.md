@@ -14,6 +14,12 @@ Connect **heyClaude** to a Linux server and open the same folder you use in your
 
 <p align="center"><sub>Review the diff alongside the conversation and undo edits one file at a time.</sub></p>
 
+## Try this fork on Apple silicon
+
+[Local trial guide in Chinese](docs/v1/trial.md) · [Project memory design and checks](docs/v1/project-brief.md)
+
+Build **heyClaude Trial** from this branch to try separate Chat and Code workspaces. Chat creates a folder for each conversation. Code works in the folder you select. Open the bundled fictional project to check progress and follow references offline. Sharing that context with a new project Chat requires your permission and a compatible server. The download and clone commands below point to the upstream project.
+
 ## Quick start
 
 [Latest release](https://github.com/CosmoFrontProject/heyclaude-releases/releases/latest) · [Illustrated setup and phone pairing](https://github.com/CosmoFrontProject/heyclaude-releases/blob/main/Guide.en.md)
