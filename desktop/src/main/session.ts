@@ -50,6 +50,7 @@ import { fitResult } from "../../../src/client/result-budget";
 import type { ProcessRegistry } from "../../../src/client/process-registry";
 
 interface FirstDispatch {
+  optOut?(): void;
   waiting(): void;
   commit(): void;
   cancelled(closing: boolean, deleting: boolean): void;
@@ -316,7 +317,7 @@ const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n) + `\n�
 
 type PendingPrompt={
   ticket?:string;desktop?:boolean;managed?:boolean; item?: UserItem; images?:UserImageBlock[]; original?:UserItem;
-  display?:()=>void;cancel?:(closing:boolean)=>Uint8Array[]|void;
+  display?:()=>void;optOut?:()=>void;cancel?:(closing:boolean)=>Uint8Array[]|void;
 };
 type Preflight={job:EvidenceJob;pending:PendingPrompt;timer:NodeJS.Timeout};
 
@@ -893,10 +894,13 @@ export class LiveSession {
 
   disableMemory() {
     this.meta.memoryOff=true;
+    const pending=this.retrieving?.pending??this.waiting;
+    let draftFailed=false;
+    try { pending?.optOut?.(); } catch { draftFailed=true; }
     this.invalidateMemory();
     const saved=this.save();
     this.emit.status(this.status);
-    return saved===true;
+    return {written:saved===true,draftFailed};
   }
 
   rename(title: string) {
@@ -1005,7 +1009,7 @@ export class LiveSession {
       this.push(item);
     };
     let parked=false;
-    const pending:PendingPrompt={item,images,desktop:options.desktop,managed:!!options.dispatch,
+    const pending:PendingPrompt={item,images,desktop:options.desktop,managed:!!options.dispatch,optOut:options.dispatch?.optOut,
       display:()=>{if(!parked){options.dispatch?.waiting();parked=true;}display();},
       cancel:closing=>{
         if (firstTitle && this.meta.title === firstTitle && !this.meta.titleByUser) this.meta.title = "新会话";

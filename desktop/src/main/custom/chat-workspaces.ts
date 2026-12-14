@@ -31,7 +31,7 @@ type Allocation = {
   pendingSession?: string;
 };
 
-export type ChatLaunch = { workspace: string; scope: ConversationScope; park: (sessionId: string) => void; cancel: (deleting?:boolean) => void; seal: () => void };
+export type ChatLaunch = { workspace: string; scope: ConversationScope; park: (sessionId: string) => void; optOut: (options: DraftOptions) => void; cancel: (deleting?:boolean) => void; seal: () => void };
 const invalid = "独立目录不存在或身份已改变，保留原对话。请恢复原目录或新建 Chat。";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -255,6 +255,10 @@ export class ChatWorkspaces {
             if (sealed) throw new Error("消息已提交");
             r = this.update(r, { pendingSession:sessionId });
             parked = true;
+          },
+          optOut: options => {
+            if (sealed || r.options?.memoryOff) return;
+            r=this.update(r,{options:{...options,memoryOff:true,mode:options.mode==="bypass"?"ask":options.mode}});
           },
           cancel: deleting => {
             if (!parked || sealed) return;

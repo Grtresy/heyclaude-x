@@ -211,6 +211,15 @@ export class DraftStore {
         [{key,...row.code,at:row.at,title:row.text.trim().replace(/\s+/g," ").slice(0,40)||"图片"}]:[]);
   }
 
+  disableCode(key:string) {
+    const entry=this.drafts.get(key);
+    if(!entry?.code||!this.pending.has(key))throw Error("找不到待发 Code 草稿");
+    entry.code.options.memoryOff=true;
+    entry.memoryOff=true;
+    this.schedule();
+    this.flushChecked();
+  }
+
   parkCode(key:string,session:string){
     const code=this.drafts.get(key)?.code;
     if(!code||!this.pending.has(key))throw Error("找不到待发 Code 草稿");

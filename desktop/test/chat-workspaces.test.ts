@@ -17,7 +17,7 @@ function setup(t: TestContext) {
   const roots = managedRoots(data);
   let endpoint = "first";
   const open = (owner = "s") => new ChatWorkspaces(owner, path.join(data, owner, "registry.json"), roots[1], data, () => endpoint);
-  return { base, data, roots, open, registry: open(), change: () => { endpoint = "other"; } };
+  return { base, data, roots, open, registry: open(), change: (next="other") => { endpoint = next; } };
 }
 async function started(registry: ChatWorkspaces, id = registry.prepare().draftId) {
   let launch!: ChatLaunch;
@@ -248,4 +248,32 @@ test("deleting a queued first turn releases only the draft and leaves its origin
   assert(!fresh.writable(id));
   assert(fresh.retained(()=>[]).some(e=>e.id===launch.scope.workspaceId));
   assert.equal(readFileSync(source,"utf8"),"kept");
+});
+
+test("recovery after an endpoint round trip binds both parked editors to the original opt-out",async t=>{
+  const {open,registry,change}=setup(t);
+  const project=randomUUID(),first=registry.prepare(project);
+  await registry.launch(first.draftId,randomUUID(),async req=>{
+    req.park("session");
+    req.optOut({model:"",mode:"bypass",effort:null});
+  });
+  change();
+  const reopened=open();
+  reopened.recoverInterrupted(()=>assert.fail("wrong endpoint"));
+  assert.throws(()=>reopened.info(first.draftId));
+  const other=reopened.prepare(project);
+  change("first");
+  let parked="";
+  reopened.recoverInterrupted((from,to)=>{
+    assert.equal(from,"session");
+    parked=to.slice(5);
+    return true;
+  });
+  for(const id of [first.draftId,parked]){
+    assert.equal(reopened.info(id).options?.mode,"ask");
+    assert.equal(open().info(id).options?.memoryOff,true);
+  }
+  reopened.recoverInterrupted(()=>assert.fail("recovered twice"));
+  change();
+  assert.equal(reopened.info(other.draftId).options,undefined);
 });

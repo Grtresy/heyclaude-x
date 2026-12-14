@@ -217,9 +217,10 @@ function chats(owner: string) {
   if (!value) {
     value = new ChatWorkspaces(owner, path.join(space(owner).paths.directory, "chat-workspaces.json"),
       chatRoots()[app.isPackaged ? 0 : 1], app.getPath("userData"), () => connectionScope(connectionById(owner)));
-    recoverDrafts(owner,value);
     chatSpaces.set(owner, value);
   }
+  // The same connection ID may have pointed elsewhere when this registry was first opened.
+  recoverDrafts(owner,value);
   return value;
 }
 function isChatTarget(target: unknown): target is ChatTarget {
@@ -874,10 +875,14 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
     },
   });
   validateSessionWorkspace(workspace, resume?.meta ?? scope, profile.id);
-  if(resume?.meta.conversationKey && resume.meta.memoryIdentity) {
+  const memoryKey=resume?.meta.memoryIdentity?resume.meta.conversationKey:scope?.conversationKey;
+  if(memoryKey&&!task&&!fork&&!peerOptions) {
     let disabled=true;
-    try { disabled=historyBank(profile.id).disabled(resume.meta.conversationKey); } catch { /* do not restore automatic memory */ }
-    if(disabled)resume={...resume,meta:{...resume.meta,memoryOff:true}};
+    try { disabled=historyBank(profile.id).disabled(memoryKey); } catch { /* do not restore automatic memory */ }
+    if(disabled) {
+      if(resume)resume={...resume,meta:{...resume.meta,memoryOff:true}};
+      else if(scope)scope={...scope,memoryOff:true};
+    }
   }
   const session: LiveSession = new LiveSession(
     {
@@ -1302,6 +1307,15 @@ function startInteractive(workspace: string, connectionId: string, first?: First
     // Discarded from the sidebar while it connected: the user does not want it any more.
     if (discarded) { await session.close(); pushSessions(); return; }
     if (first&&pending) {
+      const optOut=()=>{
+        if(managed)managed.launch.optOut({model:first.model,mode:first.mode,effort:first.effort});
+        else drafts.disableCode(pending.key);
+      };
+      const restoreOptOut=()=>{
+        if(!session.meta.memoryOff)return;
+        try {optOut();}
+        catch {reportStateWarning("pending-memory:"+pending.key,"本次已停止记忆，但草稿的关闭状态未能保存。请检查磁盘和重发前的记忆选项。");}
+      };
       const complete = () => {
         managed!.launch.seal();
         drafts.delete("chat:" + managed!.target.draftId);
@@ -1309,26 +1323,30 @@ function startInteractive(workspace: string, connectionId: string, first?: First
       try {
         if(images.length&&!session.aux().images)throw Error("当前服务器不支持带图消息，首条图文未发送。");
         session.sendUser(first.text.trim(), images, undefined, managed ? {
+          optOut,
           waiting: () => managed.launch.park(session.meta.id),
           commit: complete,
           cancelled: (closing,deleting) => {
             // No message was sent. Keep the first draft (and its files) independent from any
             // follow-up typed into the queued session. That session has no server transcript.
+            if(!deleting)restoreOptOut();
             managed.launch.cancel(deleting);
             if(deleting){
               drafts.delete("chat:"+managed.target.draftId);
               drafts.flushChecked();
               return;
             }
-            recoverDrafts(connectionId,chats(connectionId));
+            chats(connectionId); // recover the parked editor for this endpoint
             if (current===session && !quitting && selectedId===connectionId) resetView(managed.target);
             if (!quitting) emit({ type:"link_notice",message:closing ? "排队的消息已保留为草稿。" : "未发送的首条消息已取回。后续输入可在对话范围中打开。" });
           },
         } : {
+          optOut,
           waiting:()=>drafts.parkCode(pending.key,session.meta.id),
           commit:()=>drafts.finishCode(pending.key),
           cancelled:(closing,deleting)=>{
             if(deleting){drafts.finishCode(pending.key);return;}
+            restoreOptOut();
             drafts.unparkCode(pending.key);
             if(current===session&&!quitting&&!closing&&connectionId===selectedId)openPendingStart(pending.key);
             if(!quitting)pushSessions();
@@ -1964,12 +1982,13 @@ if (primaryInstance) app.whenReady().then(async () => {
     const session=actionSession(id);
     if(!session || session!==current || session.meta.connectionId!==owner)throw new Error("会话已切换");
     if(session.meta.projectId)reviews.clear(session.meta.projectId);
-    const written=session.disableMemory();
+    const {written,draftFailed}=session.disableMemory();
     try {historyBank(owner).disable(session.meta.conversationKey!);}
     catch {
       if(!written)throw new Error("本次已停止记忆，但未能保存关闭状态。请检查磁盘，重启后先核对开关。");
       throw new Error("会话已关闭记忆。历史登记保存失败，请检查磁盘。");
     } finally {pushSessions();}
+    if(draftFailed)throw new Error("本次已停止记忆，但草稿的关闭状态未能保存。请先检查磁盘，再核对草稿的记忆选项。");
   });
   handle("saveMemorySettings",(revision:number,options:MemoryOptions,project?:string,use?:boolean)=>{
     const prev=knowledgeService().settings();
