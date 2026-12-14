@@ -521,6 +521,7 @@ export type FileAction = "editor" | "finder" | "copy";
 
 /** Events pushed from main to renderer. */
 export type MainEvent =
+  | { type:"project_changed"; projectId:string }
   | { type: "mobile_status"; status: MobileStatus }
   | { type: "prompt_suggestion"; text: string; localId: string }
   | { type: "view"; view: SessionView }
@@ -574,7 +575,8 @@ export interface FeedbackDraft {
 }
 
 /** The API the preload script exposes as window.heyclaude. */
-export interface Bridge {
+import type { ProjectApi } from "./projects";
+export interface Bridge extends ProjectApi {
   mobileStatus(): Promise<MobileStatus>;
   setMobileEnabled(enabled: boolean): Promise<void>;
   /** One of MOBILE_IDLE_HOURS; anything else is refused. */

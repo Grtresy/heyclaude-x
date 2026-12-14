@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, renameSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, renameSync, unlinkSync } from "node:fs";
 import { setImmediate as yieldLoop } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
@@ -38,6 +38,12 @@ function inspectDb(file:string) {
     const st=lstatSync(file+extra);
     if (!st.isFile() || st.nlink!==1 || (process.getuid && st.uid!==process.getuid())) throw new Error("索引文件无效");
   }
+}
+export function clearIndex(home:string,id:string) {
+  const name=dbFile(home,id);
+  privateFolder(home);
+  inspectDb(name);
+  for(const suffix of ["-wal","-shm","-journal",""]) if(existsSync(name+suffix)) unlinkSync(name+suffix);
 }
 /** Rebuilding never touches the catalog, decisions or source documents. Keep a damaged file out of the active path. */
 export function isolateBrokenIndex(home:string,id:string) {

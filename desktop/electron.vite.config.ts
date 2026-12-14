@@ -30,7 +30,10 @@ const updateBuild = updateBuildFromEnv();
 export default defineConfig({
   main: { plugins: [buildManagedServer], define: { __HEYCLAUDE_UPDATE_BUILD__: JSON.stringify(updateBuild) },
     // node-pty loads its native addon from node_modules (unpacked from the asar, see package-app.mjs): never bundled.
-    build: { rollupOptions: { external: ["ws", "node-pty"] } } },
+    build: { rollupOptions: { input: {
+      index:fileURLToPath(new URL("./src/main/index.ts",import.meta.url)),
+      "memory-worker":fileURLToPath(new URL("./src/main/custom/memory/worker.ts",import.meta.url)),
+    }, external: ["ws", "node-pty"] } } },
   preload: { build: { rollupOptions: { input: {
     index: fileURLToPath(new URL("./src/preload/index.ts", import.meta.url)),
     plugin: fileURLToPath(new URL("./src/preload/plugin.ts", import.meta.url)),

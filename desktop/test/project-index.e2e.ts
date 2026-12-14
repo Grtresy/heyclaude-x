@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { makeDocx,makePdf,wordParagraph } from "../../test/fixtures/documents";
+import { desktopLab } from "./fixtures/desktop-lab";
+
+const lab=await desktopLab();
+let project="";
+try {
+  const page=await lab.launch();
+  const input=page.getByTestId("composer-input");
+  const dir=lab.code;
+  writeFileSync(path.join(dir,"record.md"),"# 线路\n会议日程 H-01");
+  const note=path.join(dir,"note.txt");
+  writeFileSync(note,"不包含项目密钥的日程安排");
+  writeFileSync(path.join(dir,"minutes.docx"),makeDocx(wordParagraph("第三站为丙城，当日返回乙城过夜。")));
+  writeFileSync(path.join(dir,"brief.pdf"),makePdf([["Schedule"],["Briefing"]]));
+  writeFileSync(path.join(dir,"old.pptx"),"Only manual");
+  writeFileSync(path.join(dir,".env.md"),"Test credential");
+  await lab.app.evaluate(({dialog},folder)=>{
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});
+    dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});
+  },dir);
+  const preview=await page.evaluate(()=>window.heyclaude.pickProject());
+  assert.equal(preview?.root,dir);
+  await assert.rejects(page.evaluate(d=>window.heyclaude.createProject(d,"bad",["md"]),dir));
+  const before=Date.now();
+  project=await page.evaluate(ticket=>window.heyclaude.createProject(ticket,"橙色计划",["md","txt","docx","pdf"]),preview!.ticket);
+  await assert.rejects(page.evaluate(ticket=>window.heyclaude.createProject(ticket,"duplicate",["md"]),preview!.ticket));
+  const get=()=>lab.page.evaluate(id=>window.heyclaude.projectSources(id),project);
+  const search=(q:string)=>lab.page.evaluate(([id,q])=>window.heyclaude.projectSearch(id,q),[project,q]);
+  const confirm=async (condition:()=>Promise<boolean>,message:string)=>{
+    for(let i=0;i<120;i++){
+      if(await condition().catch(()=>false)) return;
+      await lab.page.waitForTimeout(75);
+    }
+    console.error("last page",await get().catch(e=>e.message));
+    throw new Error(message);
+  };
+  await input.fill("索引时仍可输入");
+  await confirm(async()=>{const c=(await get()).coverage; return !c.scanning && c.complete===4 && c.skipped===1;},"mixed scan failed");
+  assert.equal(await input.inputValue(),"索引时仍可输入");
+  assert.equal((await search("H-01")).matches[0].source.name,"record.md");
+  assert.equal((await search("过夜")).matches[0].locator,"第 1 段");
+  const pdf=(await search("Briefing")).matches[0];
+  assert.equal(pdf.locator,"第 2 页");
+  const citation={id:pdf.source.id,version:pdf.source.version,part:0};
+  assert.equal((await page.evaluate(([id,c])=>window.heyclaude.projectRead(id,c),[project,citation] as const)).passages.length,2);
+  console.log("PASS actual Electron utilityProcess and document Workers in "+(Date.now()-before)+" ms");
+  const was=Date.now();
+  writeFileSync(note,"实时核对".repeat(8400)+"\n\n新增路标");
+  await confirm(async()=>!!(await search("新增路标")).matches.length,"missed external edit");
+  const elapsed=Date.now()-was;
+  assert(elapsed<5000,"incremental edit exceeded 5s");
+  const changed=(await search("新增路标")).matches[0];
+  assert.equal(changed.source.name,"note.txt");
+  const moved=path.join(dir,"modified.txt");
+  renameSync(note,moved);
+  await assert.rejects(page.evaluate(([id,c])=>window.heyclaude.projectRead(id,c),[project,{...changed.source,part:0}] as const));
+  await confirm(async()=> (await search("新增路标")).matches[0]?.source.name==="modified.txt","rename missed");
+  console.log("PASS external 100 KiB edit in "+elapsed+" ms, rename and old reference rejected");
+  await page.evaluate(id=>window.heyclaude.allowProject(id,"local","full"),project);
+  assert.equal((await page.evaluate(()=>window.heyclaude.projects()))[0].access,"full");
+  await page.evaluate(id=>window.heyclaude.configureProject(id,{exclude:"modified.txt"}),project);
+  await confirm(async()=>{const c=(await get()).coverage;return !c.scanning && c.complete===3;},"exclusion failed");
+  assert(!(await search("新增路标")).matches.length);
+  assert.equal((await page.evaluate(()=>window.heyclaude.projects()))[0].access,"local");
+  await page.evaluate(id=>window.heyclaude.allowProject(id,"local","excerpts"),project);
+  await lab.app.close();
+  await lab.launch();
+  assert.equal((await lab.page.evaluate(()=>window.heyclaude.projects()))[0].access,"local");
+  await confirm(async()=>!!(await search("过夜")).matches.length,"not reusable on restart");
+  assert(!(await search("新增路标")).matches.length);
+  assert(!lab.events.some(e=>e.type==="user_message"));
+  await lab.page.evaluate(id=>window.heyclaude.configureProject(id,{enabled:false}),project);
+  await assert.rejects(search("过夜"));
+  const db=path.join(lab.userData,"project-memory",project+".sqlite");
+  assert(!existsSync(db));
+  await lab.page.evaluate(id=>window.heyclaude.configureProject(id,{enabled:true}),project);
+  await confirm(async()=>!!(await search("过夜")).matches.length,"resume failed");
+  await lab.page.evaluate(id=>window.heyclaude.configureProject(id,"remove"),project);
+  assert(!existsSync(db));
+  assert.equal((await lab.page.evaluate(()=>window.heyclaude.projects())).length,0);
+  assert(readFileSync(moved,"utf8").includes("新增路标"));
+  assert.deepEqual(lab.errors,[]);
+  console.log("PASS restart, revoked grant, durable exclusion, pause, removal without touching originals");
+} finally { await lab.close(); }

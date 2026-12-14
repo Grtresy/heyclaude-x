@@ -12,6 +12,9 @@ import { PeerDirectory, type PeerSession } from "./session-peers";
 import { randomUUID, createHash } from "node:crypto";
 import { draftScope } from "../shared/types";
 import { ChatWorkspaces, managedRoots, assertExternalSource, type ChatLaunch } from "./custom/chat-workspaces";
+import { Projects, type ProjectChange } from "./custom/memory/service";
+import { allowed, sourceKind } from "./custom/memory/paths";
+import type { AccessLevel, Citation, Format } from "../shared/projects";
 import { saveCopy } from "./custom/save-copy";
 import type { FirstMessage, ChatTarget, DraftOptions, ChatDraft, ConversationScope, FilesTarget } from "../shared/types";
 import { isClaudeUrl } from "../../../src/client/claude-network";
@@ -20,7 +23,7 @@ import { captureWindow } from "./preview/window-capture";
 import type { WindowCaptureService } from "./preview/types";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, protocol, session as electronSession, shell, type IpcMainInvokeEvent } from "electron";
 import { execFile, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, realpathSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -154,6 +157,11 @@ function space(id = selectedId) {
   if (!value) { value = new ServerSpace(app.getPath("userData"), id); spaces.set(id, value); }
   return value;
 }
+let projects:Projects | undefined;
+const projectService = () => {
+  if (!projects) throw new Error("本机项目登记不可用，已停用自动读取。请检查备份。");
+  return projects;
+};
 const chatSpaces = new Map<string, ChatWorkspaces>();
 const chatRoots = () => managedRoots(app.getPath("userData"), testing);
 function recoverDrafts(owner:string, registry:ChatWorkspaces) {
@@ -1465,6 +1473,7 @@ function applySettings(patch: SettingsPatch) {
   for (const old of oldProfiles) {
     const next = settings.connections?.find(c => c.id === old.id);
     if (!next || connectionIdentity(old) !== connectionIdentity(next) || old.authMode !== next.authMode || old.apiBaseUrl !== next.apiBaseUrl || serverPlace(old) !== serverPlace(next)) {
+      projects?.catalog.revoke(undefined,old.id);
       if (old.id === selectedId && view.memoryLow) {
         retries.delete(view);
         delete view.memoryLow;
@@ -1552,6 +1561,11 @@ if (primaryInstance) app.whenReady().then(async () => {
   const initial = store.getSettings();
   runQueue.setLimit(initial.maxRunning ?? DEFAULT_MAX_RUNNING);
   selectedId = initial.selectedConnectionId ?? "";
+  try {
+    projects=new Projects(path.join(here,"memory-worker.js"),{userData:root,managedRoots:chatRoots()},
+      owner=>connectionScope(connectionById(owner)),projectId=>emit({type:"project_changed",projectId}));
+    projects.startAll();
+  } catch { reportStateWarning("projects","项目登记损坏或不可写。自动读取已停用，仍可使用普通聊天。"); }
   await reapSpaces(root, id => space(id).processes);
   // Issue #72 E: output folders of background tasks left by a crash or forced quit (only those whose process is gone).
   void sweepStaleTaskDirs();
@@ -1681,6 +1695,52 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("authCancel", (id: string) => { sshConnection(id); return remote.authCancel(id); });
   // Issue #62: only from the settings button, after the user confirmed that the server's sessions end.
   handle("restartService", async (id: string) => { sshConnection(id); await remote.restartService(id); return remote.getState(id); });
+  handle("projects",()=>projectService().catalog.list(selectedId));
+  handle("pickProject",async()=>{
+    const selected=await dialog.showOpenDialog(win!,{title:"选择仅在本机索引的项目目录",properties:["openDirectory"]});
+    if(selected.canceled || !selected.filePaths[0]) return;
+    return projectService().pick(selected.filePaths[0]);
+  });
+  handle("createProject",(ticket:string,name:string,formats:Format[])=>projectService().add(ticket,name,formats));
+  handle("configureProject",(id:string,patch:ProjectChange|"remove"|"rebuild")=>projectService().configure(id,patch));
+  handle("allowProject",async (id:string,owner:string,level:AccessLevel)=>{
+    checkOrigin(owner);
+    const service=projectService();
+    if(level==="local") return service.allow(id,owner,level);
+    const p=service.catalog.get(id);
+    const c=connectionById(owner);
+    const destination=connectionScope(c);
+    const answer=await dialog.showMessageBox(win!,{type:"question",
+      message:"允许「"+c.name+"」使用「"+p.name+"」的资料？",
+      detail:[c.kind==="direct"?c.serverUrl:c.host,c.apiBaseUrl,
+        level==="full"?"发送相关摘录，并允许模型按需分页读取获准的正文。":"仅发送相关摘录，不允许按需读取全文。",
+        "资料将到达服务器和模型提供方。关闭应用或 24 小时后失效。撤销无法收回已经发出的内容。"].filter(Boolean).join("\n"),
+      buttons:["取消","允许"],defaultId:0,cancelId:0});
+    if(answer.response!==1) return;
+    checkOrigin(owner);
+    if(destination!==connectionScope(connectionById(owner)) || p.epoch!==service.catalog.get(id).epoch) throw new Error("授权范围已变化");
+    service.allow(id,owner,level);
+  });
+  handle("refreshProject",(id:string)=>projectService().refresh(id));
+  handle("projectSources",(id:string,offset?:number,limit?:number)=>projectService().list(id,offset,limit));
+  handle("projectSearch",(id:string,q:string,limit?:number)=>projectService().search(id,q,limit));
+  handle("projectRead",(id:string,c:Citation,limit?:number)=>projectService().read(id,c,limit));
+  handle("copyToProject",async(session:string,file:string,id:string)=>{
+    const owner=selectedId,service=projectService(),scope=service.catalog.get(id);
+    const candidate=await sessionFiles(session).describe(file);
+    const result=await dialog.showSaveDialog(win!,{title:"复制到「"+scope.name+"」",defaultPath:path.join(scope.root,path.basename(candidate.path))});
+    if(result.canceled || !result.filePath) return;
+    const source=await sessionFiles(session).describe(file);
+    checkOrigin(owner);
+    const rel=path.relative(scope.root,result.filePath).split(path.sep).join("/");
+    if(source.absolute!==candidate.absolute || service.catalog.get(id).epoch!==scope.epoch || !allowed(scope,rel)
+        || !scope.formats.includes(sourceKind(rel) as Format) ||
+        path.dirname(result.filePath)!==realpathSync.native(path.dirname(result.filePath)))
+      throw new Error("请选择项目内获准的普通目录和文件类型");
+    const dest=await saveCopy(source.absolute,result.filePath,app.getPath("userData"),chatRoots());
+    void service.refresh(id).catch(()=>{});
+    return dest;
+  });
   handle("pickWorkspace", async () => {
     const r = await dialog.showOpenDialog(win!, { properties: ["openDirectory", "createDirectory"], title: "选择工作目录", defaultPath: store.getSettings().lastWorkspace });
     if (r.canceled || !r.filePaths[0]) return null;
@@ -1691,6 +1751,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   function prepareChat(owner:string, projectId?:string, existingId?:string, fresh?:boolean) {
     if (!selectedId || owner !== selectedId) throw new Error("当前服务器已切换");
     connectionById(owner);
+    if(projectId!==undefined) projectService().catalog.get(projectId,true);
     const skip = new Set([...pendingStarts.values()].flatMap(p => p.chat ? [p.chat.draftId] : []));
     if (existingId && skip.has(existingId)) throw new Error("请从侧栏打开未完成的消息");
     if (existingId) chats(owner).touchDraft(existingId);
@@ -2128,6 +2189,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   createWindow();
   schedulers.forEach(s => s.startTimer(testing ? 2_000 : 20_000));
   powerMonitor.on("resume", () => {
+    projects?.startAll(true);
     recoverConnections();
     updates?.wake();
     schedulers.forEach(s => void s.tick().catch(() => console.error("唤醒后未能保存定时任务，保留原文件。")));
@@ -2169,6 +2231,7 @@ app.on("before-quit", (event) => {
   if (quitting) return;
   event.preventDefault();
   quitting = true;
+  projects?.stop();
   plugins?.close();
   uiPreviews.closeAll();
   mobile?.stop();

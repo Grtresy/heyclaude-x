@@ -31,3 +31,16 @@ export interface Coverage {
 export interface SourcePage { sources: Source[]; total:number; coverage:Coverage }
 export interface Reading { source:Source; passages:Passage[]; next?:number }
 export interface SearchResult { matches:Match[]; coverage:Coverage; method:string }
+
+export interface ProjectApi {
+  projects():Promise<Project[]>;
+  pickProject():Promise<{root:string;ticket:string}|undefined>;
+  createProject(ticket:string,name:string,formats:Format[]):Promise<string>;
+  configureProject(id:string,patch:{enabled?:boolean;formats?:Format[];exclude?:string;include?:string}|"remove"|"rebuild"):Promise<void>;
+  allowProject(id:string,owner:string,level:AccessLevel):Promise<void>;
+  refreshProject(id:string):Promise<void>;
+  projectSources(id:string,offset?:number,limit?:number):Promise<SourcePage>;
+  projectSearch(id:string,q:string,limit?:number):Promise<SearchResult>;
+  projectRead(id:string,citation:Citation,limit?:number):Promise<Reading>;
+  copyToProject(session:string,file:string,project:string):Promise<string|undefined>;
+}
