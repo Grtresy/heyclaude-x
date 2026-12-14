@@ -15,7 +15,7 @@ export const DRAFT_MAX_SESSIONS = 200;
 export const DRAFT_MAX_IMAGE_SETS = 20;
 const replyPrefix=(id:string)=>"reply:"+createHash("sha256").update(id).digest("hex")+":";
 const scoped=(id:string,scope:string)=>replyPrefix(id)+createHash("sha256").update(scope).digest("hex")+":";
-const reserved=(key:string)=>key.startsWith("reply:")||key.startsWith("first-code:");
+const reserved=(key:string)=>key.startsWith("reply:")||key.startsWith("first-code:")||key.startsWith("chat:");
 const IMAGE_FILE = /^[0-9a-f]{32}\.json$/;
 
 export interface DraftStoreOptions {
@@ -168,6 +168,13 @@ export class DraftStore {
       this.pending.delete(key);
       this.delete(key);
     }
+  }
+
+  // Chat already has a stable draft ID. Its directory, body and images must survive a parked launch together.
+  reserveChat(id:string,text:string,images:Uint8Array[]){
+    if(!id||text.length>DRAFT_MAX_CHARS||!text.trim()&&!images.length)
+      throw Error("无法完整保存 Chat 首条消息，请检查消息长度");
+    this.update("chat:"+id,text,images);
   }
 
   reserveCode(origin:string,start:CodeStart,text:string,images:Uint8Array[],from?:string) {
@@ -438,6 +445,11 @@ export class DraftStore {
       this.dirty = true;
       console.error("未能保存输入框草稿，内容仍在内存里");
     }
+  }
+
+  confirmDeletion(){
+    this.flush();
+    if(this.dirty)throw new Error("当前窗口已移除草稿，但删除未能写入磁盘，重启后草稿可能重新出现。请检查磁盘空间。");
   }
 
   flushChecked(){

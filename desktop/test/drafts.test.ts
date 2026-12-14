@@ -417,3 +417,49 @@ test("an unreadable image-only Code target can never be overwritten as an empty 
   assert.deepEqual(fresh.snapshot("folder"),{text:"",images:[Uint8Array.of(9)]});
   assert.equal(fresh.get("unbound"),"new");
 });
+
+test("a full queue protects Chat's first image and text, even before any transcript exists",async t=>{
+  const {DRAFT_MAX_IMAGE_SETS}=await import("../src/main/drafts");
+  for(const [images,room] of [[true,1],[true,0],[false,0]] as const){
+    const dir=await folder();
+    t.after(()=>rm(dir,{recursive:true,force:true}));
+    const file=path.join(dir,"drafts.json"),s=new DraftStore({file});
+    const held=(images?DRAFT_MAX_IMAGE_SETS:DRAFT_MAX_SESSIONS)-room-1;
+    const pics=images?[Buffer.from([1,2,3])]:[];
+    for(let i=0;i<held;i++)s.reserveReply("x"+i,"A","reserved"+i,pics)(false);
+    const text=images?"":"do not lose";
+    s.reserveChat("a",text,pics);
+    assert.throws(()=>s.reserveChat("a","x".repeat(DRAFT_MAX_CHARS+1),[]),/完整/);
+    const save=()=>s.update("later","next",pics);
+    if(room)save();else assert.throws(save,/已满/);
+    const reopened=new DraftStore({file});
+    assert.equal(reopened.get("chat:a"),text);
+    assert.deepEqual(reopened.getImages("chat:a",true),pics);
+    assert.equal(reopened.get("later"),room?"next":"");
+    reopened.reserveChat("a","revised",pics);
+    reopened.delete("chat:a");
+    reopened.confirmDeletion();
+    reopened.update("later","next",pics);
+    assert.equal(new DraftStore({file}).get("later"),"next");
+  }
+});
+
+test("an explicit discarded Code start reports failed persistence and a later retry is durable",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const {writePrivateAtomic}=await import("../src/main/state-files");
+  const file=path.join(dir,"drafts.json");
+  let full=false;
+  const store=new DraftStore({file,write:(name,text)=>{
+    if(full)throw Error("ENOSPC");writePrivateAtomic(name,text);
+  }});
+  const key=store.reserveCode("A",{workspace:dir,options:{model:"",mode:"ask",effort:null}},"test",[]);
+  full=true;
+  store.finishCode(key);
+  assert.throws(()=>store.confirmDeletion(),/重启/);
+  assert.equal(store.listCode("A").length,0);
+  assert.equal(new DraftStore({file}).listCode("A").length,1);
+  full=false;
+  store.confirmDeletion();
+  assert.equal(new DraftStore({file}).listCode("A").length,0);
+});

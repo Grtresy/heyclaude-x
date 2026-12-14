@@ -1270,10 +1270,7 @@ function startInteractive(workspace: string, connectionId: string, first?: First
       title: first.text.replace(/\s+/g, " ").trim().slice(0, 40) || "图片" };
     const drafts=space(connectionId).drafts;
     if(managed&&first) {
-      const key="chat:"+managed.target.draftId;
-      drafts.setImages(key,first.images??[]);
-      drafts.set(key,first.text);
-      drafts.flushChecked();
+      drafts.reserveChat(managed.target.draftId,first.text,first.images??[]);
     } else if(pending&&first) {
       const {model,mode,effort}=first;
       pending.key=drafts.reserveCode(pending.origin,{workspace,projectId:pending.projectId,
@@ -2186,7 +2183,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("discardChat", (target: ChatTarget) => {
     fromChat(target).discard(target.draftId);
     space().drafts.delete("chat:" + target.draftId);
-    space().drafts.flush();
+    space().drafts.confirmDeletion();
   });
   handle("startChat", (target: ChatDraft, requestId: string, first: FirstMessage, memoryOff?: boolean) => {
     if (!first || !target?.revision) throw new Error("请先检查草稿和附件");
@@ -2243,9 +2240,9 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (item.chat) {
       fromChat(item.chat).discard(item.chat.draftId);
       space().drafts.delete("chat:" + item.chat.draftId);
-      space().drafts.flush();
     }else space().drafts.finishCode(key);
     pendingStarts.delete(key); pushSessions();
+    space().drafts.confirmDeletion();
   });
   handle("continueSession", (id: string, origin?: string) => { checkOrigin(origin); selectSession(id); });
   handle("cancelAutoResume", () => cancelAutoResume(true));
@@ -2318,7 +2315,6 @@ if (primaryInstance) app.whenReady().then(async () => {
       local.drafts.delete(key);
       local.drafts.forgetReplies(key);
     }
-    local.drafts.flush();
     const sidebar = store.getSettings().sidebar;
     if (local.id === selectedId && sidebar?.pinnedSessions.includes(id)) emit({ type: "settings", settings: store.saveSettings({ sidebar: { ...sidebar, pinnedSessions: sidebar.pinnedSessions.filter((p) => p !== id) } }) });
     if (!view.archive && local.id === selectedId && view.meta?.id === id) {
@@ -2327,6 +2323,7 @@ if (primaryInstance) app.whenReady().then(async () => {
       pushView();
     }
     updatePowerBlock(); pushSessions();
+    local.drafts.confirmDeletion();
   });
   handle("archiveSessions", (ids: unknown, archived: unknown) => {
     if (!Array.isArray(ids) || ids.length > 5000 || typeof archived !== "boolean") throw new Error("归档参数无效");
