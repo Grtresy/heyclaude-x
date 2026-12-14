@@ -151,3 +151,13 @@ test("legacy registry migration can only restore a paused scope with all its exc
   clearGuards();
   assert.throws(()=>open());
 });
+
+test("Linux fixtures avoid excluded scratch roots without relaxing product checks",async()=>{
+  const {projectTemp}=await import("./fixtures/project-temp");
+  const {hiddenPart}=await import("../src/main/custom/memory/paths");
+  assert(hiddenPart("tmp"));
+  assert.equal(projectTemp("/tmp","linux","/home/runner/work/_temp"),"/home/runner/work/_temp");
+  assert.equal(projectTemp("/tmp/sub","linux",""),process.cwd());
+  assert.equal(projectTemp("/home/test/scratch","linux","/runner"),"/home/test/scratch");
+  assert.equal(projectTemp("/private/tmp","darwin","/runner"),"/private/tmp");
+});

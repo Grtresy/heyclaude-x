@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, realpathSync } from "node:fs";
 import os from "node:os";
+import {projectTemp} from "./project-temp";
 import path from "node:path";
 import type { ClientMsg } from "../../../src/protocol";
 
@@ -24,7 +25,7 @@ export async function desktopLab(stack?:Pick<import("./e2e-stack").E2EStack,"ser
     executablePath=path.join(bundle,"Contents/MacOS/heyClaude");
     assert.equal(realpathSync(executablePath),executablePath);
   }
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "hc-desktop-lab-")));
+  const root = realpathSync(mkdtempSync(path.join(projectTemp(), "hc-desktop-lab-")));
   const home = path.join(root, "home"), userData = path.join(root, "userData"), code = path.join(root, "code");
   for (const dir of [home, userData, code]) mkdirSync(dir, { mode: 0o700 });
   if(packaged){

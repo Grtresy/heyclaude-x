@@ -1,12 +1,12 @@
 import type { TestContext } from "node:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {projectTemp} from "./project-temp";
 import path from "node:path";
 import { ProjectCatalog } from "../../src/main/custom/memory/catalog";
 import { formats } from "../../src/shared/projects";
 
 export function projectLab(t:TestContext) {
-  const base=realpathSync(mkdtempSync(path.join(tmpdir(),"hc-project-")));
+  const base=realpathSync(mkdtempSync(path.join(projectTemp(),"hc-project-")));
   t.after(()=>rmSync(base,{recursive:true,force:true}));
   const create=(name:string)=>{ const dir=path.join(base,name); mkdirSync(dir,{mode:0o700}); return dir; };
   const root=create("橙色计划"),b=create("同名干扰"),userData=create("profile"),managed=create("managed");

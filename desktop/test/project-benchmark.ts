@@ -1,7 +1,7 @@
 // Development fixtures and generated load only. Keep sealed experiment inputs separate.
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { tmpdir } from "node:os";
+import {projectTemp} from "./fixtures/project-temp";
 import assert from "node:assert/strict";
 import { ProjectCatalog } from "../src/main/custom/memory/catalog";
 import { EmbeddingQueue } from "../src/main/custom/memory/embedding-queue";
@@ -14,7 +14,7 @@ const file=readFileSync("../scripts/batch0/cases.json");
 const dev=JSON.parse(file.toString()) as {sources:Record<string,string>;queries:string[][]};
 const dir=process.env.HC_E5_DIR;
 assert(dir);
-const root=realpathSync(mkdtempSync(path.join(tmpdir(),"hc-ranking-")));
+const root=realpathSync(mkdtempSync(path.join(projectTemp(),"hc-ranking-")));
 const enc=new EmbeddingQueue(path.resolve("out/main/encoder-worker.js"),dir);
 const create=(tag:string)=>{
   const base=path.join(root,tag),userData=path.join(base,"profile"),source=path.join(base,"sources");
