@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { MAX_USER_IMAGES, MAX_USER_IMAGE_TOTAL_BYTES } from "../../../src/limits";
 import {codePrefix,storedCodeStart,type CodeStart} from "./custom/code-starts";
-import { isObject, readStateFile, writePrivateAtomic } from "./state-files";
+import { isObject, readStateFile, reportStateWarning, writePrivateAtomic } from "./state-files";
 
 export const DRAFT_MAX_CHARS = 100_000;
 export const DRAFT_MAX_SESSIONS = 200;
@@ -60,7 +60,11 @@ export class DraftStore {
     }
     this.committed=this.imageNames();
     this.removeStrayImages();
-    for(const [key,entry] of [...this.drafts])if(entry.code?.waiting)this.unparkCode(key);
+    for(const [key,entry] of [...this.drafts])if(entry.code?.waiting)this.restoreCode(key);
+    if(this.dirty){
+      this.flush();
+      if(this.dirty)reportStateWarning("draft-recovery:"+options.file,"已在内存中取回待发草稿，但暂时写不进磁盘。请检查空间和权限。");
+    }
   }
 
   /** Leave room for a subsequent ordinary draft; never evict an in-flight attachment. */
@@ -68,6 +72,16 @@ export class DraftStore {
     const held=[...this.drafts].filter(([key])=>reserved(key));
     if(held.length>=DRAFT_MAX_SESSIONS-1||images&&held.filter(([,row])=>row.images).length>=DRAFT_MAX_IMAGE_SETS-1)
       throw Error("待取回的草稿较多，请先处理后再发送");
+  }
+
+  /** Admission must precede writing any image or removing the previous one. */
+  private checkPosition(id:string,addingImages:boolean) {
+    const current=this.drafts.get(id);
+    if(!current && this.drafts.size>=DRAFT_MAX_SESSIONS && ![...this.drafts.keys()].some(key=>!reserved(key)))
+      throw Error("待取回草稿已满，请先处理旧稿再保存");
+    if(addingImages && !current?.images && this.drafts.size>=DRAFT_MAX_IMAGE_SETS &&
+      [...this.drafts].filter(([key,row])=>reserved(key)&&row.images).length>=DRAFT_MAX_IMAGE_SETS)
+      throw Error("待取回的图片草稿已满，请先处理旧稿再保存");
   }
 
   /** Reserve only for the original reconnect. No saved entry is ever automatically replayed. */
@@ -167,6 +181,11 @@ export class DraftStore {
 
   /** Closing a queued session must also preserve a later, independent draft in that editor. */
   unparkCode(key:string) {
+    this.restoreCode(key);
+    this.flushChecked();
+  }
+
+  private restoreCode(key:string) {
     this.pending.delete(key);
     const code=this.drafts.get(key)?.code;
     if(!code?.waiting)return;
@@ -179,7 +198,6 @@ export class DraftStore {
     }
     delete code.waiting;
     this.schedule();
-    this.flushChecked();
   }
 
   openCode(key:string,target:string){
@@ -272,6 +290,7 @@ export class DraftStore {
       return;
     }
     if (images.length > MAX_USER_IMAGES || images.reduce((n, i) => n + i.byteLength, 0) > MAX_USER_IMAGE_TOTAL_BYTES) throw new Error("草稿里的图片超出一条消息的上限");
+    this.checkPosition(id,true);
     const name = randomBytes(16).toString("hex") + ".json";
     writePrivateAtomic(path.join(this.imageDir, name), JSON.stringify({ id, images: images.map(i => Buffer.from(i).toString("base64")) }));
     if (entry?.images && entry.images !== name) this.removeImageFile(entry.images);
@@ -289,6 +308,7 @@ export class DraftStore {
   }
 
   private put(id: string, entry: Entry) {
+    this.checkPosition(id,false);
     this.drafts.delete(id); // re-insert so the newest are kept when trimming
     this.drafts.set(id, entry);
     while (this.drafts.size>DRAFT_MAX_SESSIONS)this.delete([...this.drafts.keys()].find(key=>!reserved(key))??id);

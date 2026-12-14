@@ -806,8 +806,8 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
       const {model,mode,effort}=session.peerStartOptions;
       chats(profile.id).setOptions(chat.draftId,{model,mode,effort:effort??null,memoryOff:session.meta.memoryOff});
     }
-    local.drafts.set(key,text);
     local.drafts.setImages(key,images);
+    local.drafts.set(key,text);
     local.drafts.flushChecked();
     const token=randomUUID();
     if(!temporary){

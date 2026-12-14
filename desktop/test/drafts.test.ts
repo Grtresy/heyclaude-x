@@ -264,3 +264,56 @@ test("a queued Code start preserves an independently typed follow-up after resta
   assert.equal(loaded.get("session"),"");
   assert.equal(new DraftStore({file}).listCode("A").length,2);
 });
+
+test("an interrupted Code launch opens readably on a full disk, then retries the manifest",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const {writePrivateAtomic,takeStateWarnings}=await import("../src/main/state-files");
+  const file=path.join(dir,"drafts.json"),store=new DraftStore({file});
+  const first=store.reserveCode("A",{workspace:dir,options:{model:"",mode:"plan",effort:null}},"first",[]);
+  store.parkCode(first,"queued");
+  store.set("queued","follow");
+  store.setImages("queued",[Uint8Array.of(3)]);
+  store.flushChecked();
+  let fail=true;
+  const before=await readFile(file,"utf8");
+  const restored=new DraftStore({file,write:(name,text)=>{
+    if(fail)throw Error("ENOSPC");writePrivateAtomic(name,text);
+  }});
+  assert(takeStateWarnings().some(w=>w.includes("草稿")&&w.includes("内存")));
+  assert.equal(restored.listCode("A").length,2);
+  assert.equal(await readFile(file,"utf8"),before);
+  assert.throws(()=>restored.flushChecked(),/磁盘/);
+  fail=false;
+  restored.flushChecked();
+  const next=new DraftStore({file});
+  assert.equal(next.listCode("A").length,2);
+  assert.deepEqual(next.snapshot(next.listCode("A").find(d=>d.title==="follow")!.key).images,[Uint8Array.of(3)]);
+});
+test("a full set of protected drafts never silently evicts the newly edited image or text",async t=>{
+  const {DRAFT_MAX_IMAGE_SETS}=await import("../src/main/drafts");
+  for(const pictures of [true,false]){
+    const dir=await folder();
+    t.after(()=>rm(dir,{recursive:true,force:true}));
+    const file=path.join(dir,"drafts.json"),store=new DraftStore({file});
+    const images=pictures?[Uint8Array.of(9)]:[];
+    const limit=pictures?DRAFT_MAX_IMAGE_SETS:DRAFT_MAX_SESSIONS;
+    for(let i=0;i<limit-2;i++)store.reserveReply("draft"+i,"A","kept"+i,images)(false);
+    const first=store.reserveCode("A",{workspace:dir,options:{model:"",mode:"ask",effort:null}},"first",images);
+    store.parkCode(first,"queued");
+    store.set("queued","follow");
+    store.setImages("queued",images);
+    store.unparkCode(first);
+    if(pictures){
+      store.set("new","original");
+      assert.throws(()=>store.setImages("new",images),/待取回|已满/);
+      assert.equal((await readdir(path.join(dir,"draft-images"))).length,limit);
+      assert.equal(store.get("new"),"original");
+    }else assert.throws(()=>store.set("new","not saved"),/待取回|已满/);
+    store.finishCode(first);
+    store.set("new","ready");
+    store.setImages("new",images);
+    store.flushChecked();
+    assert.deepEqual(new DraftStore({file}).snapshot("new"),{text:"ready",images});
+  }
+});
