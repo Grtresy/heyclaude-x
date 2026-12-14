@@ -23,7 +23,7 @@ export function annotateReferences(root:Root,valid:ReadonlyMap<string,string>,so
   const rewrite=(node:ElementContent):ElementContent[]=>{
     if(node.type==="element"){
       if(node.tagName==="a"){
-        const parts=visible(node).split(/(\[R\d{1,16}\]|^R\d{1,16}$)/g);
+        const parts=visible(node).split(/(\[ {0,2}R\d{1,16} {0,2}\]|^ {0,2}R\d{1,16} {0,2}$)/g);
         if(parts.length>1){
           const plain:ElementContent[]=[];
           for(const [i,value] of parts.entries()){
@@ -37,10 +37,10 @@ export function annotateReferences(root:Root,valid:ReadonlyMap<string,string>,so
         node.children=node.children.flatMap(rewrite);
       return [node];
     }
-    if(node.type!=="text"||!node.value.includes("[R"))return [node];
+    if(node.type!=="text"||!node.value.includes("["))return [node];
     const result:ElementContent[]=[];
     let start=0;
-    for(const match of node.value.matchAll(/\[(R\d{1,16})\]/g)){
+    for(const match of node.value.matchAll(/\[ {0,2}(R\d{1,16}) {0,2}\]/g)){
       if(match.index>start)result.push({type:"text",value:node.value.slice(start,match.index)});
       const ref=valid.get(match[1])??"";
       if(ref){

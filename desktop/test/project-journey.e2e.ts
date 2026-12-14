@@ -249,8 +249,12 @@ try{
   assert.equal(location.passages[0].text,line);
   assert.equal(location.passages[0].locator,"第 2 段");
   if(!real){
+    await t("reference-notes").getByText(/已确认/).first().waitFor();
+    await t("reference-notes").getByText(/已确认/).first().click();
+    await t("decision").filter({hasText:line}).waitFor();
+    await t("close-projects").click();
     await t("citation").first().click();
-    await lab.page.getByText(line,{exact:false}).last().waitFor();
+    await t("source-passage").getByText(line,{exact:true}).waitFor();
     await t("close-projects").click();
   }else await lab.shot("journey-confirmed");
   console.log("PASS confirmed decision returns to the matching second Word paragraph");
@@ -273,6 +277,17 @@ try{
   await adopt();
   const status=await ask("手动快照","H-01 现在完成了吗？");
   assert(status.initial.some(i=>i.kind==="external"&&i.asOf==="2026-12-03"));
+  await t("reference-notes").getByText("当前状态需另查").waitFor();
+  if(!real){
+    await lab.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(800,710));
+    await t("reference-notes").scrollIntoViewIfNeeded();
+    assert(await t("reference-notes").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await t("adopt-answer").click();
+    assert.equal(await t("decision-state").inputValue(),"proposal");
+    await lab.page.getByRole("button",{name:"取消",exact:true}).click();
+    await t("close-projects").click();
+    await lab.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1180,800));
+  }else await lab.shot("journey-snapshot");
   console.log("PASS opt-in history retrieval and removal; external snapshot separately dated");
   await allow(pub);
   mkdirSync(hidden);

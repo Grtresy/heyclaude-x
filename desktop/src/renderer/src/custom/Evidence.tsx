@@ -70,21 +70,46 @@ export function rowsFor(receipt:EvidenceReceipt,project?:string) {
   return {valid,alias,counts};
 }
 type Sources={valid:Map<string,LocalEvidence>;counts:Map<string,number>;show:(r:LocalEvidence)=>void};
+const attention=(r:LocalEvidence)=>r.conflict?5:r.kind==="external"?4:r.status==="superseded"?3:
+  r.status==="confirmed"?2:r.kind==="user"||r.kind==="assistant"||r.status==="proposal"?1:0;
+
+function ReferenceNotes({rows,used,show,expand}:{rows:LocalEvidence[];used:string[];show:Sources["show"];expand:()=>void}){
+  const relevant=rows.filter(r=>attention(r)>0).sort((a,b)=>attention(b)-attention(a));
+  if(!relevant.length)return null;
+  return <div className="evidence-check" data-testid="reference-notes" aria-label="发送时的依据">
+    <small>发送时的依据</small>
+    {relevant.slice(0,2).map(r=>{
+      const warning=r.conflict||r.kind==="external"||r.status==="superseded";
+      const state=r.conflict?"决定有冲突":r.kind==="external"?"外部快照":r.status?states[r.status]:kinds[r.kind];
+      return <button key={r.ref} onClick={()=>show(r)} className={warning?"caution":""} title={label(r)}>
+        <span>{state}{r.asOf?" · "+r.asOf:""}</span>
+        <span>{r.conflict?"请核对各方记录":r.kind==="external"?"当前状态需另查":r.status==="superseded"?"仅作历史参考":
+          used.includes(r.ref)?"查看当时依据":"回答未引用此条"}</span>
+        <Icon name="right" size={14}/>
+      </button>;
+    })}
+    {relevant.length>2&&<button className="more" onClick={expand}>查看全部 {relevant.length} 条记录</button>}
+  </div>;
+}
+
 function Receipt({receipt,answer,project,open,used,missing,statement:cleaned,valid,counts,show}:Properties&Summary&Sources) {
   const [expanded,expand]=useState(false);
   const rows=[...valid.values()];
   const order=[...used.map(key=>valid.get(key)!),...rows.filter(r=>!used.includes(r.ref))];
   const records=new Set(used.flatMap(id=>valid.get(id)?.record??[]));
   const active=records.size===1?[...records][0]:undefined;
+  const caution=!!(missing||!used.length||receipt.changed||rows.some(r=>r.conflict||r.kind==="external"||r.status==="superseded")||
+    used.every(id=>{const row=valid.get(id);return row?.status==="proposal"||row?.kind==="assistant";}));
   const details=receipt.coverage==="partial"||receipt.changed||receipt.calls>0||receipt.preferences;
   if(!rows.length&&!details&&!missing)return <span className="evidence-empty">未找到可用依据</span>;
   const draft=()=>{
     const statement=(cleaned??answer).trim();
     if(!project)return;
-    open({project,tab:"decisions",draft:{statement,status:"confirmed",
-      basis:"由本轮回答预填。请核对、精简后再保存。要绑定原件，请从项目资料打开原文并确认采用。"}});
+    open({project,tab:"decisions",draft:{statement,status:caution?"proposal":"confirmed",
+      basis:(caution?"这份回答需要核实，先按提议填写。":"由本轮回答预填。")+"请核对、精简后再保存。要绑定原件，请从项目资料打开原文并确认采用。"}});
   };
   return <div className="evidence" data-testid="evidence" aria-label="本轮资料">
+    <ReferenceNotes rows={rows} used={used} show={show} expand={()=>expand(true)}/>
     <div className="evidence-tools">
       <button className="evidence-toggle" aria-expanded={expanded} data-testid="show-evidence" onClick={()=>expand(!expanded)}>
         <Icon name={rows.length?"folder":"info"} size={14}/>
@@ -92,10 +117,11 @@ function Receipt({receipt,answer,project,open,used,missing,statement:cleaned,val
         <Icon name={expanded?"down":"right"} size={13}/>
       </button>
       {!!project&&!!rows.length&&<>
-        <button data-testid="adopt-answer" onClick={draft}>确认采用</button>
+        <button data-testid="adopt-answer" onClick={draft}>{caution?"核对并记录":"确认采用"}</button>
         <button data-testid="correct-answer" onClick={()=>open({project,tab:"decisions",decision:active})}>纠正</button></>}
       {!!missing&&<span className="evidence-alert">找不到对应依据{missing>1?" × "+missing:""}</span>}
     </div>
+    {!used.length&&!!rows.length&&!missing&&<div className="evidence-note">回答没有标明可回查的依据。</div>}
     {(receipt.changed||receipt.coverage==="partial")&&<div className="evidence-note">
       {receipt.changed&&"旧依据可能已变，请重新核对。"}{receipt.coverage==="partial"&&"只提供了部分内容。"}
     </div>}
@@ -132,7 +158,7 @@ export function AnswerEvidence({receipt,owner,project,answer,open,children}:Prop
           const row=valid.get(m.ref);
           if(!row||!m.index)return <span data-testid="citation-unavailable" className="evidence-mark invalid" title="找不到对应依据">?</span>;
           return <button data-testid="citation" className="evidence-mark" title={label(row)} aria-label={"依据 "+m.index+" · "+label(row)}
-            onClick={()=>show(row)}>{m.index}</button>;
+            onClick={()=>row.citation&&!row.history?open({project,citation:row.citation}):show(row)}>{m.index}</button>;
         },
         footer:({node,children})=>{
           const summary=markOf(node)?.summary;

@@ -60,3 +60,35 @@ test("formatted citation links are inert, and removing a prose reference leaves 
   ]}]},new Map([["R13","R13"]]),source);
   assert.equal(result.statement,"文  `a[R13]`");
 });
+
+test("bracket padding maps only exact delivered prose references and never turns a disguised link into a link",()=>{
+  const text="文 [ R13 ] [R13  ] [ R14] [ R88 ] [R 13] [   R13] R13 \n\n[ R13 ](https://example.invalid) `[ R13 ]`";
+  const html=renderToStaticMarkup(createElement(AnswerEvidence,{
+    receipt,owner:"a",project:"p",answer:text,open:()=>{},children:createElement(Source,{text}),
+  }));
+  assert.equal(html.match(/data-testid="citation"/g)?.length,3);
+  assert.equal(html.match(/data-testid="citation-unavailable"/g)?.length,2);
+  assert(!html.includes("href="));
+  assert.match(html,/<code>\[ R13 \]<\/code>/);
+  assert(html.includes("核对并记录"));
+});
+
+test("visible receipt states distinguish an external observation and unreferenced confirmed records",()=>{
+  const render=(text:string,refs:LocalEvidence[])=>renderToStaticMarkup(createElement(AnswerEvidence,{
+    receipt:{...receipt,refs},owner:"a",project:"p",answer:text,open:()=>{},children:createElement(Source,{text}),
+  }));
+  const observed:LocalEvidence={kind:"external",ref:"R21",digest:"x",observedAt:1,asOf:"2026-12-03",record:"snapshot"};
+  const confirmed:LocalEvidence={...observed,kind:"decision",ref:"R22",record:"actual",status:"confirmed"};
+  const mixed=render("已知 [R21]",[observed,confirmed]);
+  assert.match(mixed,/外部快照 · 2026-12-03/);
+  assert.match(mixed,/当前状态需另查/);
+  assert.match(mixed,/回答未引用此条/);
+  assert.match(mixed,/核对并记录/);
+  assert(!mixed.includes("确认采用"));
+  assert.match(render("已有 [R22]",[confirmed]),/确认采用/);
+  assert.match(render("未知",[file]),/回答没有标明可回查的依据/);
+  const conflict=render("有两份 [R22] [R23]",[{...confirmed,conflict:true},{...confirmed,ref:"R23",conflict:true},observed]);
+  assert.equal(conflict.match(/决定有冲突/g)?.length,2);
+  assert.match(conflict,/查看全部 3 条记录/);
+  assert(!conflict.includes("确认采用"));
+});

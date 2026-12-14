@@ -69,6 +69,8 @@ try {
   await t("close-projects").click();
   await t("adopt-answer").click();
   assert.match(await t("decision-text").inputValue({timeout:3000}),/返回乙城/);
+  assert.equal(await t("decision-state").inputValue(),"proposal","one unresolved citation needs review");
+  await t("decision-state").selectOption("confirmed");
   assert.equal(await t("decision-state").inputValue(),"confirmed");
   await page.getByRole("button",{name:"取消",exact:true}).click();
   await t("close-projects").click();
@@ -99,6 +101,7 @@ try {
   for(let n=0;n<2;n++) {
     await t("adopt-answer").click();
     await t("decision-text").fill(custom);
+    await t("decision-state").selectOption("confirmed");
     await t("save-decision").click();
     await t("decision").waitFor();
     await roundTrip();
