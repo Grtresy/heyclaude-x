@@ -17,6 +17,8 @@ export class Projects {
   private retiring?:UtilityProcess;
   private requests=new Map<number,Pending>();
   private starting=new Map<string,{epoch:string;ready:Promise<void>}>();
+  // A timed-out start may still create a watcher. Keep the sent epoch until the worker stops it.
+  private watching=new Map<string,string>();
   private closed=false;
   private removing=false;
   async modelInfo(){
@@ -73,7 +75,8 @@ export class Projects {
       if("changed" in response){ this.changed(response.changed); return; }
       if("deactivated" in response){
         const id=response.deactivated;
-        if(this.starting.get(id)?.epoch!==response.epoch || this.changing.has(id))return;
+        if(!response.epoch||this.watching.get(id)!==response.epoch||this.changing.has(id))return;
+        this.watching.delete(id);
         this.starting.delete(id);
         this.cancel(id);
         this.catalog.revoke(id);
@@ -92,6 +95,7 @@ export class Projects {
       const restart=this.retiring===proc;
       this.retiring=undefined;
       this.worker=undefined;
+      this.watching.clear();
       this.starting.clear();
       this.cancel();
       this.catalog.revoke();
@@ -106,6 +110,7 @@ export class Projects {
   private retire(proc:UtilityProcess) {
     if(this.closed || this.retiring || this.worker!==proc)return;
     this.retiring=proc;
+    this.watching.clear();
     this.starting.clear();
     this.cancel();
     this.catalog.revoke();
@@ -141,7 +146,10 @@ export class Projects {
       const worker=this.process();
       const timer=setTimeout(()=>{ this.requests.delete(key); reject(unavailable()); },timeout);
       this.requests.set(key,{project:scope.id,done:value=>resolve(value as Operations[K][1]),fail:reject,timer});
-      try { worker.postMessage({key,project:scope.id,epoch:scope.epoch,method,data} as Request); }
+      try {
+        if(method==="start")this.watching.set(scope.id,scope.epoch);
+        worker.postMessage({key,project:scope.id,epoch:scope.epoch,method,data} as Request);
+      }
       catch { clearTimeout(timer); this.requests.delete(key); reject(unavailable()); }
     });
   }
@@ -178,6 +186,7 @@ export class Projects {
     }
     this.changing.add(id);
     this.cancel(id);
+    this.watching.delete(id);
     this.starting.delete(id);
     try {
       // Keep a paused entry until the worker confirms disk cleanup. A crash leaves a retry path.
@@ -227,6 +236,8 @@ export class Projects {
   authorize(a:Authorization) {if(!this.catalog.valid(a)) throw unavailable();}
   stop() {
     this.closed=true;
+    this.watching.clear();
+    this.starting.clear();
     this.cancel();
     this.selections.clear();
     this.catalog.revoke();

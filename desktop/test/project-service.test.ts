@@ -11,10 +11,11 @@ import {projectLab} from "./fixtures/project-lab";
 class Port extends EventEmitter {
   readonly sent:Request[]=[];
   kills=0;
+  holdStart=false;
   failure:"none"|"lost"|"throw"|"fail"="none";
   postMessage(request:Request){
     this.sent.push(request);
-    if(request.method==="search")return;
+    if(request.method==="search"||request.method==="start"&&this.holdStart)return;
     if(request.method==="stop"){
       if(this.failure==="throw")throw new Error("no port");
       if(this.failure==="lost")return;
@@ -156,4 +157,32 @@ test("autonomous watcher shutdown drops only its matching generation, including 
   await service.refresh(b);
   assert.equal(count(),3);
   assert(service.catalog.valid(current));
+});
+
+test("a late start and autonomous stop still revoke the exact project after the request timeout",async t=>{
+  const {service,a,b,first}=await setup(t);
+  const kept=service.catalog.allow(a,"A","full")!;
+  t.mock.timers.enable({apis:["setTimeout"]});
+  first.holdStart=true;
+  const late=assert.rejects(service.configure(b,"rebuild"));
+  await new Promise(resolve=>setImmediate(resolve));
+  const start=first.sent.at(-1)!;
+  assert.equal(start.method,"start");
+  assert.equal(start.project,b);
+  t.mock.timers.tick(10_001);
+  await late;
+  const granted=service.catalog.allow(b,"A","full")!;
+  first.emit("message",{key:start.key});
+  assert(service.catalog.valid(granted));
+  first.emit("message",{deactivated:b,epoch:start.epoch});
+  assert(!service.catalog.valid(granted));
+  assert(service.catalog.valid(kept));
+  first.holdStart=false;
+  await service.refresh(b);
+  assert.equal(first.sent.filter(r=>r.method==="start"&&r.project===b).length,3);
+  assert(!service.catalog.access(b,"A"));
+  await service.configure(b,"rebuild");
+  const fresh=service.catalog.allow(b,"A","full")!;
+  first.emit("message",{deactivated:b,epoch:start.epoch});
+  assert(service.catalog.valid(fresh)&&service.catalog.valid(kept));
 });
