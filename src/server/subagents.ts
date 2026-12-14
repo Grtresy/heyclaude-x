@@ -74,6 +74,7 @@ export class ToolAttribution {
   private calls = new Map<string, Call>();
   private waiting = new Map<string, { resolve(call: Call): void; reject(error: Error): void }>();
   private claimed = new Set<string>();
+  private claiming = new Set<string>();
   private conflicts = new Set<string>();
 
   observe(id: string, name: string, parentId?: string) {
@@ -93,32 +94,44 @@ export class ToolAttribution {
     // SDK tool() types extra as unknown. The bundled CLI writes this metadata itself, after any
     // caller metadata; the MCP server passes params._meta through as extra._meta.
     const id = (extra as { _meta?: Record<string, unknown> } | undefined)?._meta?.["claudecode/toolUseId"];
-    if (typeof id !== "string" || !id || this.claimed.has(id) || this.waiting.has(id)) throw new Error("Missing or duplicate SDK tool attribution; tool was not run.");
-    const call = await this.lookup(id, `mcp__local__${name}`, timeoutMs);
-    this.claimed.add(id);
-    return { id, ...(call.parentId ? { parentId: call.parentId } : {}) };
+    if (typeof id !== "string" || !id || this.claimed.has(id) || this.claiming.has(id) || this.waiting.has(id)) throw new Error("Missing or duplicate SDK tool attribution; tool was not run.");
+    // Even an already observed call yields at await. Reserve the ID before lookup.
+    const claiming = this.claiming;
+    claiming.add(id);
+    try {
+      const call = await this.lookup(id, `mcp__local__${name}`, timeoutMs);
+      if (claiming !== this.claiming) throw new Error("Turn ended; tool was not run.");
+      if (this.conflicts.has(id)) throw new Error("Conflicting SDK tool attribution; tool was not run.");
+      this.claimed.add(id);
+      return { id, ...(call.parentId ? { parentId: call.parentId } : {}) };
+    } finally {
+      claiming.delete(id);
+    }
   }
 
   async lookup(id: string, name: string, timeoutMs = 5000): Promise<Call> {
     if (!id || this.waiting.has(id)) throw new Error("Missing or duplicate SDK tool attribution; tool was not run.");
+    const waiting = this.waiting;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const call = this.calls.get(id) ?? await new Promise<Call>((resolve, reject) => {
-        this.waiting.set(id, { resolve, reject });
+        waiting.set(id, { resolve, reject });
         timer = setTimeout(() => reject(new Error("SDK tool attribution timed out; tool was not run.")), timeoutMs);
       });
+      if (waiting !== this.waiting) throw new Error("Turn ended; tool was not run.");
       if (this.conflicts.has(id)) throw new Error("Conflicting SDK tool attribution; tool was not run.");
       if (call.name !== name) throw new Error("SDK tool attribution mismatch; tool was not run.");
       return call;
     } finally {
       clearTimeout(timer);
-      this.waiting.delete(id);
+      waiting.delete(id);
     }
   }
 
   clear() {
     for (const pending of this.waiting.values()) pending.reject(new Error("Turn ended; tool was not run."));
-    this.waiting.clear();
+    this.waiting = new Map();
+    this.claiming = new Set();
     this.calls.clear();
     this.claimed.clear();
     this.conflicts.clear();

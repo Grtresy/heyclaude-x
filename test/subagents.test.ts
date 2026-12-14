@@ -162,3 +162,28 @@ test("ExitPlanMode's plan is taken from the model's raw tool input, which the CL
   msgs.accept({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "p2", name: "ExitPlanMode", input: {} }] } } as any);
   assert.equal(msgs.planText("p2"), "我的计划：改 b.py", "falls back to the text written before the call");
 });
+
+test("pre-observed tool IDs have one owner even when two MCP invocations race", async () => {
+  const attribution = new ToolAttribution();
+  for (const name of ["project_search", "read_file"] as const) {
+    attribution.observe(name, "mcp__local__" + name);
+    const first = attribution.claim(name, extra(name));
+    await assert.rejects(attribution.claim(name, extra(name)), /duplicate/);
+    assert.deepEqual(await first, { id: name });
+  }
+});
+
+test("clearing a pending join cannot remove a new join or approve an old observed call", async () => {
+  const attribution = new ToolAttribution();
+  const old = attribution.claim("read_file", extra("a"));
+  attribution.observe("b", "mcp__local__project_search");
+  const joined = attribution.claim("project_search", extra("b"));
+  attribution.clear();
+  const next = attribution.claim("read_file", extra("a"), 500);
+  const results = await Promise.allSettled([old, joined]);
+  attribution.observe("a", "mcp__local__read_file", "next");
+  assert.deepEqual(await next, { id: "a", parentId: "next" });
+  assert.deepEqual(results.map(r=>r.status), ["rejected", "rejected"]);
+  attribution.observe("b", "mcp__local__project_search");
+  assert.deepEqual(await attribution.claim("project_search", extra("b")), {id:"b"});
+});

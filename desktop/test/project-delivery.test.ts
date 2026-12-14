@@ -376,3 +376,54 @@ test("a generic reason question cannot pull unrelated private history, even thro
   await add("confirmed","第三站为丙城，丙城过夜。");
   assert.deepEqual(await ask(why,scope.id),[]);
 });
+
+test("a change beyond the first 24 listed versions is reported on a new hit for the same source",async t=>{
+  const {memory,meta,file,index}=lab(t);
+  for(let i=0;i<30;i++)file("行程"+String(i).padStart(2,"0")+".txt","乙城过夜初稿");
+  await index.scan();
+  const job=memory.begin({id:randomUUID(),meta,read:true,text:"J-1000",valid:()=>true})!;
+  await job.prepare();job.received();
+  const call=async(name:"project_search"|"project_list_sources",args:Record<string,unknown>)=>{
+    const result=await job.call(job.grant!,randomUUID(),name,args,new AbortController().signal);
+    assert(!result.isError);
+    job.reported(result,args);
+    return JSON.parse(result.text);
+  };
+  const first=await call("project_list_sources",{});
+  const second=await call("project_list_sources",{cursor:first.next});
+  assert.equal(first.items.length,20);
+  const last=second.items.at(-1);
+  assert.equal(second.items.length,10);
+  const before=await call("project_search",{query:"J-1000"});
+  assert.equal(before.coverage,"partial");assert(!before.changed);
+  file(last.name,"J-1000 乙城新址");await index.scan();
+  const after=await call("project_search",{query:"J-1000"});
+  assert.equal(after.items[0].name,last.name);
+  assert(after.changed&&after.coverage==="partial");
+  assert(job.receipt("received").changed);
+  job.end();
+});
+
+test("a stale decision blocks a retry but a delivered turn can still look up another current source",async t=>{
+  const {next,memory,meta,book,scope,file,index}=lab(t);
+  file("决定.txt",statement);file("日程.txt","J-715 次日早会");await index.scan();
+  const f=index.lookup("乙城").matches[0].source;
+  await book.update({request:randomUUID(),revision:book.revision,project:scope.id,action:{op:"add",
+    data:{statement,status:"confirmed",citation:{id:f.id,version:f.version,part:0}}}});
+  const retry=next()!;
+  await retry.prepare();
+  const job=memory.begin({id:randomUUID(),meta,read:true,text:"乙城过夜",valid:()=>true})!;
+  assert((await job.prepare())!.contextV1.items.some(i=>i.kind==="decision"));
+  job.received();
+  file("决定.txt","决定已修改");await index.scan();
+  await assert.rejects(retry.revalidate());
+  const args={query:"J-715"};
+  const result=await job.call(job.grant!,randomUUID(),"project_search",args,new AbortController().signal);
+  assert(!result.isError);
+  job.reported(result,args);
+  const response=JSON.parse(result.text);
+  assert.equal(response.items[0].excerpt,"J-715 次日早会");
+  assert(response.changed&&response.coverage==="partial");
+  assert(job.receipt("received").changed);
+  retry.end();job.end();
+});

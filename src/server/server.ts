@@ -514,6 +514,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
       return { content: [{ type: "text" as const, text: String((error as Error).message) }], isError: true };
     }
     const { id, parentId } = call;
+    if (pending.has(id)) return toMcpToolResult({ text: "Duplicate SDK tool id; tool was not run.", isError: true });
     if (isProjectTool(name) && (!assistant.read || !activeRead || reads.current!==activeRead || conn?.readyState!==1 ||
         !busy || parentId!==undefined || !validReadParams(name,input))) {
       return toMcpToolResult({text:"Project evidence unavailable for this turn.",isError:true});
@@ -536,9 +537,11 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
         settled = true;
         deadline?.cancel();
         signal?.removeEventListener("abort", aborted);
-        reads.finish(id);
-        pending.delete(id);
-        waitingMessages.delete(id);
+        if (pending.get(id)?.finish === finish) {
+          reads.finish(id);
+          pending.delete(id);
+          waitingMessages.delete(id);
+        }
         eventLog.write("tool_call", { session: logPrefix, tool: name, durationMs: Math.round(performance.now() - began),
           error: result.isError === true, ...(notifiedReason ? { reason: notifiedReason } : {}) });
         resolve(result);
@@ -912,7 +915,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
         reads.close();
         // A background worker's requests and calls go on after the main turn's result.
         permissions.denyAll("The turn ended before this permission request was answered.", "turn_ended", backgroundCall);
-        for (const [id, entry] of [...pending]) if (!backgroundCall(entry.parentId)) { entry.cancel("turn_ended", "The turn ended before the tool completed."); pending.delete(id); }
+        for (const entry of [...pending.values()]) if (!backgroundCall(entry.parentId)) entry.cancel("turn_ended", "The turn ended before the tool completed.");
         messages.finish("本轮已结束");
         // Issue #22: an API failure ends the turn with subtype "success" and is_error; other failures have their own
         // subtype and `errors` (texts that are never forwarded or logged).

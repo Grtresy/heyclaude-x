@@ -86,15 +86,20 @@ export class ProjectTurn {
   private drift=false;
   get changed(){return this.drift;}
   acknowledge(rows:LocalEvidence[]) {
+    for(const c of this.extras?.dependencies??[])this.acknowledged.set(c.id+":"+c.version,c);
     for(const {citation} of rows)if(citation)this.acknowledged.set(citation.id+":"+citation.version,citation);
   }
-  private async checkEarlier(body:Payload) {
+  private async checkEarlier(body:Payload,delivered:LocalEvidence[]) {
     if(!this.drift&&this.acknowledged.size){
       const previous=[...this.acknowledged.values()];
       // Bound the number of re-reads per request, even across several pages of a large directory.
       if(previous.length>24)body.coverage="partial";
-      try {await this.db.validate(this.p,previous.slice(0,24),this.folder);}
-      catch { this.check(); this.drift=true; }
+      const versions=new Map(delivered.flatMap(r=>r.citation?[[r.citation.id,r.citation.version] as const]:[]));
+      if(previous.some(p=>versions.has(p.id)&&versions.get(p.id)!==p.version))this.drift=true;
+      else {
+        try {await this.db.validate(this.p,previous.slice(0,24),this.folder);}
+        catch { this.check(); this.drift=true; }
+      }
     }
     if(this.drift){body.changed=true;body.coverage="partial";}
   }
@@ -136,10 +141,10 @@ export class ProjectTurn {
     this.extras=undefined;
   }
   private ref(){return "R"+(this.prefix+(++this.next));}
-  private async verify(items:LocalEvidence[]) {
+  private async verify(items:LocalEvidence[],initial=true) {
     this.check();
     const refs=items.flatMap(i=>i.citation?[i.citation]:[]);
-    refs.push(...this.extras?.dependencies??[]);
+    if(initial)refs.push(...this.extras?.dependencies??[]);
     if(refs.length){
       // A failed final source check cannot be downgraded to a plain user turn.
       this.checking=true;
@@ -301,12 +306,12 @@ export class ProjectTurn {
     if(unsafeText(body.items.map(i=>i.excerpt??i.name).join("\n")))throw stop();
     if(this.total+bytes(body)>MAX_BYTES*this.blocks && !await this.more(signal))return error('budget_exhausted',limitMsg);
     this.check();signal?.throwIfAborted();
-    await this.checkEarlier(body);
+    await this.checkEarlier(body,delivered);
     this.check();signal?.throwIfAborted();
     const text=JSON.stringify(body),size=Buffer.byteLength(text);
     if(size>MAX_PROJECT_RESULT)throw stop();
     if(this.total+size>MAX_BYTES*this.blocks)return error('budget_exhausted',limitMsg);
-    await this.verify(delivered);
+    await this.verify(delivered,false);
     this.check();
     signal?.throwIfAborted();
     if(cursor)this.cursors.delete(cursor);
