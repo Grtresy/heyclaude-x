@@ -556,3 +556,30 @@ test("F7 never grants consent, changes the local mode, or lets the read tool run
   await settle(()=>!!task.socket.result("auto-task"));
   assert(task.socket.result("auto-task")?.isError&&!existsSync(join(b,"unattended.txt")));
 });
+
+test("a global opt-out binds unsettled requests, run slots and next-turn drafts, even after turning memory back on",async t=>{
+  const {make}=await setup(t);
+  let enabled=true;
+  const a=make(),b=make(caps,{memoryEnabled:()=>enabled});
+  const toggle=(on:boolean)=>{enabled=on;b.s.invalidateMemory();};
+  const plain=()=>{
+    assert(!last(b.socket).contextV1&&!last(b.socket).projectReadGrant&&!b.user().memorySource);
+    b.received();
+  };
+  a.send();b.send();
+  toggle(false);toggle(true);
+  a.s.cancelQueued();plain();
+  toggle(false);
+  b.s.queueNext("关闭期间排队",[pixel]);toggle(true);b.done();plain();
+  assert.equal(last(b.socket).text,"关闭期间排队");
+  assert.deepEqual(last(b.socket).content,[pixel]);
+  b.s.queueNext("排队后关闭又开启");toggle(false);toggle(true);b.done();plain();
+  b.done();
+  b.s.sendUser("关闭时触发的首条",[],undefined,undefined,true,false);plain();
+  b.done();
+  a.send();b.send();enabled=false;
+  a.s.cancelQueued();plain();b.done();
+  toggle(true);b.send();
+  await settle(()=>!!last(b.socket).contextV1);
+  assert(b.user().memorySource);
+});

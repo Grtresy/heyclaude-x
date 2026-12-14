@@ -185,6 +185,9 @@ function historyScope(owner:string,project?:string):HistoryScope {
 function memoryEnabled() {
   try {return !!knowledge?.settings().enabled;}catch{return false;}
 }
+// A click made while memory is off, or interrupted by an opt-out, stays plain through a handshake.
+let memoryEpoch=0;
+const memoryTicket=()=>memoryEnabled()?memoryEpoch:null;
 let projects:Projects | undefined;
 const projectService = () => {
   if (!projects) throw new Error("本机项目登记不可用，已停用自动读取。请检查备份。");
@@ -1221,7 +1224,7 @@ function userImageBlocks(images: unknown) {
 }
 
 function startInteractive(workspace: string, connectionId: string, first?: FirstMessage,
-  managed?: { target: ChatTarget; launch: ChatLaunch }, codeScope?:ConversationScope) {
+  managed?: { target: ChatTarget; launch: ChatLaunch }, codeScope?:ConversationScope,ticket=memoryTicket()) {
   return interactiveRequest(async () => {
     if (connectionId !== selectedId) throw new Error("当前服务器已切换");
     const images = first ? userImageBlocks(first.images) : [];
@@ -1284,7 +1287,7 @@ function startInteractive(workspace: string, connectionId: string, first?: First
             if (current===session && !quitting) resetView(managed.target);
             if (!quitting) emit({ type:"link_notice",message:closing ? "排队的消息已保留为草稿。" : "未发送的首条消息已取回。后续输入可在对话范围中打开。" });
           },
-        }, true);
+        }, true,ticket===memoryEpoch);
         if(!managed && sessionScope?.projectId && sessionScope.memoryOff && pending) {
           const key=projectDraftPrefix(pending.origin)+sessionScope.projectId;
           // Respect a new, different draft typed while the connection was starting.
@@ -1922,6 +1925,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("saveMemorySettings",(revision:number,options:MemoryOptions,project?:string,use?:boolean)=>{
     const prev=knowledgeService().settings();
     knowledgeService().saveSettings(revision,options,project,use);
+    if(!options.enabled)memoryEpoch++;
     if(!options.enabled||!options.history||!options.extract||prev.background&&!options.background)reviews.clear();
   });
   const checkReview=(owner:string,project:string)=>{
@@ -2122,12 +2126,13 @@ if (primaryInstance) app.whenReady().then(async () => {
   });
   handle("startChat", (target: ChatDraft, requestId: string, first: FirstMessage, memoryOff?: boolean) => {
     if (!first || !target?.revision) throw new Error("请先检查草稿和附件");
+    const ticket=memoryTicket();
     return fromChat(target).launch(target.draftId, requestId, launch => {
       if (memoryOff === true || first.memoryOff===true) launch.scope.memoryOff = true;
       if (launch.scope.projectId) projectService().catalog.get(launch.scope.projectId,true);
       if (target.projectId!==launch.scope.projectId) throw new Error("草稿与项目不匹配");
       return startInteractive(launch.workspace,target.connectionId,first,{
-        target:{draftId:target.draftId,connectionId:target.connectionId,projectId:launch.scope.projectId},launch});
+        target:{draftId:target.draftId,connectionId:target.connectionId,projectId:launch.scope.projectId},launch},undefined,ticket);
     },target.revision);
   });
   handle("retainedWorkspaces", (owner: string) => {
@@ -2365,6 +2370,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     return running.bg.output(taskId, 40);
   });
   handle("send", async (text: string, images?: unknown, localId?: string, nextStepId?: string) => {
+    const ticket=memoryTicket();
     // Issue #21: pasted or dropped images arrive as bytes and are checked again here (header, size, count).
     const blocks = Array.isArray(images) ? images.map((bytes) => userImageFromBytes(imageBytes(bytes))) : [];
     checkImageCount(blocks.length, blocks.reduce((total, block) => total + Buffer.byteLength(block.data, "base64"), 0));
@@ -2385,7 +2391,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (!s || (localId !== undefined && localId !== s.meta.localId)) throw new Error("当前会话已更改，请重新查看输入框");
     // `/btw <问题>` goes to the side (side-question.ts), never into the conversation.
     if (nextStepId === undefined && sendSideQuestion(s, text, blocks.length)) return;
-    s.sendUser(text.trim(), blocks, nextStepId, undefined, true);
+    s.sendUser(text.trim(), blocks, nextStepId, undefined, true,ticket===memoryEpoch);
   });
   // Issue #93: messages for after the running turn, on the conversation on screen only (as with "send").
   const queueSession = (localId: unknown) => {

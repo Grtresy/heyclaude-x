@@ -882,13 +882,13 @@ export class LiveSession {
   // ---- user actions ----
 
   /** images (issue #21): checked blocks built from bytes the user pasted or dropped. */
-  sendUser(text: string, images: UserImageBlock[] = [], nextStepId?: string, dispatch?: FirstDispatch, desktop=false) {
+  sendUser(text: string, images: UserImageBlock[] = [], nextStepId?: string, dispatch?: FirstDispatch, desktop=false, allowMemory=true) {
     if (nextStepId !== undefined) {
       const card = this.items.findLast(i => i.kind === "next_step" || i.kind === "user");
       if (nextStepId !== this.activeNextStep || card?.kind !== "next_step" || card.id !== nextStepId ||
           !card.actions?.some(action => action.label === text)) throw new Error("这张下一步卡片已失效");
     }
-    this.sendPrompt(text, { images, dispatch, desktop });
+    this.sendPrompt(text, { images, dispatch, desktop, allowMemory });
   }
 
   disableMemory() {
@@ -973,7 +973,7 @@ export class LiveSession {
    * While Claude works, a server that queues messages (issue #17) takes this one into the same input stream; Claude
    * Code reads it when it is ready. Background events still wait for an idle agent.
    */
-  private sendPrompt(text: string, options: { continued?: boolean; images?: UserImageBlock[]; dispatch?: FirstDispatch; desktop?:boolean } = {}) {
+  private sendPrompt(text: string, options: { continued?: boolean; images?: UserImageBlock[]; dispatch?: FirstDispatch; desktop?:boolean;allowMemory?:boolean } = {}) {
     this.cfg.verifyWorkspace?.();
     const append = this.canAppend;
     if (this.status !== "ready" && !append) throw new Error(this.status === "busy" ? "上一轮还没结束" : "还没连上服务器");
@@ -986,7 +986,7 @@ export class LiveSession {
     }
     const id = randomUUID();
     const item: UserItem = { kind: "user", id, text: options.continued ? "继续" : text,
-      ...(options.desktop && !this.meta.memoryOff && !this.meta.forkedFrom && this.meta.memoryIdentity && this.cfg.memoryEnabled?.()
+      ...(options.desktop && options.allowMemory!==false && !this.meta.memoryOff && !this.meta.forkedFrom && this.meta.memoryIdentity && this.cfg.memoryEnabled?.()
         ? {memorySource:true} : {}),
       ...(append ? { appended: true } : {}), ...(options.continued ? { continued: true } : {}),
       // Only the type and size stay on this computer, as with read_file's images.
@@ -1009,7 +1009,7 @@ export class LiveSession {
       if(job&&!job.valid)throw new Error("资料范围已变化");
       if(this.events.length&&job){job.end();job=undefined;payload=undefined;}
       // Even an already displayed peer event travels with the next message.
-      if(append||this.events.length)delete item.memorySource;
+      if(append||this.events.length||this.meta.memoryOff||!this.cfg.memoryEnabled?.())delete item.memorySource;
       const sendImages = images.length > 0 && this.serverCaps.userImages === true;
       const unsent = images.length > 0 && !sendImages;
       const prefix = this.notes.length ? `[${this.notes.join("；")}]\n\n` : "";
@@ -1054,6 +1054,7 @@ export class LiveSession {
       if(options.desktop&&this.cfg.activeOwner?.()===false)throw new Error("连接已切换，本轮没有发送");
       this.memoryChannel.finish();
       let job:EvidenceJob|undefined;
+      if(item.memorySource&&(this.meta.memoryOff||!this.cfg.memoryEnabled?.()))delete item.memorySource;
       if(item.memorySource && !append && !this.events.length && !options.continued && !this.notes.length) {
         if(this.memoryChannel.enabled&&Buffer.byteLength(text)>16*1024) {
           transmit(undefined,undefined,"消息较长，本轮未附资料。");
@@ -1137,6 +1138,10 @@ export class LiveSession {
   }
   invalidateMemory(leaving=false) {
     this.memoryChannel.finish(true,true);
+    if(this.meta.memoryOff||!this.cfg.memoryEnabled?.()){
+      if(this.waiting?.item&&!this.waiting.original)delete this.waiting.item.memorySource;
+      for(const next of this.nextQueue)next.allowMemory=false;
+    }
     if(leaving){
       if(this.nextQueue.length){this.nextPaused=true;this.emitAux();}
       if(this.waiting?.desktop&&(!this.retrieving||this.cfg.keepUnsent||this.waiting.managed))this.cancelQueued(undefined,false,true);
@@ -1481,14 +1486,14 @@ export class LiveSession {
    * first one goes as soon as the turn ends; a turn the user stopped pauses the queue until they continue or clear it.
    * Kept on this computer only while the session is open.
    */
-  private nextQueue: Array<{ id: string; text: string; images: UserImageBlock[] }> = [];
+  private nextQueue: Array<{ id: string; text: string; images: UserImageBlock[];allowMemory:boolean }> = [];
   private nextPaused = false;
 
   queueNext(text: string, images: UserImageBlock[] = []) {
     if (this.status === "closed") throw new Error("会话已关闭");
     if (this.status === "ready" && !this.nextQueue.length && !this.nextPaused) { this.sendPrompt(text, { images,desktop:true }); return; } // nothing to wait for
     if (this.nextQueue.length >= MAX_NEXT_QUEUE) throw new Error(`最多排 ${MAX_NEXT_QUEUE} 条，先撤回或等前面的发出去`);
-    this.nextQueue.push({ id: randomUUID(), text, images });
+    this.nextQueue.push({ id: randomUUID(), text, images,allowMemory:!this.meta.memoryOff&&!!this.cfg.memoryEnabled?.() });
     this.emitAux();
   }
 
@@ -1515,7 +1520,7 @@ export class LiveSession {
     if (this.status === "busy" && !this.canAppend) throw new Error("这个服务器不支持在运行中补充消息，请升级服务器");
     const [entry] = this.nextQueue.splice(index, 1);
     if (!this.nextQueue.length) this.nextPaused = false;
-    try { this.sendPrompt(entry.text, { images: entry.images,desktop:true }); }
+    try { this.sendPrompt(entry.text, { images: entry.images,desktop:true,allowMemory:entry.allowMemory }); }
     catch (error) { this.nextQueue.splice(index, 0, entry); throw error; }
     finally { this.emitAux(); }
   }
@@ -1526,7 +1531,7 @@ export class LiveSession {
   private drainNext(): boolean {
     if (this.status !== "ready" || this.queueAhead !== undefined || this.needsInput || this.nextPaused || !this.nextQueue.length) return false;
     const next = this.nextQueue.shift()!;
-    try { this.sendPrompt(next.text, { images: next.images,desktop:true }); }
+    try { this.sendPrompt(next.text, { images: next.images,desktop:true,allowMemory:next.allowMemory }); }
     catch (error) {
       this.nextQueue.unshift(next);
       this.nextPaused = true;
