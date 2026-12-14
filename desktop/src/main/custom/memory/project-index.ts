@@ -30,8 +30,13 @@ CREATE TRIGGER cleanup AFTER DELETE ON parts BEGIN DELETE FROM ft WHERE rowid=ol
 PRAGMA user_version=2;`;
 type Row=Entry & {id:string; version:string; state:Source["state"]; reason:string|null; observedAt:number; count:number;digest:string};
 type Hit=Row & { part:number; locator:string; heading:string|null; body:string; fingerprint:string };
+type Pending={id:string;entry:Entry};
+type Restore={source:Row;entry:Entry};
 const partDigest=(version:string,count:number,part:number,locator:string,heading:string|null,body:string)=>
   sha(JSON.stringify([version,count,part,locator,heading,body]));
+const intact=(r:Row,h:Hit)=>Number.isSafeInteger(h.part)&&h.part>=0&&h.part<r.count&&
+  typeof h.locator==="string"&&typeof h.body==="string"&&(typeof h.heading==="string"||h.heading===null)&&
+  h.fingerprint===partDigest(r.version,r.count,h.part,h.locator,h.heading,h.body);
 export const dbFile=(home:string,id:string)=>{
   if(!uuid(id)) throw new Error("无效的项目编号");
   return path.join(home,id+".sqlite");
@@ -157,8 +162,11 @@ export class ProjectIndex {
     return true;
   }
   private invalidateRow(r:Row) {
-    this.hints.delete(r.id);
     if(this.task)this.invalidated.add(r.id);
+    this.clearParts(r);
+  }
+  private clearParts(r:Row) {
+    this.hints.delete(r.id);
     this.transaction(()=>{
       this.db.prepare("DELETE FROM parts WHERE source=?").run(r.id);
       this.db.prepare("UPDATE sources SET state='pending',reason=NULL,count=0,version='',digest=NULL WHERE id=?").run(r.id);
@@ -170,8 +178,7 @@ export class ProjectIndex {
     catch { this.invalidateRow(r); this.notify(); return false; }
   }
   private confirmPart(row:Row,h:Hit|undefined) {
-    if(!h || h.part<0 || h.part>=row.count ||
-       h.fingerprint!==partDigest(row.version,row.count,h.part,h.locator,h.heading,h.body)) {
+    if(!h||!intact(row,h)) {
       this.invalidateRow(row);
       this.notify();
       throw new Error("本机索引损坏，请刷新项目资料");
@@ -206,7 +213,7 @@ export class ProjectIndex {
 
   private reconcile(entries:Entry[],retry:boolean) {
     const before=new Map((this.db.prepare("SELECT * FROM sources").all() as unknown as Row[]).map(row=>[row.rel,row]));
-    const pending:{id:string;entry:Entry}[]=[];
+    const pending:Pending[]=[],restore:Restore[]=[];
     const remove=this.db.prepare("DELETE FROM sources WHERE id=?");
     const insert=this.db.prepare("INSERT INTO sources (id,rel,stamp,kind,size,version,state,reason,observedAt) VALUES (?,?,?,?,?,?,?,?,?)");
     this.transaction(()=>{
@@ -215,7 +222,10 @@ export class ProjectIndex {
         if(++checked%128===0)this.permit?.();
         const old=before.get(entry.rel);
         before.delete(entry.rel);
-        if(old && old.stamp===entry.stamp && old.state!=="pending" && !(retry && old.state==="failed")) continue;
+        if(old && old.stamp===entry.stamp && old.state!=="pending" && !(retry && old.state==="failed")) {
+          if(old.state==="ready"&&!entry.skip&&this.hints.get(old.id)?.version!==old.version)restore.push({source:old,entry});
+          continue;
+        }
         const id=old?.id??sha(JSON.stringify([this.scope.id,entry.rel])).slice(0,32);
         if(old) {this.hints.delete(id);remove.run(id);}
         insert.run(id,entry.rel,entry.stamp,entry.kind,entry.size,"",entry.skip ? "skipped":"pending",entry.skip??null,Date.now());
@@ -227,7 +237,7 @@ export class ProjectIndex {
         remove.run(missing.id);
       }
     });
-    return pending;
+    return {pending,restore};
   }
   private async publish(id:string,entry:Entry,digest:string,result:Extraction,signal:AbortSignal) {
     const version=sha(JSON.stringify([this.scope.id,entry.rel,entry.stamp,digest,parserVersion]));
@@ -264,23 +274,35 @@ export class ProjectIndex {
     });
     if(result.state==="ready")this.hints.set(id,hints);
   }
-  private async restoreHints(signal:AbortSignal) {
-    const existing=this.db.prepare("SELECT id,version,count FROM sources WHERE state='ready' AND count>0").all();
-    const parts=this.db.prepare("SELECT part,locator,heading,body FROM parts WHERE source=? AND part>=? ORDER BY part LIMIT 128");
+  private async restoreHints(restore:Restore[],pending:Pending[],signal:AbortSignal) {
+    if(!restore.length)return;
+    const parts=this.db.prepare("SELECT part,locator,heading,body,fingerprint FROM parts WHERE source=? AND part>=? ORDER BY part LIMIT 128");
     let budget=0;
-    for(const {id,version,count} of existing) {
-      if(typeof id!=="string"||typeof version!=="string"||typeof count!=="number"||
-          this.hints.get(id)?.version===version)continue;
+    for(const {source,entry} of restore) {
+      const {id,version,count}=source;
       const hints=new OutlineHints(version);
-      for(let offset=0;offset<count;offset+=128) {
+      let position=0;
+      let damaged=!Number.isSafeInteger(count)||count<=0||
+        version!==sha(JSON.stringify([this.scope.id,entry.rel,entry.stamp,source.digest,parserVersion]));
+      // A preceding warning or fence can disqualify later rows. Verify the entire sequence, not just hits.
+      while(!damaged) {
         if(budget>=128){await yieldLoop();budget=0;signal.throwIfAborted();this.permit?.();}
         if(this.invalidated.has(id))break;
-        const rows=parts.all(id,offset) as unknown as Hit[];
-        for(const row of rows)hints.add(passage(row));
-        budget+=rows.length;
+        const rows=parts.all(id,position) as unknown as Hit[];
+        budget+=Math.max(1,rows.length);
+        for(const row of rows) {
+          if(row.part!==position||!intact(source,row)){damaged=true;break;}
+          hints.add(passage(row));
+          position++;
+        }
         if(rows.length<128)break;
       }
-      if(!this.invalidated.has(id))this.hints.set(id,hints);
+      if(this.invalidated.has(id))continue;
+      if(damaged||position!==count) {
+        this.permit?.();
+        this.clearParts(source);
+        pending.push({id,entry});
+      } else this.hints.set(id,hints);
     }
   }
   outline(folder?:string):Outline {
@@ -316,8 +338,8 @@ export class ProjectIndex {
       this.permit?.();
       this.ignored=snapshot.ignored;
       this.clipped=snapshot.clipped;
-      const pending=this.reconcile(snapshot.entries,retry);
-      await this.restoreHints(signal);
+      const {pending,restore}=this.reconcile(snapshot.entries,retry);
+      await this.restoreHints(restore,pending,signal);
       signal.throwIfAborted();
       this.ready=true;
       this.notify();

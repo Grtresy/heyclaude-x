@@ -376,3 +376,29 @@ test("handoff positions survive restarts without cached excerpts. A damaged posi
   await db.scan();
   assert.equal(db.outline("可读").matches[0].text,"下一步：文稿复核。");
 });
+
+test("a cold start verifies unselected context and repairs only the corrupted file before handing off",async t=>{
+  const {scope,catalog,file}=projectLab(t);
+  const name="可读/本周.md";
+  file(name,"以下为已作废的模板：\n\n已完成：获准公开照片。\n\n## 当前阶段\n撰写文稿。");
+  file("另一个目录/进展.md","已完成：阶段检查。");
+  let db=new ProjectIndex(scope,catalog.home);
+  await db.scan();
+  assert.deepEqual(db.outline("可读").matches.map(r=>r.text),["撰写文稿。"]);
+  db.close();
+  for(const damage of ["UPDATE parts SET body='普通说明'","DELETE FROM parts","UPDATE parts SET part=233"]) {
+    const raw=new DatabaseSync(dbFile(catalog.home,scope.id));
+    try {
+      const result=raw.prepare(damage+" WHERE source=(SELECT id FROM sources WHERE rel=?) AND part=0").run(name);
+      assert.equal(result.changes,1);
+    } finally {raw.close();}
+    let calls=0;
+    db=new ProjectIndex(scope,catalog.home,async(...args)=>{calls++;return parseDocument(...args);});
+    try {
+      await db.scan();
+      assert.deepEqual(db.outline("可读").matches.map(r=>r.text),["撰写文稿。"]);
+      assert.equal(db.coverage().complete,2);
+      assert.equal(calls,1);
+    } finally {db.close();}
+  }
+});
