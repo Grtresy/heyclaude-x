@@ -334,8 +334,11 @@ try {
   check("start page retains this server's quota snapshot", !!await page.locator(".quota-details").count());
   await tid("context-meter").click();
   const newQuotaTurn = async (prompt: string) => {
-    await tid("composer-input").fill(prompt);
-    await tid("composer-input").press("Enter");
+    // showStart is asynchronous. The outgoing conversation can still own a visible composer.
+    const input = page.locator(".welcome").getByTestId("composer-input");
+    await input.fill(prompt);
+    await waitFor("new Code draft has the first message", async () => await input.inputValue() === prompt);
+    await input.press("Enter");
   };
   await newQuotaTurn("整理第二份记录");
   const liveSessions = () => app.evaluate(() => (globalThis as unknown as { __heyclaudeLiveCount(): number }).__heyclaudeLiveCount());
