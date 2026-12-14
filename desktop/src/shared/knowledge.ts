@@ -22,6 +22,8 @@ export type Decision={
   enabled:boolean;
   support?:Support;
   supersedes?:string;
+  /** An earlier entry was forgotten. No identity or content of that entry survives here. */
+  historyIncomplete?:true;
 };
 export type DecisionView=Decision & {stale?:boolean;conflict?:boolean};
 export type Decisions={revision:number;records:DecisionView[]};

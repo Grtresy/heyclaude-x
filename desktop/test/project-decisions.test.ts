@@ -273,3 +273,36 @@ test("repeat adoption across distinct requests is a no-op; supporting records st
   const result=await book.select(full,"返回乙城过夜");
   assert(result.records.some(d=>d.item.excerpt.includes("戊城")&&d.item.conflict));
 });
+
+test("forgotten intermediate evidence leaves no identity behind and marks reverse history as partial after reopen",async t=>{
+  const {book,record,list,db,storage,index,full,make,begin}=lab(t);
+  await index.scan();
+  for(const statement of ["甲地","乙地已忘","丙地"]){
+    await record({status:"confirmed",statement,supersedes:(await list())[0]?.id});
+  }
+  const [last,mid]=await list();
+  assert(!(await book.select(full,"之前为什么改到丙地？")).partial);
+  await book.update(make({op:"forget",id:mid.id}));
+  for(const name of [storage,storage+".previous"]){
+    const text=readFileSync(name,"utf8");
+    assert(!text.includes(mid.id)&&!text.includes(mid.statement));
+  }
+  for(const target of [book,new Knowledge(db)]){
+    const now=await target.select(full,"丙地");
+    assert(!now.partial&&now.records[0].local.record===last.id);
+    const earlier=await target.select(full,"之前为什么改到丙地？");
+    assert(earlier.partial);
+    assert.deepEqual(earlier.records.map(r=>r.item.excerpt),["丙地"]);
+  }
+  await record({status:"confirmed",statement:"丁城",supersedes:last.id});
+  const later=await book.select(full,"丁城原来怎么定的？");
+  assert(later.partial);
+  assert.equal(later.records.length,2);
+  assert(!JSON.stringify(later.records).includes(mid.id));
+  const turn=begin();
+  const packet=await turn.prepare("丁城原来怎么定的？",later);
+  assert.equal(packet.coverage,"partial");
+  const search=await turn.call(turn.grant,"1","project_search",{query:"丁城原来怎么定的？"});
+  assert.equal(JSON.parse(search.text).coverage,"partial");
+  assert(!search.text.includes(mid.statement));
+});

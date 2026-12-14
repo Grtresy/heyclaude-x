@@ -146,6 +146,7 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
             {d.topic&&<strong>{d.topic}</strong>}
             {!d.enabled&&<span>已停用</span>}{d.stale&&<span>依据已变化 · 待核验</span>}{d.conflict&&<span>同主题多条确认 · 请核对</span>}</header>
           <div>{d.statement}</div>
+          {d.historyIncomplete&&<p>更早的决定记录不完整。</p>}
           {old&&<details><summary>查看被替代的决定</summary><p>{old.statement}</p></details>}
           <p>{d.asOf?d.asOf+(d.kind==="external"?" 核验":" 原文")+" · ":""}{new Date(d.recordedAt).toLocaleString("zh-CN")} 登记</p>
           {d.support?<button className="link" disabled={!!d.stale||busy} onClick={()=>view(d.support!.citation)}>

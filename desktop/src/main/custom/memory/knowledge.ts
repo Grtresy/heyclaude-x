@@ -47,6 +47,7 @@ function validate(d:LibraryData) {
     if(!uuid(project) || !uuid(e.id) || ids.has(e.id) || typeof e.enabled!=="boolean" ||
       !plain(e.statement,500) || e.topic!==undefined && !plain(e.topic,64) || e.asOf!==undefined&&!dayValid(e.asOf) ||
       !["decision","external"].includes(e.kind) || !["proposal","confirmed","superseded"].includes(e.status) ||
+      e.historyIncomplete!==undefined && (e.historyIncomplete!==true || !!e.supersedes || e.kind!=="decision" || e.status==="proposal") ||
       e.kind==="external" && (!e.asOf || e.status!=="proposal" || e.support || e.supersedes) ||
       !Number.isSafeInteger(e.recordedAt) || e.status==="confirmed" && !Number.isSafeInteger(e.confirmedAt) ||
       e.support && (!referenceValid(e.support.citation)|| !digestValid(e.support.quoteHash) ||
@@ -218,7 +219,10 @@ export class Knowledge {
         switch(action.op) {
           case "forget": {
             d.data=d.data.filter(r=>r.entry.id!==target.id);
-            for(const r of d.data)if(r.entry.supersedes===target.id)delete r.entry.supersedes;
+            for(const r of d.data)if(r.entry.supersedes===target.id){
+              delete r.entry.supersedes;
+              r.entry.historyIncomplete=true;
+            }
             for(const digest of new Set([sha(normalize(target.statement)),sha(topicKey(target.statement)),target.support?.quoteHash])) {
               if(digest&&!this.suppressed(project,digest))d.suppressed.push({project,digest});
             }
@@ -356,6 +360,7 @@ async function relatedDecisions(visible:Decision[],hits:Decision[],history:boole
         before=parent!;
         found.add(before);
       }
+      if(before.historyIncomplete)partial=true;
     }
   }
   const priority=(d:DecisionView)=>d.id===primary?.id&&d.status==="confirmed"?8:d.conflict?7:
