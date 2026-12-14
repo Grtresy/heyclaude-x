@@ -13,6 +13,8 @@ import { randomUUID, createHash } from "node:crypto";
 import { draftScope } from "../shared/types";
 import { ChatWorkspaces, managedRoots, uuid, assertExternalSource, type ChatLaunch } from "./custom/chat-workspaces";
 import { importModel } from "./custom/memory/model-files";
+import { Knowledge } from "./custom/memory/knowledge";
+import type { DecisionRequest, MemoryOptions } from "../shared/knowledge";
 import { Projects, type ProjectChange } from "./custom/memory/service";
 import { allowed, grantFolder, sourceKind, verifyRoot } from "./custom/memory/paths";
 import type { AccessLevel, Citation, Format } from "../shared/projects";
@@ -157,6 +159,11 @@ function space(id = selectedId) {
   let value = spaces.get(id);
   if (!value) { value = new ServerSpace(app.getPath("userData"), id); spaces.set(id, value); }
   return value;
+}
+let knowledge:Knowledge | undefined;
+function knowledgeService() {
+  if(!knowledge)throw new Error("记忆保存记录不可用，已暂停自动读取。请检查本机备份。");
+  return knowledge;
 }
 let projects:Projects | undefined;
 const projectService = () => {
@@ -1593,6 +1600,9 @@ if (primaryInstance) app.whenReady().then(async () => {
     projects=new Projects(path.join(here,"memory-worker.js"),{userData:root,managedRoots:chatRoots()},
       owner=>connectionScope(connectionById(owner)),projectId=>emit({type:"project_changed",projectId}));
     projects.startAll();
+    try {
+      knowledge=new Knowledge(projects,projectId=>emit({type:"project_changed",projectId}));
+    } catch {reportStateWarning("knowledge","项目记忆记录不完整，已停止自动召回。普通聊天和手动查阅仍可用。");}
   } catch { reportStateWarning("projects","项目登记损坏或不可写。自动读取已停用，仍可使用普通聊天。"); }
   await reapSpaces(root, id => space(id).processes);
   // Issue #72 E: output folders of background tasks left by a crash or forced quit (only those whose process is gone).
@@ -1723,6 +1733,11 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("authCancel", (id: string) => { sshConnection(id); return remote.authCancel(id); });
   // Issue #62: only from the settings button, after the user confirmed that the server's sessions end.
   handle("restartService", async (id: string) => { sshConnection(id); await remote.restartService(id); return remote.getState(id); });
+  handle("memorySettings",(project?:string)=>knowledgeService().settings(project));
+  handle("saveMemorySettings",(revision:number,options:MemoryOptions,project?:string,use?:boolean)=>
+    knowledgeService().saveSettings(revision,options,project,use));
+  handle("projectDecisions",(id:string)=>knowledgeService().list(id));
+  handle("updateDecision",(req:DecisionRequest)=>knowledgeService().update(req));
   handle("projects",()=>projectService().catalog.list(selectedId));
   handle("projectModelInfo",()=>projectService().modelInfo());
   let modelBusy=false;
@@ -1748,7 +1763,8 @@ if (primaryInstance) app.whenReady().then(async () => {
     return projectService().pick(selected.filePaths[0]);
   });
   handle("createProject",(ticket:string,name:string,formats:Format[])=>projectService().add(ticket,name,formats));
-  handle("configureProject",(id:string,patch:ProjectChange|"remove"|"rebuild")=>projectService().configure(id,patch));
+  handle("configureProject",(id:string,patch:ProjectChange|"remove"|"rebuild")=>
+    projectService().configure(id,patch,()=>knowledgeService().remove(id)));
   const grantRequests=new Map<string,symbol>();
   handle("allowProject",async (id:string,owner:string,level:AccessLevel,pickFolder=false)=>{
     checkOrigin(owner);

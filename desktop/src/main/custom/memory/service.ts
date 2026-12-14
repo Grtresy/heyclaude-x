@@ -121,7 +121,7 @@ export class Projects {
       catch { this.changed(p.id); }
     }
   }
-  async configure(id:string,patch:ProjectChange|"remove"|"rebuild") {
+  async configure(id:string,patch:ProjectChange|"remove"|"rebuild",beforeRemoval?:()=>void) {
     if(this.changing.has(id)) throw unavailable();
     const scope=this.catalog.get(id,true);
     if(typeof patch==="object" && patch.semantic===true) {
@@ -138,7 +138,7 @@ export class Projects {
       this.catalog.configure(id,{...next,enabled:false});
       this.changed(id);
       await this.call(scope,"stop",{home:this.catalog.home,action:"purge"});
-      if(patch==="remove") this.catalog.remove(id);
+      if(patch==="remove") {beforeRemoval?.();this.catalog.remove(id);}
       else if(resume) this.catalog.configure(id,{enabled:true});
     } catch(error) {
       // Even if committing a revocation fails, stop reading the old scope.

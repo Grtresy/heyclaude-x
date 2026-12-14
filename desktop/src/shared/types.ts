@@ -577,7 +577,8 @@ export interface FeedbackDraft {
 
 /** The API the preload script exposes as window.heyclaude. */
 import type { ProjectApi } from "./projects";
-export interface Bridge extends ProjectApi {
+import type { KnowledgeApi } from "./knowledge";
+export interface Bridge extends ProjectApi, KnowledgeApi {
   mobileStatus(): Promise<MobileStatus>;
   setMobileEnabled(enabled: boolean): Promise<void>;
   /** One of MOBILE_IDLE_HOURS; anything else is refused. */

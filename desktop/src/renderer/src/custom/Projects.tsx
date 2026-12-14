@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { projectModel } from "../../../shared/project-model";
+import { MemoryPreferences,ProjectDecisions,type DecisionDraft } from "./Knowledge";
 import { Icon } from "../Icon";
 import { formats, type Project, type AccessLevel, type Format, type Citation, type SourcePage, type Source, type SearchResult, type Match, type Reading } from "../../../shared/projects";
 import type { Connection, Surface } from "../../../shared/types";
@@ -10,7 +11,7 @@ const when=(n:number)=>new Date(n).toLocaleString("zh-CN",{month:"short",day:"nu
 const labels={ready:"已索引",partial:"部分覆盖",pending:"处理中",failed:"失败",skipped:"已跳过"};
 export const accessLabel={local:"仅本机",excerpts:"允许摘录",full:"允许按需阅读"};
 type StartProject=(project:Project,surface:Surface)=>void;
-export type LibraryPage={project?:string;citation?:Citation;tab?:"sources"|"settings"};
+export type LibraryPage={project?:string;citation?:Citation;tab?:"sources"|"settings"|"decisions";draft?:DecisionDraft;decision?:string};
 
 export function useProjects(scope:string) {
   const [records,setRecords]=useState<Project[]>([]);
@@ -173,6 +174,7 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
   const live=useRef(false);
   useEffect(()=>{live.current=true;return ()=>{live.current=false;};},[]);
   const [tab,setTab]=useState(initial?.tab??"sources");
+  const [draft,edit]=useState<DecisionDraft|undefined>(initial?.draft);
   const [subset,setSubset]=useState(!!p.accessFolder);
   useEffect(()=>setSubset(!!p.accessFolder),[p.id,p.accessFolder,owner?.id]);
   const [offset,setOffset]=useState(0);
@@ -251,12 +253,14 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
     </div>
     <nav className="library-tabs" aria-label="项目页面">
       <button aria-current={tab==="sources"} onClick={()=>{setTab("sources");setFocus(undefined);}}>资料</button>
+      <button data-testid="decision-tab" aria-current={tab==="decisions"} onClick={()=>setTab("decisions")}>决定</button>
       <button aria-current={tab==="settings"} onClick={()=>setTab("settings")}>范围和权限</button>
       {canRead && <button className="link" disabled={busy} onClick={retry}>刷新索引</button>}
     </nav>
     {!owner && <p>添加服务器后可从项目新建会话。本机搜索无需登录。</p>}
     {(error||notice||coverage?.error) && <div role="alert" className="library-error">{error||notice||coverage?.error}</div>}
-    {tab==="settings" ? <div className="project-settings">
+    {tab==="decisions" ? <ProjectDecisions p={p} draft={draft} edit={edit} act={act} busy={busy} tick={tick} focus={initial?.decision}
+      view={c=>{setNotice("");setTab("sources");setFocus(c);}}/> : tab==="settings" ? <div className="project-settings">
       <h3>本地目录</h3><p className="library-path">{p.root}</p>
       <div className="library-buttons">{formats.map(k=><label key={k}><input type="checkbox" checked={p.formats.includes(k)} disabled={busy||!canRead||p.formats.length===1&&p.formats.includes(k)}
         onChange={e=>configure({formats:e.target.checked?[...p.formats,k]:p.formats.filter(kind=>kind!==k)})}/>{k.toUpperCase()}</label>)}</div>
@@ -275,16 +279,18 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
           onClick={()=>void act(()=>api.allowProject(p.id,owner.id,level,subset))}>{accessLabel[level]}</button>)}</div>
         <p>授权只对本次应用运行有效，最长 24 小时。摘录用于自动参考。按需阅读还允许模型搜索并分段查看获准正文，可能增加输入和推理费用。实际发送取决于服务器能力和会话开关。</p>
         <p>限定子文件夹会跳过独立声明和对话历史。手动引用会随消息发送。选择「仅本机」立即停止后续自动读取。已发送内容可能仍在远端会话中。修改范围会重置发送授权。</p></>}
+      <h3>表达偏好</h3>
+      <MemoryPreferences project={p.id}/>
       <h3>已排除的位置</h3>
       {!p.excluded.length && <p>尚无手动排除项。</p>}
       {p.excluded.map(name=><div key={name} className="source-row"><span>{name}</span>
         <button className="link" disabled={busy} onClick={()=>configure({include:name})}>重新纳入</button></div>)}
       <h3>管理本机索引</h3>
-      <p>暂停或移除只清理派生索引，保留原文件与对话。重建时会重新提取全部获准资料。</p>
+      <p>暂停会清理派生索引，移除项目还会删除项目决定和指引。原文件和对话保留。重建时重新提取获准资料。</p>
       <div className="library-buttons">
         <button className="secondary" disabled={busy||p.unavailable&&!p.enabled} onClick={()=>configure({enabled:!p.enabled})}>{p.enabled?"暂停索引":"重新启用"}</button>
         <button className="secondary" disabled={busy||!canRead} onClick={()=>{if(confirm("重新提取所有获准的项目文件？")) configure("rebuild");}}>重建索引</button>
-        <button className="link danger" disabled={busy} onClick={()=>{if(confirm("从本机移除项目「"+p.name+"」及索引？原件和会话历史保留。")) configure("remove");}}>移除项目…</button>
+        <button className="link danger" disabled={busy} onClick={()=>{if(confirm("从本机移除项目「"+p.name+"」及其索引、决定和指引？原件和会话历史保留。")) configure("remove");}}>移除项目…</button>
       </div>
     </div> : !canRead ? <p>暂时无法查阅。请检查原目录或在「范围和权限」中重新启用。</p>
      : focus ? <div className="reading-pane">
@@ -293,7 +299,14 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
         <p>版本 {reading.source.version.slice(0,8)} · {when(reading.source.observedAt)} 核验 · {reading.source.reason||"已提取正文"}</p>
         {reading.passages.map(part=><article key={part.part} data-testid="source-passage">
           <div><span>{part.locator}{part.heading?" · "+part.heading:""}</span>
-            {canQuote && <button className="link" onClick={()=>quote(reading,part.part)}>{focus.part===part.part&&focus.through===part.part+1?"引用本段和下一段":"引用到输入框"}</button>}</div>
+            <div className="library-buttons">
+            <button className="link" data-testid="adopt-passage" disabled={busy} onClick={()=>{
+              setNotice("");
+              edit({statement:part.text,status:"confirmed",basis:reading.source.name+" · "+part.locator,
+                citation:{id:reading.source.id,version:reading.source.version,part:part.part}});
+              setTab("decisions");
+            }}>确认采用</button>
+            {canQuote && <button className="link" onClick={()=>quote(reading,part.part)}>{focus.part===part.part&&focus.through===part.part+1?"引用本段和下一段":"引用到输入框"}</button>}</div></div>
           <pre>{part.text}</pre>
         </article>)}
         <div className="library-buttons">

@@ -1,0 +1,157 @@
+import { useEffect, useState } from "react";
+import type { DecisionInput,DecisionView,Decisions,DecisionOperation,MemorySettings,MemoryOptions } from "../../../shared/knowledge";
+import type { Citation,Project } from "../../../shared/projects";
+import { SettingsToggle } from "../SettingsToggle";
+import { Icon } from "../Icon";
+
+const api=window.heyclaude;
+const reason=(e:unknown)=>String((e as Error)?.message??e).replace(/^Error invoking remote method '[^']+': (Error: )?/,"");
+const labels={proposal:"提议",confirmed:"已确认",superseded:"已被替代"};
+const preferences=[
+  ["language","回复语言",[["zh-CN","中文"],["en","英语"],["auto","跟随提问"]]],
+  ["detail","回答详略",[["brief","简洁"],["normal","适中"],["detailed","详细"]]],
+  ["format","排版",[["plain","连续段落"],["sections","分节"],["bullets","要点列表"]]],
+] as const;
+export function MemoryPreferences({project}:{project?:string}) {
+  const [s,set]=useState<MemorySettings>();
+  const [error,fail]=useState("");
+  const [busy,pending]=useState(false);
+  const [reload,reset]=useState(0);
+  useEffect(()=>{
+    let active=true;
+    void api.memorySettings(project).then(value=>{if(active)set(value);}).catch(e=>{if(active)fail(reason(e));});
+    return ()=>{active=false;};
+  },[project,reload]);
+  async function change(patch:Partial<MemoryOptions>,use?:boolean) {
+    if(!s || busy)return;
+    pending(true);fail("");
+    const {revision,projectPreferences,...opts}=s;
+    try {
+      await api.saveMemorySettings(revision,{...opts,...patch},project,use??projectPreferences);
+      set(await api.memorySettings(project));
+    } catch(e){fail(reason(e));reset(n=>n+1);}
+    finally {pending(false);}
+  }
+  return <div className="memory-options">
+    {error && <p role="alert">{error}</p>}
+    {s && (project ? <>
+      <label><input type="checkbox" checked={s.projectPreferences} data-testid="inherit-preferences" disabled={busy}
+        onChange={e=>void change({},e.target.checked)}/> 沿用「设置 → 记忆」中的表达偏好</label>
+      {!s.enabled&&<p>全局记忆已关闭，本项目不会自动召回。</p>}
+    </> : <>
+      <SettingsToggle label="使用记忆" testId="use-memory" checked={s.enabled} disabled={busy}
+        onChange={enabled=>void change({enabled})}
+        hint="关闭后停止新的自动召回、记忆写入和整理。聊天记录与单独授权的文件索引仍保留。已发送内容可能继续影响远端对话。"/>
+      <h3>表达偏好</h3>
+      <p>只有下面选定的选项会随支持记忆的会话发送。项目可以单独关闭，当次要求优先。</p>
+      <div className="memory-menu">{preferences.map(([key,label,choices])=><label key={key}>{label}
+        <select data-testid={"prefer-"+key} disabled={busy} value={s.preferences[key]??""} onChange={e=>{
+          const prefs={...s.preferences},value=e.target.value;
+          if(value)Object.assign(prefs,{[key]:value});else delete prefs[key];
+          void change({preferences:prefs});
+        }}><option value="">不指定</option>{choices.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
+      </label>)}</div>
+      <h3>记忆范围</h3>
+      <p>项目资料和决定按项目管理。只发送当前连接已获准的内容。新连接默认仅可在本机查找。</p>
+    </>)}
+  </div>;
+}
+
+export type DecisionDraft=DecisionInput&{basis?:string};
+export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
+  p:Project;draft?:DecisionDraft;edit:(draft?:DecisionDraft)=>void;view:(c:Citation)=>void;
+  act:(action:()=>Promise<unknown>)=>Promise<void>;busy:boolean;tick:number;focus?:string;
+}) {
+  const [value,set]=useState<Decisions>();
+  const [error,fail]=useState("");
+  const [reload,refresh]=useState(0);
+  const [remove,deleting]=useState<DecisionView>();
+  const [exclude,alsoExclude]=useState(false);
+  const [query,search]=useState("");
+  useEffect(()=>{
+    let current=true;
+    void api.projectDecisions(p.id).then(v=>{if(current){set(v);fail("");}})
+      .catch(e=>{if(current)fail(reason(e));});
+    return ()=>{current=false;};
+  },[p.id,tick,reload]);
+  const ready=p.enabled&&!p.unavailable;
+  const items=value?.records??[];
+  const order=focus?[...items].sort((a,b)=>Number(b.id===focus)-Number(a.id===focus)):items;
+  const mutate=(action:DecisionOperation,excludeFile?:string)=>{
+    if(!value||busy)return;
+    void act(async()=>{
+      try {
+        await api.updateDecision({project:p.id,revision:value.revision,request:crypto.randomUUID(),action});
+        deleting(undefined);alsoExclude(false);edit(undefined);search("");
+        if(excludeFile)await api.configureProject(p.id,{exclude:excludeFile});
+      } finally {refresh(n=>n+1);}
+    });
+  };
+  const replaces=items.find(r=>r.id===draft?.supersedes);
+  const external=draft?.kind==="external";
+  if(draft)return <form className="decision-form" onSubmit={e=>{
+    e.preventDefault();
+    const {basis,...data}=draft;
+    mutate({op:"add",data});
+  }}>
+    <h3>{external?"登记外部资料指引":replaces?"更正并替代决定":draft.citation?"从原文保存决定":"添加项目声明"}</h3>
+    <p>「{p.name}」的获准连接可以使用以下文字。{draft.citation?"原文变化时会暂停引用。":"原对话和私有链接不会随声明共享。"}</p>
+    {replaces&&<p className="replaces">将替代　{replaces.statement}</p>}
+    {draft.basis&&<p className="replaces">{draft.basis}</p>}
+    <label>主题 <input data-testid="decision-topic" value={draft.topic??""} placeholder="例如　第三站住宿" maxLength={64} onChange={e=>edit({...draft,topic:e.target.value})}/></label>
+    <label>{external?"资料位置与核验范围":"保存到项目的内容"}
+      <textarea autoFocus value={draft.statement} rows={4} data-testid="decision-text" required onChange={e=>edit({...draft,statement:e.target.value})}/>
+      <small>{[...draft.statement].length} / 500</small>
+    </label>
+    <div className="library-buttons">
+      <label>{external?"核验日期":"原文日期（可选）"} <input type="date" required={external} value={draft.asOf??""} onChange={e=>edit({...draft,asOf:e.target.value})}/></label>
+      {!external&&!draft.supersedes&&<label>状态 <select data-testid="decision-state" value={draft.status}
+        onChange={e=>edit({...draft,status:e.target.value==="confirmed"?"confirmed":"proposal"})}><option value="proposal">提议</option><option value="confirmed">已确认</option></select></label>}
+    </div>
+    {external&&<p>只用于提醒核验。应用不会访问外部台账，也无法确认实时进展。</p>}
+    {error&&<p role="alert">{error}</p>}
+    <div className="library-buttons"><button className="secondary" type="button" disabled={busy} onClick={()=>edit(undefined)}>取消</button>
+      <button className="primary" data-testid="save-decision" disabled={busy||!ready||!value||!draft.statement.trim()||[...draft.statement].length>500}>
+        {draft.supersedes?"确认替代":external?"保存指引":draft.status==="confirmed"?"确认并保存到项目":"保存提议"}
+      </button></div>
+  </form>;
+  return <>
+    <div className="library-buttons">
+      <button className="secondary" data-testid="new-decision" disabled={!ready||busy} onClick={()=>edit({statement:"",status:"proposal"})}>＋ 项目声明</button>
+      <button className="link" disabled={!ready||busy} onClick={()=>edit({kind:"external",statement:"",status:"proposal"})}>添加外部指引</button>
+      {!!items.length&&<input className="decision-search" value={query} onChange={e=>search(e.target.value)} placeholder="按内容查找" aria-label="按内容查找决定"/>}
+    </div>
+    {error&&<p role="alert">{error}</p>}
+    <div className="decision-list" data-testid="decisions">
+      {!items.length&&<p>{value?"暂无决定。查阅资料时可以从原文确认采用，也可以在这里保存提议。":"正在核对依据…"}</p>}
+      {focus&&value&&!items.some(r=>r.id===focus)&&<p role="alert">这条引用已不可用。</p>}
+      {order.filter(d=>((d.topic??"")+d.statement).toLowerCase().includes(query.trim().toLowerCase())).map(d=>{
+        const old=items.find(r=>r.id===d.supersedes);
+        const available=ready&&!busy;
+        return <article key={d.id} data-testid="decision" className={focus===d.id?"marked":""}>
+          <header><b className={d.status}>{d.kind==="external"?"外部指引":labels[d.status]}</b>
+            {d.topic&&<strong>{d.topic}</strong>}
+            {!d.enabled&&<span>已停用</span>}{d.stale&&<span>依据已变化 · 待核验</span>}{d.conflict&&<span>同主题多条确认 · 请核对</span>}</header>
+          <div>{d.statement}</div>
+          {old&&<details><summary>查看被替代的决定</summary><p>{old.statement}</p></details>}
+          <p>{d.asOf?d.asOf+(d.kind==="external"?" 核验":" 原文")+" · ":""}{new Date(d.recordedAt).toLocaleString("zh-CN")} 登记</p>
+          {d.support?<button className="link" disabled={!!d.stale||busy} onClick={()=>view(d.support!.citation)}>
+            <Icon name="folder" size={13}/> {d.support.name} · {d.support.locator}</button>:<p>{d.kind==="external"?"手动登记，实时状态未核验":"用户独立声明"}</p>}
+          {remove?.id===d.id ? <div className="forget-confirm">
+            <p>删除保存的内容和派生记录。已发送内容无法收回。单独授权的原文件仍可能被找到。</p>
+            {d.support&&<label><input type="checkbox" checked={exclude} onChange={e=>alsoExclude(e.target.checked)}/> 同时排除此来源并重置项目发送许可</label>}
+            <div className="library-buttons"><button className="secondary" disabled={busy} onClick={()=>deleting(undefined)}>取消</button>
+              <button className="link danger" data-testid="delete-decision" disabled={busy} onClick={()=>mutate({op:"forget",id:d.id},exclude?d.support?.name:undefined)}>确认删除</button></div>
+          </div> : <div className="library-buttons">
+            {d.kind==="decision"&&d.enabled&&d.status==="proposal"&&<button className="link" disabled={!available||!!d.stale}
+              onClick={()=>mutate({op:"confirm",id:d.id})}>确认采用</button>}
+            {d.enabled&&d.status==="confirmed"&&<button className="link" disabled={!available}
+              onClick={()=>edit({status:"confirmed",topic:d.topic,statement:d.statement,supersedes:d.id})}>更正并替代</button>}
+            <button className="link" disabled={busy||!d.enabled&&(!ready||!!d.stale)} onClick={()=>mutate({op:"toggle",id:d.id,enabled:!d.enabled})}>{d.enabled?"停用":"启用"}</button>
+            <button className="link danger" disabled={busy} onClick={()=>{deleting(d);alsoExclude(false);}}>删除…</button>
+          </div>}
+        </article>;
+      })}
+    </div>
+  </>;
+}

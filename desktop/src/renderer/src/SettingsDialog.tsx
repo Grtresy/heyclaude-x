@@ -1,3 +1,4 @@
+import { MemoryPreferences } from "./custom/Knowledge";
 import { Icon } from "./Icon";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { SettingsToggle } from "./SettingsToggle";
@@ -19,6 +20,7 @@ const categories = [
   { id: "general", label: "通用", icon: "settings" },
   { id: "appearance", label: "外观", icon: "edit" },
   { id: "servers", label: "服务器", icon: "terminal" },
+  { id: "memory", label: "记忆", icon: "archive" },
   { id: "files", label: "权限与文件", icon: "folder" },
   { id: "notifications", label: "通知", icon: "clock" },
   { id: "mobile", label: "手机访问", icon: "copy" },
@@ -180,6 +182,7 @@ export function SettingsDialog({ settings, compactChat = false, onCompactChat, o
           <div className="connection-heading"><h3>{categories.find(c => c.id === page)?.label}</h3>
             {page === "servers" && <button type="button" className="link" disabled={busy} onClick={add}>＋ 添加 SSH</button>}
           </div>
+          {page === "memory" && <MemoryPreferences />}
           {page === "plugins" && <Suspense fallback={null}><PluginSettings /></Suspense>}
           {page === "servers" && <>
             {selected ? <div className="connection-list" aria-label="服务器列表">{connections.filter(c => c.kind === "ssh").map((c) => <button type="button" key={c.id} disabled={busy} className={`connection-choice ${c.id === selected ? "selected" : ""}`} aria-pressed={c.id === selected} onClick={() => select(c.id)}><span>{c.name}</span><small>{c.host || "SSH"}</small></button>)}</div> : <p className="hint">还没有 SSH 连接。</p>}
@@ -264,7 +267,7 @@ export function SettingsDialog({ settings, compactChat = false, onCompactChat, o
         </div>
       </div>
       {err && <div className="form-error" role="alert">{err}</div>}
-      <div className="dialog-actions">{["appearance", "mobile", "about"].includes(page) && <span className="hint">这一页的改动立即生效</span>}<button type="button" className="secondary" disabled={busy} onClick={onClose}>关闭</button><button type="submit" className="primary" disabled={busy}>{busy ? "处理中…" : "保存"}</button></div>
+      <div className="dialog-actions">{["appearance", "memory", "mobile", "about"].includes(page) && <span className="hint">这一页的改动立即生效</span>}<button type="button" className="secondary" disabled={busy} onClick={onClose}>关闭</button><button type="submit" className="primary" disabled={busy}>{busy ? "处理中…" : "保存"}</button></div>
     </form>
     {feedback && <FeedbackDialog onClose={() => setFeedback(false)} />}
   </div>;

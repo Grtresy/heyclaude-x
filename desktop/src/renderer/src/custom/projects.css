@@ -108,3 +108,34 @@
 .library .library-model p { overflow-wrap:anywhere; font-size:12px; margin:8px 0; }
 .library .library-model .link { margin-top:6px; }
 .project-settings > label { display:flex; align-items:center; gap:6px; font-size:13px; }
+
+/* Project decisions and the independent preference controls in Settings. */
+.memory-options,.memory-menu,.decision-form,.decision-list article,.forget-confirm { display:grid; gap:12px; min-width:0; }
+.memory-options > label,.memory-menu label,.decision-form label,.decision-list label { display:flex; gap:8px; font-size:13px; align-items:center; }
+.memory-options p,.decision-form small,.decision-list summary { font-size:13px; color:var(--ink-2); line-height:1.6; margin:0; }
+.memory-options [role=alert],.decision-list header span { color:var(--warn); }
+.memory-options h3 { margin:10px 0 0; font-size:15px; }
+.memory-options input { accent-color:var(--accent); }
+.memory-menu { grid-template-columns:repeat(auto-fit,minmax(116px,1fr)); }
+.memory-menu label,.decision-form > label { flex-direction:column; align-items:stretch; }
+.memory-menu select,.decision-form select,.decision-form textarea {
+  font:inherit; min-width:0; outline-offset:2px; border:1px solid var(--line-2); border-radius:9px; color:var(--ink);
+  background:var(--surface); padding:9px 10px;
+}
+.decision-form textarea { resize:vertical; line-height:1.6; }
+.decision-form,.decision-list { overflow:auto; min-height:0; padding:2px 6px 5px 1px; flex:1 1 auto; align-content:start; }
+.decision-form small { text-align:right; }
+.decision-form .replaces,.forget-confirm { border-left:2px solid var(--accent); padding:7px 13px; }
+.decision-list article { gap:6px; padding:15px 2px; border-top:1px solid var(--line); font-size:14px; line-height:1.65; white-space:pre-wrap; }
+.decision-list article:first-child { border-top:none; padding-top:2px; }
+.decision-list .marked { border-left:2px solid var(--accent); padding-left:12px; }
+.decision-list header { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; font-size:13px; }
+.decision-list header b { background:var(--panel); color:var(--ink-2); font-size:12px; border-radius:6px; padding:2px 7px; font-weight:500; }
+.decision-list .confirmed { background:light-dark(#e5efe9,#223931); color:light-dark(#2a6b48,#abdcc6); }
+.decision-list summary { cursor:pointer; }
+.decision-list .link { text-align:left; overflow-wrap:anywhere; }
+.decision-list .library-buttons { gap:6px 18px; }
+.library button.link.danger { border:none; background:transparent; box-shadow:none; font-weight:500; }
+.library .decision-search { font-size:13px; margin-left:auto; max-width:190px; }
+.library-tabs { flex-wrap:wrap; gap:2px 18px; }
+.reading-pane article > div { flex-wrap:wrap; }
