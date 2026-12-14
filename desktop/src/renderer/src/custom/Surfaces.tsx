@@ -33,7 +33,10 @@ export function StartScope({ surface, owner, projectId, existingId, onError, chi
   }
   useEffect(() => {
     if (surface !== "chat" || !draft) return;
-    newDraft.current = () => { void load(undefined,true).catch(onError); };
+    newDraft.current = () => {
+      setDraft(undefined);
+      void load(undefined,true).catch(e=>{ setDraft(draft); onError(e); });
+    };
     return () => { newDraft.current = null; };
   }, [draft,owner,surface,newDraft]);
   const [failed, setFailed] = useState(false);
@@ -90,7 +93,7 @@ export function WelcomeTitle({ surface }: { surface: Surface }) {
   </div>;
 }
 
-export function DraftFiles({chat,load,onError}:{chat:ChatDraft;load:LoadDraft;onError:(e:unknown)=>void}) {
+export function DraftFiles({chat,load,onError,removed}:{removed:(name:string)=>void;chat:ChatDraft;load:LoadDraft;onError:(e:unknown)=>void}) {
   const refresh = () => load(chat.draftId).catch(onError);
   if (chat.unavailable) return <div className="draft-files" role="alert">文件夹不可用或有不支持的链接。请恢复原文件夹或新建对话。<button className="link" onClick={refresh}>刷新</button></div>;
   if (!chat.files?.length) return null;
@@ -99,7 +102,7 @@ export function DraftFiles({chat,load,onError}:{chat:ChatDraft;load:LoadDraft;on
       <span>{file.name}</span>
       <small>{file.bytes == null ? "文件夹" : file.bytes < 1024 ? file.bytes+" B" : Math.ceil(file.bytes/1024)+" KB"}</small>
       <button className="icon-button" aria-label={"移除副本 "+file.name} onClick={() => {
-        void api.detachChat(chat,file.name).catch(onError).finally(refresh);
+        void api.detachChat(chat,file.name).then(()=>removed(file.name)).catch(onError).finally(refresh);
       }}><Icon name="close" size={14}/></button>
     </div>)}
   </div>;

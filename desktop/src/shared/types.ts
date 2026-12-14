@@ -52,6 +52,10 @@ export interface DirectConnection extends ConnectionBase {
   authMode: AuthMode;
 }
 export type Connection = SshConnection | DirectConnection;
+export function draftScope(c:Connection | undefined):string {
+  return c ? JSON.stringify([c.id,c.authMode,c.apiBaseUrl,c.kind,
+    ...(c.kind === "direct" ? [c.serverUrl] : [c.host,c.isolation,c.preinstalledRoot])]) : "";
+}
 export type ConnectionPatch = (Omit<SshConnection, "hasApiKey" | "hasToken"> | Omit<DirectConnection, "hasApiKey" | "hasToken">) & { apiKey?: string; token?: string };
 export type RemoteAuthStatus = "unknown" | "logged-in" | "logged-out";
 export interface RemoteState {
@@ -476,6 +480,7 @@ export interface SessionView {
   memoryLow?: MemoryRequirement;
   /** Issue #84: the start page reopened for a new conversation that did not start; its message goes back in the box. */
   startRestore?: StartRestore;
+  recoveredChat?: ChatTarget;
 }
 
 /** A background command or monitor of a conversation (SessionAux.tasks). */
@@ -604,7 +609,7 @@ export interface Bridge {
   startChat(target: ChatDraft, requestId: string, first: FirstMessage, memoryOff?: boolean): Promise<void>;
   retainedWorkspaces(connectionId: string): Promise<RetainedWorkspace[]>;
   manageWorkspace(connectionId: string, id: string, action: "show" | "trash"): Promise<boolean>;
-  newSession(workspace: string, connectionId: string, first?: FirstMessage): Promise<void>;
+  newSession(workspace: string, connectionId: string, first?: FirstMessage, originScope?:string): Promise<void>;
   spaceActivity(): Promise<SpaceActivity[]>;
   openAttention(owner: string): Promise<void>;
   archivedSessions(): Promise<Array<{ owner: string; meta: SessionMeta }>>;

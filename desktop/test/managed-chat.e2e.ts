@@ -74,6 +74,7 @@ try {
   await page.getByLabel("移除副本 brief.csv").click();
   await page.getByLabel("移除副本 brief.csv").waitFor({state:"detached"});
   assert.equal(readFileSync(csv,"utf8"),"a,b");
+  assert.doesNotMatch(await input().inputValue(),/brief\.csv/);
   await tid("new-session").click();
   await waitFor(async () => !(await input().inputValue()), "new draft reused text");
   assert.equal(await page.locator(".draft-file").count(),0);
@@ -91,7 +92,7 @@ try {
   });
   await page.locator(".composer img").first().waitFor();
   const text = await input().inputValue();
-  assert.match(text,/brief.csv/);
+  assert.equal(text.match(/brief\.csv/g)?.length,1);
   lab.mock.refuse = true;
   await input().press("Enter");
   await waitFor(async () => !lab.mock.refuse && await input().inputValue() === text, "failed start should restore draft");
@@ -129,10 +130,14 @@ try {
   await tid("send").click();
   await page.locator(".queued-turn .link").waitFor();
   assert((await view()).items.some(i => i.kind === "user" && i.text === "排队后取回的图文"));
+  await input().fill("仍在编辑的后续内容");
   await page.locator(".queued-turn .link").click();
   await waitFor(async () => (await input().inputValue()).includes("排队后取回的图文"),"cancelled prompt not restored");
   await page.locator(".composer img").first().waitFor();
   assert.equal(users().length,1);
+  await page.getByLabel("对话范围",{exact:true}).click();
+  await page.getByText("打开草稿",{exact:false}).first().click();
+  await waitFor(async () => (await input().inputValue())==="仍在编辑的后续内容","second draft overwritten by queued message");
   console.log("PASS no delivery while queued, image and text restored after cancellation");
   lab.sockets.get(first.id)!.send(JSON.stringify({type:"turn_end",subtype:"success"}));
   await tid("new-session").click();

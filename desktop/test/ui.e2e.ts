@@ -290,6 +290,7 @@ try {
     await window.heyclaude.saveSettings({ connections: [...profiles, { id: "quota-test", name: "订阅测试", kind: "direct", testLoopback: true,
       authMode: "claude-login", apiBaseUrl: "", serverUrl: "ws://127.0.0.1:" + port, token: "offline" }], selectedConnectionId: "quota-test" });
   }, address.port);
+  await tid("surface-code").click();
   await page.getByRole("button", { name: "工作文件夹" }).waitFor();
   await page.getByRole("button", { name: "工作文件夹" }).click();
   await page.getByRole("dialog", { name: "选择环境" }).getByTitle(quotaFolders[1], { exact: true }).click();
@@ -634,6 +635,8 @@ try {
     fixture.route("authStatus", () => fixture.loggedOut().authStatus);
     fixture.route("authLogin", () => fixture.publish({ step: "login", message: "登录链接已就绪", loginUrl: url, needsCode: true }));
     fixture.route("authCode", () => fixture.publish({ step: "ready", message: "Claude 已登录", authStatus: "logged-in" }));
+    fixture.route("pickWorkspace", () => "/offline/fictional");
+    fixture.route("startChat", () => { fixture.loggedOut(); throw Error("未登录"); });
     fixture.route("newSession", () => { fixture.loggedOut(); throw Error("未登录"); });
     return fixture;
   }, loginUrl);

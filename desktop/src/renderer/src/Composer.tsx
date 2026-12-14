@@ -25,6 +25,7 @@ export const BYPASS_CONFIRM = "切换到 Bypass 模式？\n\n之后这个会话�
 
 /** What the conversation may do to the composer: the suggestion buttons fill and focus it. */
 export interface ComposerHandle {
+  forgetImported?(name:string):void;
   setDraft(text: string): void; restoreDraft(text: string): void; focus(): void;
   /** Puts a message back (issues #83, #84): its text before what is in the box, its images after those attached. */
   restoreMessage(text: string, images: Uint8Array[]): void;
@@ -91,7 +92,15 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
   const restoreDraft = (text: string) => setDraft([text, latestDraft.current].filter(Boolean).join("\n"));
+  const insertedFiles = useRef<{before:string;after:string;names:string[];start:number;end:number} | undefined>(undefined);
   useImperativeHandle(ref, () => ({ setDraft, restoreDraft, focus: () => input.current?.focus(),
+    forgetImported: name => {
+      const record=insertedFiles.current;
+      if (!record || !record.names.includes(name) || record.after!==latestDraft.current) return;
+      record.names=record.names.filter(n=>n!==name);
+      record.after=record.names.length ? record.before.slice(0,record.start)+formatPaths(record.names)+" "+record.before.slice(record.end) : record.before;
+      setDraft(record.after);
+    },
     restoreMessage: (text, images) => { if (text) restoreDraft(text); if (images.length) void prepare(restoreImages(images)); } }), []);
   const mounted = useRef(true);
   const processing = useRef(0);
@@ -120,15 +129,17 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   const setAttachments = (next: Attachment[]) => { attached.current = next; setAttachmentsState(next); imagesChanged.current?.(next.map(a => a.bytes)); };
   /** Images put back from a saved draft or a message that did not go out: checked again like newly attached ones. */
   async function restoreImages(list: Uint8Array[]) {
+    const restored:Attachment[]=[];
     for (const bytes of list) {
       try {
         const meta = await api.inspectImage(bytes);
-        if (!mounted.current || attachmentProblem(attached.current, meta)) return;
+        if (!mounted.current || attachmentProblem([...attached.current,...restored], meta)) return;
         const preview = await readPreview(new Blob([bytes as BlobPart], { type: meta.mimeType }));
         if (!mounted.current) return;
-        setAttachments([...attached.current, { id: `${Date.now()}-${Math.random()}`, bytes, meta, preview }]);
+        restored.push({ id: `${Date.now()}-${Math.random()}`, bytes, meta, preview });
       } catch { /* an image that no longer reads as one is left out */ }
     }
+    if (restored.length && mounted.current) setAttachments([...attached.current,...restored]);
   }
   useEffect(() => {
     if (draft || attachments.length) dismissedSuggestion.current = view.promptSuggestion;
@@ -213,7 +224,8 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   useEffect(() => {
     if (input.current) { input.current.style.height = "auto"; input.current.style.height = Math.min(input.current.scrollHeight, 180) + "px"; }
   }, [draft]);
-  function insert(path: string, formatted = false) {
+  function formatPaths(files:string[]) { return files.map(name=>/\s/.test(name) ? String.fromCharCode(96)+name+String.fromCharCode(96) : name).join(" "); }
+  function insert(path: string, formatted = false, names?:string[]) {
     const current = input.current?.value ?? draft;
     const position = input.current?.selectionStart ?? current.length;
     const currentMatch = !dismissed && current.slice(0, position).match(/(?:^|\s)@([^\s@]*)$/);
@@ -221,6 +233,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
     const end = currentMatch ? position : (input.current?.selectionEnd ?? start);
     const text = !formatted && /\s/.test(path) ? `\`${path}\`` : path;
     const next = current.slice(0, start) + text + " " + current.slice(end);
+    if (names) insertedFiles.current={before:current,after:next,names,start,end};
     setDraft(next); setDismissed(true);
     requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(start + text.length + 1, start + text.length + 1); });
   }
@@ -253,7 +266,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
       }
     }
     if (!mounted.current || activeTarget.current !== targetKey) return;
-    if (paths.length) insert(paths.map((p) => /\s/.test(p) ? `\`${p}\`` : p).join(" "), true);
+    if (paths.length) insert(formatPaths(paths), true, paths);
     if (outside.length) setOutside(outside);
     if (refused) onError(new Error("只能引用当前工作区内的文件；工作区外只能拖入图片"));
     await attach(images);
@@ -279,7 +292,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
         finally { if (mounted.current) setCopying(false); }
       }
       if (!mounted.current || shown.current !== session || activeTarget.current !== targetKey) return;
-      if (paths.length) insert(paths.map((p) => /\s/.test(p) ? `\`${p}\`` : p).join(" "), true);
+      if (paths.length) insert(formatPaths(paths), true, paths);
       await attach(picked.images.map((image) => new File([image.bytes as BlobPart], image.name, { type: image.mimeType })));
     } catch (error) { onError(error); }
   }
@@ -290,7 +303,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
       const copied = await api.importToWorkspace(target, outside);
       if (!mounted.current || activeTarget.current !== targetKey) return;
       setOutside([]);
-      insert(copied.map((p) => /\s/.test(p) ? `\`${p}\`` : p).join(" "), true);
+      insert(formatPaths(copied), true, copied);
     } catch (error) { onError(error); }
     finally { if (mounted.current) setImporting(false); }
   }

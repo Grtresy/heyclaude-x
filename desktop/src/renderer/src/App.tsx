@@ -18,6 +18,7 @@ import { TasksDialog } from "./TasksDialog";
 import { Icon, QueueClock } from "./Icon";
 import { useNavigation } from "./custom/navigation";
 import { DraftFiles, type LoadDraft, StartScope, SurfaceSwitch, RetainedFiles, WelcomeTitle } from "./custom/Surfaces";
+import { draftScope } from "../../shared/types";
 import type { DraftOptions, ChatDraft, Surface, FirstMessage, StartRestore } from "../../shared/types";
 import { Sidebar, folderName } from "./Sidebar";
 import { Composer, type ComposerHandle } from "./Composer";
@@ -69,10 +70,10 @@ export function App() {
   const nav = useNavigation();
   const [starting, setStarting] = useState(false);
   const [homeSurface, setHomeSurface] = useState<Surface>("chat");
-  const surface: Surface = view.meta ? view.meta.surface ?? "code" : view.startRestore ? view.startRestore.chat ? "chat" : "code" : homeSurface;
+  const surface: Surface = view.meta ? view.meta.surface ?? "code" : view.recoveredChat ? "chat" : view.startRestore ? view.startRestore.chat ? "chat" : "code" : homeSurface;
   const newDraft = useRef<(() => void) | null>(null);
-  const scope = JSON.stringify(selected && [selected.id,selected.authMode,selected.apiBaseUrl,
-    ...(selected.kind === "direct" ? [selected.serverUrl] : [selected.host,selected.isolation,selected.preinstalledRoot])]) ?? "";
+  const scope = draftScope(selected);
+  const consumedRestore = useRef<string | undefined>(undefined);
   const codeChoices = useRef(new Map<string,DraftOptions>());
   const positions = useRef(new Map<string, string>());
   useEffect(() => {
@@ -153,7 +154,8 @@ export function App() {
   useEffect(() => { document.title = view.meta ? `${view.meta.title} · heyClaude` : "heyClaude"; }, [view.meta?.title]);
 
   const recent = [...new Set(sessions.filter(s => s.surface !== "chat").sort((a, b) => b.updatedAt - a.updatedAt).map(s => s.workspace))];
-  const defaultWorkspace = surface === "code" ? view.meta?.workspace ?? folders[scope] : undefined;
+  const defaultWorkspace = surface === "code"
+    ? (!view.archive && view.meta && view.meta.connectionId === selected?.id ? view.meta.workspace : folders[scope]) : undefined;
   function chooseFolder(dir: string) {
     if (selected) setFolders(prev => ({ ...prev, [scope]: dir }));
   }
@@ -171,7 +173,7 @@ export function App() {
       }
       const dir = defaultWorkspace ?? await api.pickWorkspace();
       if (!dir) throw new Error("请选择工作文件夹");
-      await api.newSession(dir, selected.id, first);
+      await api.newSession(dir, selected.id, first, scope);
       chooseFolder(dir);
     } finally { startLock.current = false; setStarting(false); }
   }
@@ -197,6 +199,8 @@ export function App() {
   }
   function showStart() {
     nav.dismiss();
+    if (startLock.current) return;
+    codeChoices.current.delete(scope);
     if (surface === "chat" && !view.meta && newDraft.current && !startLock.current) {
       newDraft.current();
       setFocusRequest(n => n + 1);
@@ -207,7 +211,9 @@ export function App() {
     if (defaultWorkspace) chooseFolder(defaultWorkspace);
     setSettingsDialog(null); setShowTasks(false);
     setFocusRequest(n => n + 1);
-    void api.showStart().catch(fail);
+    if (surface === "chat" && selected) {
+      void api.prepareChat(selected.id,undefined,undefined,true).then(()=>api.showStart()).catch(fail);
+    } else void api.showStart().catch(fail);
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -246,10 +252,11 @@ export function App() {
       {view.meta ? <Conversation key={JSON.stringify([view.archive, view.meta.connectionId, view.meta.localId ?? view.meta.id])} view={view} serverName={visibleConnection?.name ?? view.meta.connectionName} authMode={visibleConnection?.authMode} mode={view.aux?.mode ?? settings?.mode ?? "auto"}
         onMode={setMode} onError={fail} onRestart={showStart} pane={pane} setPane={setPane} onNotice={setToast} />
         : <StartScope newDraft={newDraft} key={JSON.stringify([surface, scope, view.startRestore?.key])}
-          owner={selected?.id} surface={surface} existingId={view.startRestore?.chat?.draftId} onError={fail}>
+          owner={selected?.id} surface={surface} existingId={view.recoveredChat?.draftId ?? view.startRestore?.chat?.draftId} onError={fail}>
           {(load,chat) => <Welcome key={chat?.draftId ?? scope} chat={chat} load={load} choices={codeChoices.current} scope={scope}
             consumePlugin={n => { consumedPlugin.current = n; }} surface={surface} focusRequest={focusRequest} draftRequest={pluginOwner.current === scope && consumedPlugin.current !== draftRequest?.n ? draftRequest : undefined}
-          restore={chat && chat.draftId !== view.startRestore?.chat?.draftId ? undefined : view.startRestore} recent={recent} onFolder={chooseFolder} model={settings?.model ?? ""} effort={settings?.effort} mode={settings?.mode ?? "auto"} aux={view.aux} onError={fail} connections={connections} selected={selected} states={remoteStates} workspace={defaultWorkspace} starting={starting}
+          consumeRestore={key => { consumedRestore.current = key; }}
+          restore={consumedRestore.current === view.startRestore?.key || (chat && chat.draftId !== view.startRestore?.chat?.draftId) ? undefined : view.startRestore} recent={recent} onFolder={chooseFolder} model={settings?.model ?? ""} effort={settings?.effort} mode={settings?.mode ?? "auto"} aux={view.aux} onError={fail} connections={connections} selected={selected} states={remoteStates} workspace={defaultWorkspace} starting={starting}
           needsSetup={!!settings && settingsNeedSetup(settings)} onStart={start} onSettings={() => openServerSettings(selected?.id)}
           onSelect={selectConnection} onLogin={login} onRetry={retryAuth} />}
         </StartScope>}
@@ -273,8 +280,8 @@ const pickerStatus = (state?: RemoteState) => {
   }
 };
 
-function Welcome({ surface, chat, load, choices, scope, consumePlugin, connections, selected, states, workspace, recent, onFolder, starting, needsSetup, onStart, onSettings, onSelect, onLogin, onRetry, model, effort, mode, aux, focusRequest, draftRequest, restore, onError }: {
-  load:LoadDraft; choices:Map<string,DraftOptions>; scope:string; consumePlugin:(n:number)=>void;
+function Welcome({ surface, chat, load, choices, scope, consumeRestore, consumePlugin, connections, selected, states, workspace, recent, onFolder, starting, needsSetup, onStart, onSettings, onSelect, onLogin, onRetry, model, effort, mode, aux, focusRequest, draftRequest, restore, onError }: {
+  load:LoadDraft; choices:Map<string,DraftOptions>; scope:string; consumeRestore:(key:string)=>void; consumePlugin:(n:number)=>void;
   chat?: ChatDraft; surface: Surface; connections: Connection[]; selected?: Connection; states: RemoteState[]; workspace?: string; recent: string[];
   /** Issue #84: a new conversation that did not start, opened from the sidebar: its message goes back in the box. */
   restore?: StartRestore;
@@ -284,7 +291,10 @@ function Welcome({ surface, chat, load, choices, scope, consumePlugin, connectio
   onFolder: (dir: string) => void; onError: (error: unknown) => void;
 }) {
   const [choice, setChoice] = useState<Partial<DraftOptions>>(() =>
-    restore?.options ?? chat?.options ?? (surface === "code" && choices.get(scope) || {}));
+    {
+      const saved = restore?.options ?? chat?.options ?? (surface === "code" ? choices.get(scope) : undefined);
+      return saved?.mode === "bypass" ? {...saved,mode:"ask"} : saved ?? {};
+    });
   const [menu, setMenu] = useState(false);
   const [servers, setServers] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -293,9 +303,10 @@ function Welcome({ surface, chat, load, choices, scope, consumePlugin, connectio
   useEffect(() => { if (surface === "code" && draftRequest) { applyStartDraft(composer.current,draftRequest); consumePlugin(draftRequest.n); } }, [draftRequest?.n]);
   // Issue #83: the start page keeps one draft per server, text and images, like a conversation's.
   const isChat = surface === "chat";
-  const draft = useDraft(composer, chat ? "chat:" + chat.draftId : isChat ? "offline-chat" : "start", selected?.id, true, !!restore || !!draftRequest);
+  const draft = useDraft(composer, chat ? "chat:" + chat.draftId : isChat ? "offline-chat" : scope ? "code:"+scope : "start", selected?.id, true, !!restore || !!draftRequest);
   useEffect(() => {
     if (!restore) return;
+    consumeRestore(restore.key);
     composer.current?.restoreMessage(restore.text, restore.images);
     composer.current?.focus();
     onError(new Error(`这条消息上次没能开始新会话：${restore.error}`));
@@ -312,7 +323,7 @@ function Welcome({ surface, chat, load, choices, scope, consumePlugin, connectio
   // Model and effort start as the last ones the user picked (settings); the effort is always a level the model offers.
   const chosenModel = choice.model ?? model;
   const offered = aux?.model?.models?.find((m) => m.id === chosenModel || m.resolved === chosenModel)?.efforts;
-  const options = { model: chosenModel, effort: concreteEffort(choice.effort ?? effort, offered), mode: choice.mode ?? mode };
+  const options = { model: chosenModel, effort: concreteEffort(choice.effort ?? effort, offered), mode: choice.mode ?? (mode==="bypass" ? "ask" as const : mode) };
   const state = visibleRemoteState(states, selected?.id);
   const canStart = !!selected && !needsSetup && !starting && !chat?.unavailable;
   function select(patch:Partial<DraftOptions>) {
@@ -336,7 +347,7 @@ function Welcome({ surface, chat, load, choices, scope, consumePlugin, connectio
       </div>}
       {needsSetup && <button className="primary" onClick={onSettings}>{selected ? "配置服务器" : "添加服务器"}</button>}</div>
     <fieldset className="composer-wrap" disabled={starting}>
-      {chat && <DraftFiles chat={chat} load={load} onError={onError}/>}
+      {chat && <DraftFiles chat={chat} removed={name=>composer.current?.forgetImported?.(name)} load={load} onError={onError}/>}
       <Composer ref={composer} welcome onFilesChange={refresh} filesTarget={chat ?? (workspace ? { workspace } : undefined)} onEnvironment={() => { setMenu(!menu); setServers(false); }} view={{ ...EMPTY, status: "ready", live: canStart, aux: {
         // Images go with the first message; a server too old for them gets the text and a note (LiveSession.sendPrompt).
         tasks: [], images: true, memory: aux?.memory, subscription: selected?.authMode === "claude-login" ? aux?.subscription : undefined, commands: aux?.commands, localSkills: aux?.localSkills,
@@ -363,6 +374,13 @@ function Welcome({ surface, chat, load, choices, scope, consumePlugin, connectio
               {chat && <button onClick={() => void discard().catch(onError)}>放弃草稿并新建…</button>}
               {selected && <RetainedFiles owner={selected.id} onError={onError} />}
             </> : <>
+            {selected && <button onClick={() => {
+              setMenu(false);
+              void Promise.all([api.getDraft("start"),api.getDraftImages("start")]).then(([text,images])=>{
+                if (!text && !images.length) throw new Error("没有可取回的旧版草稿");
+                composer.current?.restoreMessage(text,images);
+              }).catch(onError);
+            }}>手动取回旧版草稿…</button>}
             {folders.map(dir => <button key={dir} title={dir} onClick={() => { onFolder(dir); setMenu(false); }}><Icon name="folder" size={15} /><span>{folderName(dir)}</span>{dir === workspace && <Icon name="check" size={15} />}</button>)}
             <button onClick={() => { setMenu(false); void api.pickWorkspace().then(dir => { if (dir) onFolder(dir); }).catch(onError); }}>选择其他文件夹…</button></>}
             <button className="choose-server" aria-expanded={servers} onClick={() => setServers(!servers)}>选择服务器 <Icon name="down" size={14} /></button>

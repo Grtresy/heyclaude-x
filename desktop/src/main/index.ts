@@ -9,7 +9,8 @@ import { DEFAULT_MAX_RUNNING } from "../shared/run-limit";
 import { AUTH_MESSAGE, DEFAULT_PREINSTALLED_ROOT } from "../shared/connections";
 import { MODEL_ID, EFFORT_LEVELS, PROTOCOL_VERSION } from "../../../src/protocol";
 import { PeerDirectory, type PeerSession } from "./session-peers";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
+import { draftScope } from "../shared/types";
 import { ChatWorkspaces, managedRoots, assertExternalSource, type ChatLaunch } from "./custom/chat-workspaces";
 import { saveCopy } from "./custom/save-copy";
 import type { FirstMessage, ChatTarget, DraftOptions, ChatDraft, ConversationScope, FilesTarget } from "../shared/types";
@@ -155,11 +156,21 @@ function space(id = selectedId) {
 }
 const chatSpaces = new Map<string, ChatWorkspaces>();
 const chatRoots = () => managedRoots(app.getPath("userData"), testing);
+function recoverDrafts(owner:string, registry:ChatWorkspaces) {
+  const drafts=space(owner).drafts;
+  registry.recoverInterrupted((from,to) => {
+    if (!drafts.get(from) && !drafts.getImages(from).length) return false;
+    drafts.rename(from,to);
+    drafts.flush();
+    return true;
+  });
+}
 function chats(owner: string) {
   let value = chatSpaces.get(owner);
   if (!value) {
     value = new ChatWorkspaces(owner, path.join(space(owner).paths.directory, "chat-workspaces.json"),
       chatRoots()[app.isPackaged ? 0 : 1], app.getPath("userData"), () => connectionScope(connectionById(owner)));
+    recoverDrafts(owner,value);
     chatSpaces.set(owner, value);
   }
   return value;
@@ -236,12 +247,12 @@ function refreshCatalog(connectionId: string) {
     }
   }).finally(() => commandFetches.set(connectionId, Date.now()));
 }
-function resetView() {
+function resetView(recoveredChat?:ChatTarget) {
   cancelAutoResume();
   lastSession.update(null);
   touch(current); // issue #72 B: the one being left counts as just used, as in show()
   current = null;
-  view = { meta: null, items: [], status: "idle", live: false, aux: startPageAux() };
+  view = { meta: null, items: [], status: "idle", live: false, aux: startPageAux(), ...(recoveredChat && {recoveredChat}) };
   pushView();
 }
 let blockerId: number | null = null;
@@ -260,6 +271,7 @@ function followDraft(session: LiveSession) {
 }
 /** The draft key for an ID the window knows: a live session's current ID (matching its old or local ID too). */
 function draftKey(id: string, owner = selectedId): string {
+  if (id.startsWith("code:[")) return "code:" + createHash("sha256").update(id).digest("hex");
   const running = inSpace(owner).find((s) => s.meta.id === id || s.meta.localId === id || draftIds.get(s) === id);
   return running ? running.meta.id : id;
 }
@@ -284,11 +296,11 @@ function listSessions() { return selectedId ? sessionsFor(selectedId, store.getS
  * Issue #84: new conversations sent from the start page that are not sessions yet: connecting, or failed after the
  * user had moved on (their message is kept here, in memory, until they open the entry or discard it).
  */
-interface PendingStart { chat?: ChatTarget; key: string; connectionId: string; workspace: string; first: FirstMessage; title: string; at: number; error?: string }
+interface PendingStart { origin:string; chat?: ChatTarget; key: string; connectionId: string; workspace: string; first: FirstMessage; title: string; at: number; error?: string }
 const pendingStarts = new Map<string, PendingStart>();
 let startCounter = 0;
 function startPlaceholders(owner: string): SessionMeta[] {
-  return [...pendingStarts.values()].filter(p => p.connectionId === owner).map(p => ({
+  return [...pendingStarts.values()].filter(p => p.connectionId === owner && p.origin === draftScope(connectionById(owner))).map(p => ({
     id: p.key, surface: p.chat ? "chat" : "code", title: p.title, workspace: p.workspace, model: p.first.model, createdAt: p.at, updatedAt: p.at, connectionId: p.connectionId,
     ...(p.error === undefined ? { starting: true } : { startError: p.error }),
   }));
@@ -1079,7 +1091,7 @@ function startInteractive(workspace: string, connectionId: string, first?: First
     const origin = view;
     // Issue #84: the sidebar lists the conversation at once, titled by its first message, while it connects; the user
     // may go elsewhere meanwhile, and the message is still sent to it (or kept, when it cannot start).
-    const pending: PendingStart | undefined = first && { chat: managed?.target, key: `start:${++startCounter}`, connectionId, workspace, first, at: Date.now(),
+    const pending: PendingStart | undefined = first && { origin:draftScope(connectionById(connectionId)), chat: managed?.target, key: `start:${++startCounter}`, connectionId, workspace, first, at: Date.now(),
       title: first.text.replace(/\s+/g, " ").trim().slice(0, 40) || "图片" };
     if (managed && first) {
       const drafts = space(connectionId).drafts;
@@ -1119,12 +1131,12 @@ function startInteractive(workspace: string, connectionId: string, first?: First
           waiting: () => managed.launch.park(session.meta.id),
           commit: complete,
           cancelled: closing => {
-            const pictures = first.images;
-            if (pictures?.length) drafts.setImages(session.meta.id, pictures);
-            if (closing) drafts.set(session.meta.id, first.text);
-            drafts.flush();
-            complete();
-            return pictures;
+            // No message was sent. Keep the first draft (and its files) independent from any
+            // follow-up typed into the queued session. That session has no server transcript.
+            managed.launch.cancel();
+            recoverDrafts(connectionId,chats(connectionId));
+            if (current===session && !quitting) resetView(managed.target);
+            if (!quitting) emit({ type:"link_notice",message:closing ? "排队的消息已保留为草稿。" : "未发送的首条消息已取回。后续输入可在对话范围中打开。" });
           },
         });
       } catch (error) { await session.close(); pushSessions(); throw error; }
@@ -1137,7 +1149,7 @@ function startInteractive(workspace: string, connectionId: string, first?: First
 /** Issue #84: opening a new conversation that did not start: the start page, with its folder and message back. */
 function openPendingStart(key: string): boolean {
   const pending = pendingStarts.get(key);
-  if (!pending || pending.connectionId !== selectedId) return false;
+  if (!pending || pending.connectionId !== selectedId || pending.origin !== draftScope(connectionById(selectedId))) return false;
   if (pending.error === undefined) {
     emit({ type: "link_notice", message: `「${pending.title}」还在连接服务器，连上后会在后台开始` });
     return true;
@@ -1675,12 +1687,13 @@ if (primaryInstance) app.whenReady().then(async () => {
     validateWorkspace(r.filePaths[0]);
     return r.filePaths[0];
   });
-  handle("showStart", resetView);
+  handle("showStart", () => resetView());
   function prepareChat(owner:string, projectId?:string, existingId?:string, fresh?:boolean) {
     if (!selectedId || owner !== selectedId) throw new Error("当前服务器已切换");
     connectionById(owner);
     const skip = new Set([...pendingStarts.values()].flatMap(p => p.chat ? [p.chat.draftId] : []));
     if (existingId && skip.has(existingId)) throw new Error("请从侧栏打开未完成的消息");
+    if (existingId) chats(owner).touchDraft(existingId);
     const draft = existingId ? chats(owner).info(existingId,skip) : chats(owner).prepare(projectId,skip,fresh);
     const offline = space(UNASSIGNED).drafts;
     draft.offline = !!offline.get("offline-chat") || !!offline.getImages("offline-chat").length;
@@ -1733,7 +1746,10 @@ if (primaryInstance) app.whenReady().then(async () => {
     await registry.trash(id, refs, dir => shell.trashItem(dir));
     return true;
   });
-  handle("newSession", (workspace: string, id: string, first?: FirstMessage) => startInteractive(workspace, id, first));
+  handle("newSession", (workspace:string,id:string,first?:FirstMessage,originScope?:string) => {
+    if (originScope !== undefined && draftScope(connectionById(id)) !== originScope) throw new Error("连接配置已变化，请检查后重新发送");
+    return startInteractive(workspace,id,first);
+  });
   function selectSession(id: string) {
     if (autoResume?.saved.meta.id === id) return;
     if (openPendingStart(String(id))) return;
@@ -2162,7 +2178,7 @@ app.on("before-quit", (event) => {
   cancelAutoResume();
   lastSession?.flush();
   flushDrafts();
-  void Promise.allSettled([...live].map((s) => s.close())).finally(async () => { await remote?.dispose(); spaces.forEach(s => s.transcripts.flushIndex()); flushDrafts(); app.quit(); });
+  void Promise.allSettled([...live].map(async (s) => s.close())).finally(async () => { await remote?.dispose(); spaces.forEach(s => s.transcripts.flushIndex()); flushDrafts(); app.quit(); });
 });
 // Issue #15: windows and sessions are closed by now; a staged update is put in place here.
 app.on("will-quit", () => { updates?.applyAtQuit(execPath => app.relaunch({ execPath })); });

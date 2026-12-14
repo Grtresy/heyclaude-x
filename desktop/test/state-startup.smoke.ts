@@ -96,7 +96,8 @@ try {
   await page.locator(".toast").waitFor({ state: "visible" });
   const settingsWarning = await page.locator(".toast").innerText();
   assert.equal(await page.getByRole("button", { name: "添加服务器" }).count(), 1);
-  assert.equal(await page.getByTestId("composer-input").isDisabled(), true);
+  assert.equal(await page.getByTestId("composer-input").isDisabled(), false);
+  assert.equal(await page.getByTestId("send").isDisabled(), true);
   await page.evaluate(() => {
     const warnings: string[] = [];
     Object.assign(window, { fixtureStateWarnings: warnings });

@@ -214,3 +214,23 @@ test("save a copy without overwriting or crossing protected locations",async t =
   await assert.rejects(saveCopy(alias,copy+".new",data,roots));
   assert(!existsSync(copy+".new"));
 });
+
+test("parked nested files rechecked at release; preserve two unsent drafts, never reuse a held directory",async t=>{
+  const {registry,open} = setup(t);
+  const id=registry.prepare().draftId;
+  await registry.attach(id,async dir=>{
+    mkdirSync(path.join(dir,"folder"));
+    writeFileSync(path.join(dir,"folder","test.md"),"original");
+    return ["folder"];
+  });
+  const {revision}=registry.info(id);
+  let launch!:ChatLaunch;
+  await registry.launch(id,randomUUID(),async req=>{launch=req;req.park("first");},revision);
+  writeFileSync(path.join(launch.workspace,"folder","test.md"),"changed version");
+  assert.throws(launch.seal,/文件有变化/);
+  launch.cancel();
+  registry.recoverInterrupted((session,key)=>{ assert.equal(session,"first"); assert.match(key,/^chat:/); return true; });
+  assert.equal(registry.info(id).others?.length,1);
+  await registry.launch(id,randomUUID(),async req=>{ req.park("second");registry.retain(req.scope); });
+  assert(!open().writable(id));
+});

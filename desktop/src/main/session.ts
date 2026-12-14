@@ -50,7 +50,7 @@ import type { ProcessRegistry } from "../../../src/client/process-registry";
 interface FirstDispatch {
   waiting(): void;
   commit(): void;
-  cancelled(closing: boolean): Uint8Array[] | undefined;
+  cancelled(closing: boolean): void;
 }
 export interface SessionConfig {
   scope?: import("../shared/types").ConversationScope;
@@ -313,7 +313,7 @@ export class LiveSession {
   status: ConnStatus = "connecting";
   queueAhead?: number;
   releasingForQueue?: Promise<void>;
-  private waiting?: { item?: UserItem; original?: UserItem; cancel?: (closing: boolean) => Uint8Array[] | void; ticket: string };
+  private waiting?: { managed?:boolean; item?: UserItem; original?: UserItem; cancel?: (closing: boolean) => Uint8Array[] | void; ticket: string };
   private ws!: SessionSocket;
   private connected = false;
   private detachedStatus: "ready" | "busy" = "ready";
@@ -984,7 +984,7 @@ export class LiveSession {
       if (this.serverMessageIds) this.sentMessages.set(id, message);
       if (this.transmit(message) && !append) this.setStatus("busy");
       this.save(true);
-    }, { item, display: () => { options.dispatch?.waiting(); display(); }, cancel: closing => {
+    }, { item, managed:!!options.dispatch, display: () => { options.dispatch?.waiting(); display(); }, cancel: closing => {
       if (firstTitle && this.meta.title === firstTitle && !this.meta.titleByUser) this.meta.title = "新会话";
       return options.dispatch?.cancelled(closing);
     } });
@@ -992,7 +992,7 @@ export class LiveSession {
 
   /** 所有本机发起的新一轮在这里准入；追加沿用本轮。等候期间只保留本机回调。 */
   private admit(append: boolean, start: () => void, pending: {
-    item?: UserItem; original?: UserItem; display?: () => void; cancel?: (closing: boolean) => Uint8Array[] | void;
+    managed?:boolean; item?: UserItem; original?: UserItem; display?: () => void; cancel?: (closing: boolean) => Uint8Array[] | void;
   } = {}) {
     const queue = this.services.runQueue;
     if (!queue) { start(); return; }
@@ -1001,11 +1001,15 @@ export class LiveSession {
       try { start(); }
       catch (error) {
         if (!deferred) throw error;
+        if (pending.managed && pending.item) {
+          this.rollbackFirst(pending.item,pending.cancel,false);
+          return;
+        }
         this.push({ kind: "notice", id: randomUUID(), message: "没能启动这一轮：" + String(error) });
         this.save();
       }
     }, () => {
-      this.waiting = { item: pending.item, original: pending.original, cancel: pending.cancel, ticket: randomUUID() };
+      this.waiting = { managed:pending.managed, item: pending.item, original: pending.original, cancel: pending.cancel, ticket: randomUUID() };
       try { pending.display?.(); }
       catch (error) { this.waiting = undefined; queue.remove(this); throw error; }
     });
@@ -1023,10 +1027,24 @@ export class LiveSession {
     this.emitAux();
   }
 
+  private rollbackFirst(item:UserItem,cancel:((closing:boolean)=>unknown)|undefined,closing:boolean) {
+    this.forgotten=true;
+    const index=this.items.indexOf(item);
+    if (index>=0) this.items.splice(index,1);
+    this.sentMessages.delete(item.id);
+    try { cancel?.(closing); } catch (error) { this.emit.saveFailed?.(error); }
+    if (!closing) void this.close().catch(error=>this.emit.saveFailed?.(error));
+  }
+
   cancelQueued(ticket = this.waiting?.ticket, closing = false) {
     const entry = this.waiting;
     if (!entry || ticket !== entry.ticket || !this.services.runQueue?.remove(this)) return;
     this.waiting = undefined;
+    if (entry.managed && entry.item) {
+      this.rollbackFirst(entry.item,entry.cancel,closing);
+      this.services.runQueue.drain();
+      return;
+    }
     const restored = entry.cancel?.(closing);
     const item = entry.item;
     if (item) {
@@ -1870,7 +1888,7 @@ export class LiveSession {
         }
         if (!serverBusy) this.interruptUnconfirmed = false;
         this.setStatus(serverBusy ? "busy" : "ready");
-        this.save();
+        this.save(false,!!this.meta.forkedFrom);
         if (reconnecting) this.emit.reconnected?.();
         const replayFinished = !!this.replayTurnEnd;
         if (this.replayTurnEnd) { const subtype = this.replayTurnEnd; this.replayTurnEnd = undefined; this.emit.turnEnd?.(subtype); }
@@ -2873,7 +2891,7 @@ export class LiveSession {
     this.saveTimer = undefined;
     // A fork the server has not confirmed yet has no credentials of its own: nothing to continue (issue #21).
     const items = this.transcriptItems();
-    if (this.forgotten || this.forkRequest || (!allowEmpty && !items.some((i) => i.kind === "user" || i.kind === "event" && i.source === "session"))) return;
+    if (this.forgotten || this.waiting?.managed || this.forkRequest || (!allowEmpty && !items.some((i) => i.kind === "user" || i.kind === "event" && i.source === "session"))) return;
     if (touch) {
       this.meta.updatedAt = this.services.now?.() ?? Date.now();
       // 又用起来了：从“已归档”里回到普通列表。

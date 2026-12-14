@@ -31,7 +31,7 @@ type Allocation = {
   pendingSession?: string;
 };
 
-export type ChatLaunch = { workspace: string; scope: ConversationScope; park: (sessionId: string) => void; seal: () => void };
+export type ChatLaunch = { workspace: string; scope: ConversationScope; park: (sessionId: string) => void; cancel: () => void; seal: () => void };
 const invalid = "独立目录不存在或身份已改变，保留原对话。请恢复原目录或新建 Chat。";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -73,9 +73,17 @@ export class ChatWorkspaces {
       if (!Array.isArray(r.holders) || r.holders.some(k => typeof k !== "string")) throw new Error("引用登记损坏");
     }
     // A send is impossible before seal() has durably changed 'starting' to 'sent'.
-    for (const row of this.rows) if (row.state === "starting") row.state = "draft";
+    for (const row of this.rows) if (row.state === "starting") row.state = row.holders.length ? "sent" : "draft";
   }
 
+  recoverInterrupted(move:(from:string,to:string)=>boolean) {
+    for (const row of [...this.rows]) {
+      if (row.state !== "draft" || !row.pendingSession || !this.current(row)) continue;
+      const sibling = this.prepare(row.projectId,new Set(),true);
+      if (!move(row.pendingSession,"chat:"+sibling.draftId)) this.discard(sibling.draftId);
+      this.update(row,{pendingSession:undefined});
+    }
+  }
   private write(change: (rows: Allocation[]) => Allocation[]) {
     const next = change(this.rows);
     writePrivateAtomic(this.file, JSON.stringify({ version: 1, rows: next }));
@@ -96,7 +104,7 @@ export class ChatWorkspaces {
   }
   private candidates(projectId?: string, skip = new Set<string>()) {
     return this.rows.filter(r => r.state === "draft" && this.current(r) && r.projectId === projectId && !skip.has(r.draftId))
-      .sort((a,b) => b.updatedAt - a.updatedAt);
+      .reverse().sort((a,b) => b.updatedAt - a.updatedAt);
   }
   prepare(projectId?: string, skip = new Set<string>(), fresh = false): ChatDraft {
     if (projectId !== undefined && !uuid(projectId)) throw new Error("项目编号无效");
@@ -108,17 +116,26 @@ export class ChatWorkspaces {
     }
     return this.info(row.draftId,skip);
   }
+  touchDraft(id:string) { this.update(this.draft(id),{}); }
   writable(id: string) {
     return this.rows.some(r => r.draftId === id && r.state === "draft" && this.current(r));
   }
   private listing(r: Allocation) {
     const entries = [];
+    let remaining = 10_000;
+    const inspect = (file:string,depth:number):string => {
+      if (depth>48 || --remaining<0) throw new Error("草稿文件过多");
+      const st=lstatSync(file,{bigint:true});
+      if (!st.isDirectory() && (!st.isFile() || st.nlink!==1n)) throw new Error("草稿内存在不支持的文件或链接");
+      return digest(JSON.stringify([[st.dev,st.ino,st.mtimeNs,st.ctimeNs,st.size].join(":"),
+        st.isDirectory() ? readdirSync(file).sort().map(name=>[name,inspect(path.join(file,name),depth+1)]) : []]));
+    };
     if (r.fingerprint) {
       const dir = this.checked(r);
       for (const name of readdirSync(dir)) {
         const st = lstatSync(path.join(dir,name), { bigint:true });
         if (!st.isDirectory() && (!st.isFile() || st.nlink !== 1n)) throw new Error("草稿内存在不支持的文件或链接");
-        entries.push({name,bytes:st.isDirectory() ? undefined : Number(st.size), stamp:[st.dev,st.ino,st.mtimeNs,st.ctimeNs].join(":")});
+        entries.push({name,bytes:st.isDirectory() ? undefined : Number(st.size), stamp:inspect(path.join(dir,name),0)});
       }
     }
     const revision = digest(JSON.stringify(entries.sort((a,b) => a.name < b.name ? -1 : 1)));
@@ -224,9 +241,16 @@ export class ChatWorkspaces {
             r = this.update(r, { pendingSession:sessionId });
             parked = true;
           },
+          cancel: () => {
+            if (!parked || sealed) return;
+            const current=this.rows.find(row => row.draftId===id)!;
+            this.update(current,{ state:current.holders.length ? "sent" : "draft" });
+            parked=false;
+          },
           seal: () => {
             if (sealed) throw new Error("消息已提交");
             this.checked(r);
+            if (revision !== undefined && this.listing(r).revision!==revision) throw new Error("草稿文件有变化，请检查后重新发送");
             this.update(r, { state: "sent", pendingSession:undefined, holders:[...new Set([...(this.rows.find(row => row.draftId === id)?.holders ?? []),r.conversationKey])] });
             sealed = true;
           } });
