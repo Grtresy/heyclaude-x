@@ -1,7 +1,7 @@
 import {test,type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
-import {mkdirSync,writeFileSync} from "node:fs";
+import {mkdirSync,writeFileSync,unlinkSync} from "node:fs";
 import path from "node:path";
 import type {SessionMeta} from "../src/shared/types";
 import {turnLab} from "./fixtures/turn-lab";
@@ -288,4 +288,43 @@ test("approved corrections survive a full history budget and every delivery surf
   job.reported(reply,args);
   assert.equal(job.receipt("received").coverage,"partial");
   job.end();
+});
+
+test("same-turn search rechecks prior versions, including documents first encountered by a tool",async t=>{
+  for(const change of ["replace","remove","control"]){
+    for(const initial of [true,false]){
+      const {file,index,memory,meta,root}=lab(t);
+      const question="乙城过夜",old="乙城过夜原址是桂园。",fresh="乙城过夜现改枫林。";
+      file("行程.txt",old);
+      await index.scan();
+      const job=memory.begin({id:randomUUID(),meta,read:true,text:initial?question:"XYZ-995",valid:()=>true})!;
+      const packet=(await job.prepare())!;
+      assert.equal(packet.contextV1.items.length,initial?1:0);
+      job.received();
+      const search=async()=>{
+        const args={query:question};
+        const result=await job.call(job.grant!,randomUUID(),"project_search",args,new AbortController().signal);
+        assert(!result.isError);
+        job.reported(result,args);
+        return JSON.parse(result.text);
+      };
+      if(!initial)assert.equal((await search()).items[0].excerpt,old);
+      const prior=job.receipt("received").refs[0];
+      if(change==="replace")file("行程.txt",fresh);
+      if(change==="remove")unlinkSync(path.join(root,"行程.txt"));
+      await index.scan();
+      for(let i=0;i<2;i++){
+        const result=await search();
+        const receipt=job.receipt("received");
+        assert.equal(!!result.changed,change!=="control");
+        assert.equal(result.coverage,change==="control"?"complete":"partial");
+        assert.equal(!!receipt.changed,!!result.changed);
+        assert.equal(receipt.coverage,result.coverage);
+        assert.equal(result.items[0]?.excerpt,change==="replace"?fresh:change==="control"?old:undefined);
+        assert.deepEqual(receipt.refs[0],prior);
+        assert(!JSON.stringify(receipt).includes(old));
+      }
+      job.end();
+    }
+  }
 });

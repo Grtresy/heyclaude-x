@@ -39,7 +39,7 @@ export type SourceTurn={
   extend?:(calls:number,bytes:number)=>Promise<boolean>;
 };
 type Cursor={at:number;key:string;stamp?:string};
-type Payload={items:Record<string,unknown>[];coverage:"complete"|"partial";next?:string;method?:string;limit?:boolean};
+type Payload={items:Record<string,unknown>[];coverage:"complete"|"partial";changed?:true;next?:string;method?:string;limit?:boolean};
 type Prepared={row:Record<string,unknown>;local:LocalEvidence;source:Source};
 const reference=(s:Source,p:Passage):Citation=>({id:s.id,version:s.version,part:p.part,through:p.through});
 const maxCount=2; // initial budget plus one user-approved increase
@@ -82,6 +82,22 @@ export class ProjectTurn {
   readonly grant=randomUUID();
   readonly refs=new Map<string,LocalEvidence>();
   private prefix=randomInt(1000,1_000_000)*1000;
+  private acknowledged=new Map<string,Citation>();
+  private drift=false;
+  get changed(){return this.drift;}
+  acknowledge(rows:LocalEvidence[]) {
+    for(const {citation} of rows)if(citation)this.acknowledged.set(citation.id+":"+citation.version,citation);
+  }
+  private async checkEarlier(body:Payload) {
+    if(!this.drift&&this.acknowledged.size){
+      const previous=[...this.acknowledged.values()];
+      // Bound the number of re-reads per request, even across several pages of a large directory.
+      if(previous.length>24)body.coverage="partial";
+      try {await this.db.validate(this.p,previous.slice(0,24),this.folder);}
+      catch { this.check(); this.drift=true; }
+    }
+    if(this.drift){body.changed=true;body.coverage="partial";}
+  }
   private next=0;
   private calls=0;
   private total=0;
@@ -114,6 +130,7 @@ export class ProjectTurn {
     this.expired=true;
     this.abort.abort();
     this.cursors.clear();
+    this.acknowledged.clear();
     this.ids.clear();
     this.refs.clear();
     this.extras=undefined;
@@ -260,8 +277,10 @@ export class ProjectTurn {
       if(!source)return error();
       const reading=await this.db.read(this.p,{...source,part:start},32,this.folder).catch(()=>undefined);
       this.check();
-      if(!reading || source.id!==reading.source.id || source.version!==reading.source.version)
+      if(!reading || source.id!==reading.source.id || source.version!==reading.source.version){
+        this.drift=true;
         return error("source_changed","来源已改变或不可读，请重新检索。");
+      }
       body.coverage=reading.source.state==="ready"?"complete":"partial";
       let expected=start;
       for(const part of reading.passages) {
@@ -275,9 +294,14 @@ export class ProjectTurn {
     if(this.extras?.partial)body.coverage="partial";
     if(slot?.stamp!==undefined && slot.stamp!==stamp || next!==undefined && next<=start)throw stop();
     if(next!==undefined)body.next=randomUUID();
+    if(unsafeText(body.items.map(i=>i.excerpt??i.name).join("\n")))throw stop();
+    if(this.total+bytes(body)>MAX_BYTES*this.blocks && !await this.more(signal))return error('budget_exhausted',limitMsg);
+    this.check();signal?.throwIfAborted();
+    await this.checkEarlier(body);
+    this.check();signal?.throwIfAborted();
     const text=JSON.stringify(body),size=Buffer.byteLength(text);
-    if(size>MAX_PROJECT_RESULT || unsafeText(body.items.map(i=>i.excerpt??i.name).join("\n")))throw stop();
-    if(this.total+size>MAX_BYTES*this.blocks && !await this.more(signal))return error('budget_exhausted',limitMsg);
+    if(size>MAX_PROJECT_RESULT)throw stop();
+    if(this.total+size>MAX_BYTES*this.blocks)return error('budget_exhausted',limitMsg);
     await this.verify(delivered);
     this.check();
     signal?.throwIfAborted();

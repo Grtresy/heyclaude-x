@@ -74,9 +74,10 @@ export function validReadParams(tool:ProjectTool,v:unknown):v is ReadParams {
 
 /** Only the bounded, structured reply from a local read can become an MCP result. */
 export function validProjectReply(tool:ProjectTool,value:unknown):boolean {
-  if(!isProjectTool(tool) || !object(value,["items","coverage","next","method","limit"]) ||
+  if(!isProjectTool(tool) || !object(value,["items","coverage","next","method","limit","changed"]) ||
       !Array.isArray(value.items) || value.items.length>(tool==="project_list_sources"?20:tool==="project_search"?10:32) ||
       value.coverage!=="complete" && value.coverage!=="partial" ||
+      value.changed!==undefined && (value.changed!==true || value.coverage!=="partial") ||
       value.method!==undefined && !validString(value.method,96) || value.limit!==undefined && typeof value.limit!=="boolean" ||
       value.next!==undefined&&!grantValid(value.next))return false;
   const refs=new Set<string>();

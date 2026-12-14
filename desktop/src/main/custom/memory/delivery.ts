@@ -171,6 +171,7 @@ export class EvidenceJob {
   }
   received(){
     if(!this.delivered&&this.context&&this.valid) {
+      this.turn?.acknowledge(this.initial);
       this.save(this.initial,this.replace);
       this.delivered=true;
     }
@@ -189,13 +190,14 @@ export class EvidenceJob {
       const row=this.turn!.refs.get(ref);
       return row?[row]:[];
     });
+    this.turn.acknowledge(rows);
     this.issued.push(...rows);
     this.save(rows,false);
   }
   receipt(phase:EvidenceReceipt["phase"]):EvidenceReceipt {
     return {id:this.id,phase,refs:structuredClone([...this.initial,...this.issued]),
       calls:this.turn?.usage.calls??0,bytes:this.reportedBytes,coverage:this.incomplete||this.outstanding.size?"partial":this.context?.coverage,preferences:!!this.context?.preferences,
-      changed:this.context?.changed};
+      changed:this.turn?.changed||this.context?.changed};
   }
   async call(grant:string,id:string,tool:ProjectTool,params:unknown,signal:AbortSignal):Promise<ToolResult> {
     if(!this.delivered||!this.turn||!this.grant||this.grant!==grant||!this.valid||signal.aborted)return denied;

@@ -90,6 +90,10 @@ test("the SDK receives bounded source data only",()=>{
   const item={kind:"file",name:"test.txt",ref:"R88",version:"123456789abc",locator:"第 1 行",excerpt:"可用"};
   const text=JSON.stringify({items:[item],coverage:"complete"});
   assert.equal(checkedReply("project_search",{text}).text,text);
+  const updated=JSON.stringify({items:[item],coverage:"partial",changed:true});
+  assert.equal(checkedReply("project_search",{text:updated}).text,updated);
+  for(const invalid of [{coverage:"complete",changed:true},{coverage:"partial",changed:"maybe"}])
+    assert(checkedReply("project_search",{text:JSON.stringify({items:[item],...invalid})}).isError);
   assert(checkedReply("project_list_sources",{text}).isError);
   for(const extra of [{text,content:[]},{text:"raw"},{text:"x".repeat(8200)},{text:text.replace("可用","A".repeat(2600))},
         {text:text.replace("test.txt","../data")},{text:text.replace('"complete"','"pending"')},
