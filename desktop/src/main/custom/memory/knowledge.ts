@@ -1,0 +1,283 @@
+import { randomUUID } from "node:crypto";
+import { validPreferences, type DisplayPreferences } from "../../../../../src/project-context";
+import type {
+  Decision, DecisionInput, DecisionRequest, Decisions, DecisionView, MemoryOptions, MemorySettings, Support,
+} from "../../../shared/knowledge";
+import type { Citation } from "../../../shared/projects";
+import { uuid } from "../chat-workspaces";
+import type { Authorization } from "./catalog";
+import { Ledger } from "./ledger";
+import { bigrams, exactAllowed, normalize } from "./lexical";
+import { unsafeText } from "./parse";
+import { sha } from "./paths";
+import { concepts } from "./retrieval";
+import type { Projects } from "./service";
+import type { Supplement } from "./turn";
+
+type SourceLibrary=Pick<Projects,"catalog"|"read"|"validate"|"authorize">;
+type RecordRow={project:string;entry:Decision};
+type LibraryData={
+  schema:1;revision:number;options:MemoryOptions;withoutPreferences:string[];
+  data:RecordRow[];suppressed:{project:string;digest:string}[];requests:string[];
+};
+const initial:LibraryData={
+  schema:1,revision:0,
+  options:{enabled:true,preferences:{},history:false,extract:false,background:false},
+  withoutPreferences:[],data:[],suppressed:[],requests:[],
+};
+const changed=()=>new Error("记录或依据已变化，请刷新后重新核对");
+const invalid=()=>new Error("请检查条目状态、依据、日期和内容");
+const digestValid=(s:unknown)=>typeof s==="string"&&/^[a-f0-9]{64}$/.test(s);
+const referenceValid=(c:Citation)=>!!c && typeof c.id==="string" && /^[a-f0-9]{32}$/.test(c.id) &&
+  digestValid(c.version) && Number.isSafeInteger(c.part) && c.part>=0 && c.part<20_000;
+const dayValid=(s:string)=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+  Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+const topicKey=(s:string)=>normalize(s.trim()).replace(/\s+/g," ");
+const plain=(s:string,max:number)=>typeof s==="string" && !!s.trim() && [...s].length<=max &&
+  !unsafeText(s) && !/(?:\/(?:Users|home|private|var|root)\/|file:\/\/|(?:^|\s)[a-z]:[\\/]|\\{2}[^\\]+\\)|\p{Surrogate}/iu.test(s);
+const optionsValid=(p:MemoryOptions)=>!!p && [p.enabled,p.history,p.extract,p.background].every(v=>typeof v==="boolean")
+  && validPreferences(p.preferences) && Object.keys(p).every(k=>["enabled","history","preferences","extract","background"].includes(k));
+function validate(d:LibraryData) {
+  if(!optionsValid(d.options) || !d.withoutPreferences.every(uuid) || !d.requests.every(digestValid) ||
+      !d.suppressed.every(r=>uuid(r.project)&&digestValid(r.digest)))throw invalid();
+  const ids=new Map<string,string>(),replaced=new Set<string>();
+  for(const {entry:e,project} of d.data) {
+    if(!uuid(project) || !uuid(e.id) || ids.has(e.id) || typeof e.enabled!=="boolean" ||
+      !plain(e.statement,500) || e.topic!==undefined && !plain(e.topic,64) || e.asOf!==undefined&&!dayValid(e.asOf) ||
+      !["decision","external"].includes(e.kind) || !["proposal","confirmed","superseded"].includes(e.status) ||
+      e.kind==="external" && (!e.asOf || e.status!=="proposal" || e.support || e.supersedes) ||
+      !Number.isSafeInteger(e.recordedAt) || e.status==="confirmed" && !Number.isSafeInteger(e.confirmedAt) ||
+      e.support && (!referenceValid(e.support.citation)|| !digestValid(e.support.quoteHash) ||
+        typeof e.support.locator!=="string" || typeof e.support.name!=="string"))throw invalid();
+    if(e.supersedes) {
+      if(ids.get(e.supersedes)!==project || replaced.has(e.supersedes))throw invalid();
+      replaced.add(e.supersedes);
+    }
+    ids.set(e.id,project);
+  }
+  if(d.data.some(r=>replaced.has(r.entry.id)&&r.entry.status!=="superseded"))throw invalid();
+}
+
+/** Cheap relevance for a small number of explicit records and approved history snippets. */
+export function relevance(query:string,body:string) {
+  if(!query.trim() || !exactAllowed(query,body))return 0;
+  const text=normalize(body), q=normalize(query.trim());
+  if(text.includes(q))return 20;
+  const terms=new Set([...bigrams(q),...(q.match(/[a-z0-9_-]{2,}/g)??[])]);
+  let score=0;
+  for(const term of terms) if(text.includes(term)) score+=2;
+  for(const group of concepts(q)) if(group.some(w=>text.includes(w)))score+=3;
+  return score;
+}
+
+function conflicts(records:DecisionView[]) {
+  const keys=new Map<string,number>();
+  for(const r of records) if(r.enabled && !r.stale && r.status==="confirmed" && r.topic) {
+    const k=topicKey(r.topic);
+    keys.set(k,(keys.get(k)??0)+1);
+  }
+  return records.map(r=>({...r,conflict:!!(r.enabled&&!r.stale&&r.status==="confirmed"&&r.topic&&(keys.get(topicKey(r.topic))??0)>1)}));
+}
+
+export class Knowledge {
+  private ledger:Ledger<LibraryData>;
+  constructor(private db:SourceLibrary,private changed:(project:string)=>void=()=>{},write?:ConstructorParameters<typeof Ledger<LibraryData>>[4]) {
+    this.ledger=new Ledger(db.catalog.home,"knowledge",initial,validate,write);
+  }
+  get revision(){return this.ledger.current.revision;}
+  valid(revision:number){return this.ledger.matches(revision);}
+  private assert(revision:number){if(!this.valid(revision))throw changed();}
+  settings(project?:string):MemorySettings {
+    const d=this.ledger.current;
+    if(project!==undefined)this.db.catalog.get(project,true);
+    return {...structuredClone(d.options),revision:d.revision,projectPreferences:!project||!d.withoutPreferences.includes(project)};
+  }
+  saveSettings(revision:number,options:MemoryOptions,project?:string,preferences?:boolean) {
+    this.assert(revision);
+    if(!optionsValid(options))throw invalid();
+    if(project!==undefined) {
+      this.db.catalog.get(project,true);
+      if(typeof preferences!=="boolean")throw invalid();
+    }
+    this.ledger.change(d=>{
+      d.options=structuredClone(options);
+      if(project) {
+        d.withoutPreferences=d.withoutPreferences.filter(p=>p!==project);
+        if(!preferences)d.withoutPreferences.push(project);
+      }
+    },true);
+    this.changed("");
+  }
+  preferences(project?:string):DisplayPreferences|undefined {
+    const s=this.settings(project);
+    if(s.enabled && s.projectPreferences && Object.keys(s.preferences).length)return s.preferences;
+  }
+  suppressed(project:string,digest:string) {
+    return this.ledger.current.suppressed.some(r=>r.project===project&&r.digest===digest);
+  }
+  remove(project:string) {
+    this.ledger.change(d=>{
+      d.withoutPreferences=d.withoutPreferences.filter(p=>p!==project);
+      d.data=d.data.filter(row=>row.project!==project);
+      d.suppressed=d.suppressed.filter(row=>row.project!==project);
+    },true);
+    this.changed(project);
+  }
+  private async support(project:string,c:Citation,folder?:string):Promise<Support> {
+    if(!referenceValid(c))throw invalid();
+    const citation={id:c.id,version:c.version,part:c.part};
+    const {source,passages}=await this.db.read(project,citation,1,folder);
+    const p=passages[0];
+    if(!p || p.part!==c.part || source.version!==c.version || source.id!==c.id || unsafeText(p.text))throw changed();
+    return {citation,name:source.name,locator:p.locator,quoteHash:sha(p.text)};
+  }
+  private async check(project:string,support:Support,folder?:string) {
+    const current=await this.support(project,support.citation,folder);
+    if(current.quoteHash!==support.quoteHash || current.name!==support.name || current.locator!==support.locator)throw changed();
+  }
+
+  private async create(project:string,data:DecisionInput):Promise<Decision> {
+    if(!data || !plain(data.statement,500) || !["proposal","confirmed"].includes(data.status) ||
+        data.supersedes!==undefined && (!uuid(data.supersedes) || data.status!=="confirmed"))throw invalid();
+    const now=Date.now();
+    return {
+      id:randomUUID(),kind:data.kind??"decision",status:data.status,enabled:true,statement:data.statement.trim(),
+      topic:data.topic?.trim()||undefined,asOf:data.asOf||undefined,recordedAt:now,
+      confirmedAt:data.status==="confirmed"?now:undefined,supersedes:data.supersedes,
+      support:data.citation!==undefined?await this.support(project,data.citation):undefined,
+    };
+  }
+
+  async update(input:DecisionRequest) {
+    const {revision,project,request,action}=input;
+    if(!uuid(request)||!uuid(project)||!action)throw invalid();
+    const transaction=sha(JSON.stringify([project,request,revision,action]));
+    if(this.ledger.current.requests.includes(transaction))return;
+    this.assert(revision);
+    const scope=this.db.catalog.get(project,true);
+    const epoch=scope.epoch;
+    const added=action.op==="add"?await this.create(project,action.data):undefined;
+    const existingId=action.op==="add"?added?.supersedes:action.id;
+    const old=this.ledger.current.data.find(d=>d.entry.id===existingId&&d.project===project)?.entry;
+    if((action.op!=="add"||existingId!==undefined) && !old)throw changed();
+    const restrictive=action.op==="forget" || action.op==="toggle" && action.enabled===false;
+    if(!restrictive) {
+      this.db.catalog.get(project);
+      let support=added?.support;
+      if(action.op!=="add" && old?.support){
+        await this.check(project,old.support);
+        support=old.support;
+      }
+      if(support)await this.db.validate(project,[support.citation]);
+    }
+    // Both an identical, concurrently retried request and a conflicting replacement can finish here.
+    if(this.ledger.current.requests.includes(transaction))return;
+    this.assert(revision);
+    if(epoch!==this.db.catalog.get(project,restrictive).epoch)throw changed();
+    this.ledger.change(d=>{
+      const target=d.data.find(r=>r.project===project&&r.entry.id===existingId)?.entry;
+      if(added) {
+        if(target) {
+          if(target.status!=="confirmed" || target.kind!=="decision" || !target.enabled)throw changed();
+          target.status="superseded";
+        }
+        d.data.push({project,entry:added});
+      } else if(target) {
+        switch(action.op) {
+          case "forget": {
+            d.data=d.data.filter(r=>r.entry.id!==target.id);
+            for(const r of d.data)if(r.entry.supersedes===target.id)delete r.entry.supersedes;
+            for(const digest of [sha(normalize(target.statement)),target.support?.quoteHash]) {
+              if(digest&&!this.suppressed(project,digest))d.suppressed.push({project,digest});
+            }
+            break;
+          }
+          case "toggle": {
+            if(typeof action.enabled!=="boolean")throw invalid();
+            target.enabled=action.enabled;
+            break;
+          }
+          case "confirm": {
+            if(!target.enabled || target.kind!=="decision" || target.status!=="proposal")throw changed();
+            target.status="confirmed";
+            target.confirmedAt=Date.now();
+            break;
+          }
+          default:throw invalid();
+        }
+      } else throw changed();
+      d.requests=[...d.requests.slice(-127),transaction];
+    },restrictive);
+    this.changed(project);
+  }
+
+  async list(project:string):Promise<Decisions> {
+    const epoch=this.db.catalog.get(project,true).epoch;
+    const {revision,data}=this.ledger.current;
+    const rows:DecisionView[]=[];
+    for(const row of data) {
+      if(row.project!==project)continue;
+      const d=structuredClone(row.entry);
+      let stale=false;
+      if(d.support) {
+        try {await this.check(project,d.support);}
+        catch {stale=true;}
+      }
+      rows.push({...d,stale});
+    }
+    this.assert(revision);
+    if(epoch!==this.db.catalog.get(project,true).epoch)throw changed();
+    return {revision,records:conflicts(rows).reverse()};
+  }
+
+  /** Retain at most one closely related topic and its counter-evidence. No persistent text cache. */
+  async select(a:Authorization,question:string):Promise<{records:Supplement[];changed:boolean}> {
+    this.db.authorize(a);
+    const {revision,data,options}=this.ledger.current;
+    if(!options.enabled)return {records:[],changed:false};
+    const project=a.projectId,folder=a.folder?.rel;
+    const history=/之前|为何|为什么|原来|当时|历史|曾经|变更|旧版|原先|previous|earlier|why/i.test(question);
+    const visible=data.filter(row=>row.project===project && row.entry.enabled).map(r=>r.entry)
+      .filter(r=>!folder || r.support?.name.startsWith(folder+"/"))
+      .filter(r=>history || r.status!=="superseded");
+    const ordered=visible.map(r=>({r,value:relevance(question,(r.topic??"")+" "+r.statement)}))
+      .filter(h=>h.value>0).sort((a,b)=>b.value-a.value || b.r.recordedAt-a.r.recordedAt);
+    const first=ordered[0]?.r;
+    const candidates=new Set<Decision>();
+    if(first) {
+      if(first.topic)for(const r of visible) if(r.topic&&topicKey(first.topic)===topicKey(r.topic))candidates.add(r);
+      candidates.add(first);
+      for(const {r} of ordered.slice(1,6))candidates.add(r);
+    }
+    const found:Decision[]=[];
+    let stale=false;
+    for(const r of [...candidates].slice(0,12)) {
+      if(r.support) {
+        try {await this.check(project,r.support,folder);}
+        catch {stale=true;continue;}
+      }
+      this.assert(revision);
+      this.db.authorize(a);
+      found.push(r);
+    }
+    const primary=first?.topic?topicKey(first.topic):undefined;
+    const priority=(e:DecisionView)=>
+      (e.topic && topicKey(e.topic)===primary?5:0)+(e.conflict?4:0)+(e.status==="confirmed"?2:e.status==="proposal"?1:0);
+    const rows=conflicts(found).sort((a,b)=>priority(b)-priority(a));
+    this.assert(revision);
+    this.db.authorize(a);
+    return {
+      changed:stale || candidates.size>12,
+      records:rows.slice(0,3).map(d=>{
+        const excerpt=(d.topic?"【"+d.topic+"】":"")+d.statement;
+        return {
+          item:{kind:d.kind,excerpt,asOf:d.asOf,status:d.kind==="decision"?d.status:undefined,
+            conflict:d.conflict||undefined,locator:d.support?.locator,
+            name:d.support?.name.split("/").at(-1),version:d.support?.citation.version.slice(0,12)},
+          local:{kind:d.kind,record:d.id,citation:d.support?.citation,locator:d.support?.locator,
+            observedAt:d.confirmedAt??d.recordedAt,digest:sha(excerpt)},
+        };
+      }),
+    };
+  }
+}
