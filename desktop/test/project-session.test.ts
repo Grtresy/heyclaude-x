@@ -963,3 +963,37 @@ test("a legacy success following an interruption or followed by a provider error
     await a.s.close();
   }
 });
+
+test("a keyword-free Chat sends the brief after the first user action and only on opted-in peers",async t=>{
+  const {make,file,index}=await setup(t);
+  file("小组.md","项目目标：双语图册。\n\n下一步：核对图注。");
+  await index.scan();
+  const {s,socket,send,received,done,user,saved}=make({...caps,projectBriefV1:true});
+  const hello=socket.sent[0];
+  assert(hello.type==="hello"&&hello.capabilities?.projectBriefV1&&!last(socket));
+  send("继续上次的工作");
+  await settle(()=>!!last(socket));
+  const first=last(socket);
+  assert.equal(first.contextV1?.overview?.items.length,2);
+  assert(first.contextV1?.overviewRead&&first.projectReadGrant);
+  received();
+  const request={type:"tool_call" as const,id:"brief",messageId:first.id!,name:"project_overview" as const,
+    projectReadGrant:first.projectReadGrant,input:{view:"brief"}};
+  socket.receive(request);
+  await settle(()=>socket.sent.some(m=>m.type==="tool_result"&&m.id==="brief"));
+  assert(socket.sent.some(m=>m.type==="tool_result"&&m.id==="brief"&&!m.isError&&m.text.includes("核对图注")));
+  assert.equal(user().memoryReceipt?.overview?.count,2);
+  assert.equal(user().memoryReceipt?.calls,1);
+  assert(!JSON.stringify([s.items,saved]).includes("核对图注"));
+  done();
+  send("好的");
+  await settle(()=>prompts(socket).length===2);
+  assert(!last(socket).contextV1?.overview);
+  received();done();
+  const old=make();
+  old.send("继续上次的工作");
+  await settle(()=>!!last(old.socket));
+  const m=last(old.socket);
+  assert(!m.contextV1?.overview&&!m.contextV1?.overviewRead);
+  old.received();old.done();
+});

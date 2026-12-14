@@ -2,7 +2,7 @@ import {projectLabel} from "../../../../../src/project-label";
 import { randomUUID,randomInt } from "node:crypto";
 import path from "node:path";
 import {
-  MAX_CONTEXT,MAX_EVIDENCE,MAX_PROJECT_RESULT,validContext,validReadParams,
+  MAX_CONTEXT,MAX_EVIDENCE,MAX_PROJECT_RESULT,validContext,validProjectReply,validReadParams,
   type EvidenceItem,type ProjectContext,type ProjectTool,type ReadParams,
 } from "../../../../../src/project-context";
 import type { Citation,Coverage,LocalEvidence,Passage,Source } from "../../../shared/projects";
@@ -10,6 +10,7 @@ import type { ToolResult } from "../../../../../src/protocol";
 import type { Authorization } from "./catalog";
 import type { Projects } from "./service";
 import {cut} from "./excerpt";
+import {packBrief,type BriefSelection,type InspectBrief} from "./brief-page";
 import { exactKeys,exactAllowed,retrievalQuery } from "./lexical";
 import { sha } from "./paths";
 import { unsafeText } from "./parse";
@@ -26,6 +27,8 @@ export type Supplement={item:Omit<EvidenceItem,"ref">;local:Omit<LocalEvidence,"
 export type Extras={
   preferences?:ProjectContext["preferences"];
   records?:Supplement[];
+  overview?:BriefSelection;
+  inspect?:InspectBrief;
   dependencies?:Citation[]; // Local only. Includes links used for resolution even if their text was not sent.
   changed?:boolean;
   partial?:boolean;
@@ -39,15 +42,17 @@ export type SourceTurn={
   extend?:(calls:number,bytes:number)=>Promise<boolean>;
 };
 type Cursor={at:number;key:string;stamp?:string};
-type Payload={items:Record<string,unknown>[];coverage:"complete"|"partial";changed?:true;next?:string;method?:string;limit?:boolean};
+type Payload={view?:ReadParams["view"];items:Record<string,unknown>[];coverage:"complete"|"partial";changed?:true;next?:string;method?:string;limit?:boolean};
 type Prepared={row:Record<string,unknown>;local:LocalEvidence;source:Source};
 const reference=(s:Source,p:Passage):Citation=>({id:s.id,version:s.version,part:p.part,through:p.through});
 const maxCount=2; // initial budget plus one user-approved increase
 /** Shared size and provenance rules for project evidence and approved chat history. */
-export function composeEvidence(extras:Extras,coverage:ProjectContext["coverage"],candidates:Iterable<{item:EvidenceItem;local:LocalEvidence}>,query?:string) {
-  const context:ProjectContext={items:[],...(coverage?{coverage}:{}),
+export function composeEvidence(extras:Extras,coverage:ProjectContext["coverage"],candidates:Iterable<{item:EvidenceItem;local:LocalEvidence}>,query?:string,brief?:ReturnType<typeof packBrief>) {
+  const context:ProjectContext={items:[],
+    ...(brief?{overview:{items:brief.items,partial:brief.partial}}:{}),
+    ...(extras.inspect?{overviewRead:true as const}:{}),...(coverage?{coverage}:{}),
     ...(extras.preferences?{preferences:extras.preferences}:{}),...(extras.changed?{changed:true}:{})};
-  const refs:LocalEvidence[]=[];
+  const refs:LocalEvidence[]=[...brief?.refs??[]];
   // Reserve bytes as well as slots. Redistribute the unused allowance of small records.
   const list=[...candidates];
   const sizes=list.slice(0,6).map(({item})=>Math.min(MAX_EVIDENCE,bytes(item))).sort((a,b)=>a-b);
@@ -141,10 +146,11 @@ export class ProjectTurn {
     this.extras=undefined;
   }
   private ref(){return "R"+(this.prefix+(++this.next));}
-  private async verify(items:LocalEvidence[],initial=true) {
+  private async verify(items:LocalEvidence[],initial=true,dependencies?:Citation[]) {
     this.check();
     const refs=items.flatMap(i=>i.citation?[i.citation]:[]);
     if(initial)refs.push(...this.extras?.dependencies??[]);
+    if(dependencies)refs.push(...dependencies);
     if(refs.length){
       // A failed final source check cannot be downgraded to a plain user turn.
       this.checking=true;
@@ -197,7 +203,8 @@ export class ProjectTurn {
     }
     // Reserve a place for the source and a counterexample even with a long list of related memories.
     const supplement=candidates.splice(4);
-    const {context:result,refs:local}=composeEvidence(extras,coverage,[...candidates,...files.slice(0,2),...supplement,...files.slice(2)],question);
+    const overview=extras.overview?packBrief(extras.overview,()=>this.ref()):undefined;
+    const {context:result,refs:local}=composeEvidence(extras,coverage,[...candidates,...files.slice(0,2),...supplement,...files.slice(2)],question,overview);
     await this.verify(local);
     this.check();
     for(const e of local)this.refs.set(e.ref,e);
@@ -250,7 +257,19 @@ export class ProjectTurn {
       delivered.push(local);
       return true;
     };
-    if(tool==="project_list_sources") {
+    let dependencies:Citation[]|undefined;
+    if(tool==="project_overview") {
+      if(!this.extras?.inspect||!fields.view)return error();
+      const data=await this.extras.inspect(input);
+      this.check();signal?.throwIfAborted();
+      const result=packBrief(data,()=>this.ref(),fields.view);
+      body.view=fields.view;
+      body.items=result.items;
+      body.coverage=result.partial?"partial":"complete";
+      if(data.changed)body.changed=true;
+      delivered.push(...result.refs);
+      dependencies=data.dependencies;
+    } else if(tool==="project_list_sources") {
       const page=await this.db.list(this.p,start,100,this.folder,fields.type??"*");
       this.check();
       body.coverage=status(page.coverage);
@@ -311,7 +330,8 @@ export class ProjectTurn {
     const text=JSON.stringify(body),size=Buffer.byteLength(text);
     if(size>MAX_PROJECT_RESULT)throw stop();
     if(this.total+size>MAX_BYTES*this.blocks)return error('budget_exhausted',limitMsg);
-    await this.verify(delivered,false);
+    if(tool==="project_overview"&&!validProjectReply(tool,body,fields.view))throw stop();
+    await this.verify(delivered,false,dependencies);
     this.check();
     signal?.throwIfAborted();
     if(cursor)this.cursors.delete(cursor);

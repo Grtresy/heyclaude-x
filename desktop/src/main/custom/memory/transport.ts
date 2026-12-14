@@ -23,7 +23,7 @@ export class MemoryTransport {
     if(!surface||meta.taskId||meta.startedBy||meta.forkedFrom)return;
     if(!live)this.declared=!!this.evidence&&!!meta.memoryIdentity&&!meta.memoryOff;
     return {surface,capabilities:{assistantSurfaceV1:true,...(this.declared?
-      {contextV1:true,...(meta.projectId?{projectReadV1:true}:{})}:{})}};
+      {contextV1:true,...(meta.projectId?{projectReadV1:true,...(surface==="chat"?{projectBriefV1:true}:{})}:{})}:{})}};
   }
   ready(m:Ready,meta:SessionMeta) {
     if(m.capabilities?.assistantSurfaceV1!==true || !this.declared || m.capabilities.contextV1!==true ||
@@ -32,7 +32,7 @@ export class MemoryTransport {
     if(this.suspect) {
       const {item,job}=this.suspect;
       if(m.resumed==="live"&&!m.busy&&item.delivery==="unconfirmed"&&job.valid&&this.enabled&&
-         (!job.grant||this.allowRead(meta)))this.retryId=item.id;
+         (!job.grant||this.allowRead(meta))&&(!job.needsBrief||this.cap?.projectBriefV1===true))this.retryId=item.id;
       else this.forgetRetry();
     }
   }
@@ -41,7 +41,7 @@ export class MemoryTransport {
   begin(meta:SessionMeta,id:string,text:string,valid:()=>boolean) {
     this.finish();
     if(!this.enabled)return;
-    return this.evidence?.begin({meta,id,text,valid,read:this.allowRead(meta)});
+    return this.evidence?.begin({meta,id,text,valid,read:this.allowRead(meta),brief:this.cap?.projectBriefV1===true});
   }
   retry(item:UserItem) {
     if(!this.suspect||this.suspect.item!==item||this.retryId!==item.id||!this.suspect.job.valid)

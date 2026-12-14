@@ -9,6 +9,7 @@ import type {Projects} from "./service";
 import type {Authorization} from "./catalog";
 import {ProjectTurn,composeEvidence,type Extras,type SourceTurn} from "./turn";
 import {sha} from "./paths";
+import {projectBrief} from "./brief";
 
 type Store=Pick<Projects,"outline"|"catalog"|"list"|"read"|"validate"|"search"|"authorize">;
 export type EvidenceResources={
@@ -18,10 +19,11 @@ export type EvidenceResources={
 };
 export type EvidenceInput={
   meta:SessionMeta;id:string;text:string;
-  valid:()=>boolean;read:boolean;
+  valid:()=>boolean;read:boolean;brief?:boolean;
 };
 export type EvidencePayload={contextV1:ProjectContext;projectReadGrant?:string};
-type Prior={stamp:string;refs:LocalEvidence[]};
+type Prior={stamp:string;refs:LocalEvidence[];brief:boolean};
+const progress=/(?:项目(?:概览|背景|进展|进度)|上次的工作|接下来|当前进度|下一步|做到哪|最近(?:的)?变化|(?:project |current )?(?:progress|overview|status)\b|what.?s next|where we left off)/i;
 const obsolete=()=>new Error("本次记忆的范围已变化。消息没有发送，请重新核对。");
 const denied:ToolResult={text:'{"code":"unavailable"}',isError:true};
 const unique=(rows:LocalEvidence[])=>[...new Map(rows.filter(r=>r.fingerprint||r.citation&&!r.catalogue).map(r=>[r.fingerprint??"file:"+r.citation!.id+":"+r.citation!.version,r])).values()];
@@ -54,10 +56,13 @@ export class ConversationEvidence {
     const stamp=sha(JSON.stringify([meta.conversationKey,meta.memoryIdentity,meta.projectId,revision,auth?.id,history?.readRevision(meta.projectId)]));
     if(this.prior&&this.prior.stamp!==stamp)this.reset();
     const previous=this.prior?.refs??[];
-    return new EvidenceJob(this.resources,input,auth,revision,history,
-      {preferences:prefs,changed:this.changed},previous,(refs,changed)=>{
+    const allow=!!(input.brief&&auth&&meta.surface==="chat"&&settings.projectOverview);
+    const initial=allow&&(!this.prior?.brief||progress.test(input.text));
+    return new EvidenceJob(this.resources,{...input,brief:allow},auth,revision,history,initial,
+      {preferences:prefs,changed:this.changed},previous,(refs,changed,overview)=>{
         const kept=unique([...(changed?[]:this.prior?.refs??[]),...refs.filter(r=>!r.previous)]);
-        this.prior=kept.length?{stamp,refs:kept.slice(-MAX_ACTIVE)}:undefined;
+        const brief=!!(overview||!changed&&this.prior?.brief);
+        this.prior=kept.length||brief?{stamp,brief,refs:kept.slice(-MAX_ACTIVE)}:undefined;
         this.changed=false;
       });
   }
@@ -79,8 +84,8 @@ export class EvidenceJob {
   private context?:ProjectContext;
   constructor(
     private resources:EvidenceResources,private input:EvidenceInput,private auth:Authorization|undefined,
-    private revision:number,private history:PrivateHistory|undefined,private extras:Extras,
-    private previous:LocalEvidence[],private save:(refs:LocalEvidence[],changed:boolean)=>void,
+    private revision:number,private history:PrivateHistory|undefined,private initialBrief:boolean,private extras:Extras,
+    private previous:LocalEvidence[],private save:(refs:LocalEvidence[],changed:boolean,overview?:boolean)=>void,
   ) {
     this.historyRevision=history?.readRevision(input.meta.projectId);
     if(auth)this.turn=new ProjectTurn(resources.db,{
@@ -88,6 +93,7 @@ export class EvidenceJob {
       authorized:auth,valid:()=>this.valid,extend:resources.extend,
     });
   }
+  get needsBrief(){return !!(this.context?.overview||this.context?.overviewRead);}
   get id(){return this.input.id;}
   get checkingSource(){return this.turn?.checkingSource===true;}
   get grant(){return this.input.read && this.turn?.canRead?this.turn.grant:undefined;}
@@ -145,6 +151,32 @@ export class EvidenceJob {
     this.extras.records=[...decisions?.records??[],...history?.records??[]];
     this.extras.partial=!!(history?.partial||decisions?.partial);
     this.extras.dependencies=decisions?.dependencies;
+    if(auth&&this.input.brief) {
+      if(this.initialBrief||this.extras.changed) {
+        const page=await projectBrief(db,book,auth);
+        this.verify();
+        this.extras.overview=page;
+        this.extras.dependencies=[...decisions?.dependencies??[],...page.dependencies];
+        if(page.changed) {
+          this.extras.changed=true;
+          this.extras.prior=undefined;
+          this.replace=true;
+        }
+      }
+      if(this.grant)this.extras.inspect=async({view,query})=>{
+        this.verify();
+        if(view==="brief"||view==="changes")return projectBrief(db,book,auth,view==="changes");
+        if(view==="decisions"&&query)return book.select(auth,query,true);
+        if(view==="history"&&query&&this.history&&selected&&!auth.folder) {
+          const found=this.history.rank(scope,query,selected);
+          if(!found.verify())throw obsolete();
+          const previous=this.verifyHistory;
+          this.verifyHistory=()=>!!found.verify()&&(!previous||previous());
+          return {...found,records:found.records.map(r=>({...r,section:"history" as const}))};
+        }
+        throw obsolete();
+      };
+    }
     if(this.turn) {
       const context=await this.turn.prepare(text,this.extras);
       this.verify();
@@ -174,7 +206,7 @@ export class EvidenceJob {
   received(){
     if(!this.delivered&&this.context&&this.valid) {
       this.turn?.acknowledge(this.initial);
-      this.save(this.initial,this.replace);
+      this.save(this.initial,this.replace,!!this.context.overview);
       this.delivered=true;
     }
   }
@@ -197,7 +229,10 @@ export class EvidenceJob {
     this.save(rows,false);
   }
   receipt(phase:EvidenceReceipt["phase"]):EvidenceReceipt {
-    return {id:this.id,phase,refs:structuredClone([...this.initial,...this.issued]),
+    const brief=this.context?.overview;
+    return {id:this.id,phase,
+      ...(brief?{overview:{count:brief.items.length,partial:brief.partial,bytes:Buffer.byteLength(JSON.stringify(brief))}}:{}),
+      refs:structuredClone([...this.initial,...this.issued]),
       calls:this.turn?.usage.calls??0,bytes:this.reportedBytes,coverage:this.incomplete||this.outstanding.size?"partial":this.context?.coverage,preferences:!!this.context?.preferences,
       changed:this.turn?.changed||this.context?.changed};
   }

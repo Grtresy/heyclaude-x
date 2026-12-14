@@ -51,7 +51,7 @@ try {
   assert.equal(user.text,prompt);
   const receipt=user.memoryReceipt;
   assert(receipt?.phase==="received"&&receipt.calls===3);
-  assert.match(reply,/scope=chat tools=3 leak=false items=1 kinds=file.*返回乙城过夜/);
+  assert.match(reply,/scope=chat tools=4 leak=false items=1 kinds=file.*返回乙城过夜/);
   const cited=receipt.refs.find(r=>reply.includes("["+r.ref+"]"));
   assert(cited?.citation&&cited.locator==="第 2 段");
   assert(!JSON.stringify(v.items).includes(line));

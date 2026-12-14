@@ -2,6 +2,9 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import path from "node:path";
+import {mkdirSync,writeFileSync} from "node:fs";
+import {validContext,validProjectReply} from "../../src/project-context";
+import type {SessionMeta} from "../src/shared/types";
 import {projectBrief} from "../src/main/custom/memory/brief";
 import {grantFolder} from "../src/main/custom/memory/paths";
 import {Knowledge} from "../src/main/custom/memory/knowledge";
@@ -92,4 +95,202 @@ test("B1 records precede suggestions, show conflicts and proposals, and respect 
   assert.equal(reopened.settings(other.id).projectOverview,true);
   reopened.saveSettings(reopened.revision,opts,project,false);
   assert.equal(reopened.settings(project).projectOverview,false);
+});
+
+function active(t:Parameters<typeof briefLab>[0]){
+  const x=briefLab(t);
+  const current=x.open();
+  const begin=(text=prompts[0],patch:Partial<SessionMeta>={},conversation=current,brief=true)=>
+    conversation.begin({meta:{...x.meta,...patch},id:randomUUID(),text,valid:()=>true,read:true,brief});
+  return {...x,current,begin};
+}
+const size=(x:unknown)=>Buffer.byteLength(JSON.stringify(x));
+const signal=new AbortController().signal;
+test("B2 handoff reaches the first delivered turn, within budget and traceable. Repeat only on refresh, reset or material drift",async t=>{
+  const {begin,file,open,index,scope,current,addRecord}=active(t);
+  file("本期/小组.md",handoff);
+  await index.scan();
+  await addRecord({topic:"交付",status:"confirmed",statement:materials[2][1]});
+  assert(!scope.semantic&&!scope.rerank);
+  const results=[];
+  for(const text of prompts) {
+    const job=begin(text,{},open())!;
+    const start=performance.now();
+    const {contextV1:c,projectReadGrant:grant}=(await job.prepare())!;
+    const elapsed=Math.round(performance.now()-start);
+    assert(validContext(c)&&c.overview&&c.overviewRead&&size(c)<=8192&&size(c.overview)<=3584);
+    const hits=materials.filter(([,value])=>JSON.stringify(c).includes(value)).length;
+    assert.equal(hits,9);
+    assert.equal(c.items.length,0);
+    assert.equal(c.overview.items.filter(r=>r.status==="confirmed").length,1);
+    const receipt=job.receipt("sent");
+    assert.equal(receipt.overview?.count,c.overview.items.length);
+    assert(!JSON.stringify(receipt).includes(materials[4][1]));
+    const ref=c.overview.items.find(i=>i.section==="next")!.ref;
+    assert((await job.call(grant!,"pre","project_overview",{view:"brief"},signal)).isError);
+    job.received();
+    const document=await job.call(grant!,"original","project_read_source",{ref},signal);
+    assert(!document.isError&&document.text.includes(materials[4][1]));
+    const call=await job.call(grant!,"again","project_overview",{view:"brief"},signal);
+    const body=JSON.parse(call.text);
+    assert(validProjectReply("project_overview",body,"brief"));
+    assert(body.items.every((i:{ref:string})=>!receipt.refs.some(j=>i.ref===j.ref)));
+    job.reported(call);
+    assert(job.receipt("received").refs.length>receipt.refs.length);
+    results.push({hits,bytes:size(c),overview:size(c.overview),elapsedMs:elapsed});
+    job.end();
+  }
+  t.diagnostic(JSON.stringify(results));
+  const turn=async(ask:string,has:boolean,ack=true)=>{
+    const j=begin(ask)!;
+    const packet=(await j.prepare())!;
+    assert.equal(!!packet.contextV1.overview,has);
+    if(ack)j.received();
+    j.end();
+    return packet.contextV1;
+  };
+  await turn("你好",true,false);
+  await turn("你好",true);
+  await turn("图注在哪里",false);
+  await turn("项目进度",true);
+  await turn("好的",false);
+  current.reset();
+  await turn("没问题",true);
+  file("本期/小组.md","下一步：交付试印本。");
+  await index.scan();
+  const refreshed=await turn("请再看看",true);
+  assert(refreshed.changed&&JSON.stringify(refreshed).includes("交付试印本")&&!JSON.stringify(refreshed).includes("核对图注"));
+});
+
+test("B2 scope, revocation, opt-out and old peers never substitute another project's brief",async t=>{
+  const {begin,scope,meta,open,file,index,project,book,root,catalog,profiles}=active(t);
+  file("共享/文件.md","项目目标：绘制地图。");
+  file("内部/文件.md","项目目标：未公开的人事访谈。");
+  await index.scan();
+  for(const patch of [{memoryOff:true},{taskId:"x"},{startedBy:{id:"p",title:"P"}},{forkedFrom:{id:"f",title:"F"}},{projectId:undefined}])
+    assert(!begin("你好",patch));
+  assert(!begin(" /compact"));
+  profiles.set("B","2");
+  assert(!begin("你好",{connectionId:"B"}));
+  for(const job of [begin("你好",{surface:"code"},open())!,begin("你好",{},open(),false)!]) {
+    const p=(await job.prepare())!;
+    assert(!p.contextV1.overview&&!p.contextV1.overviewRead);
+    job.received();
+    assert((await job.call(p.projectReadGrant!,"no","project_overview",{view:"brief"},signal)).isError);
+    job.end();
+  }
+  const narrow=grantFolder(scope,path.join(root,"共享"));
+  catalog.allow(project,"A","excerpts",narrow);
+  const one=begin()!,p=(await one.prepare())!;
+  assert(!p.projectReadGrant&&!p.contextV1.overviewRead);
+  assert(JSON.stringify(p).includes("绘制地图")&&!JSON.stringify(p).includes("人事"));
+  catalog.allow(project,"A","full",narrow);
+  assert(!one.valid);
+  await assert.rejects(one.revalidate());
+  const two=begin()!,twoPacket=(await two.prepare())!;
+  two.received();
+  const call=(view:string)=>two.call(twoPacket.projectReadGrant!,randomUUID(),"project_overview",{view},signal);
+  assert(!(await call("brief")).text.includes("人事"));
+  catalog.allow(project,"A","local");
+  assert(!two.valid&&(await call("brief")).isError);
+  assert(!begin("你好",{},open()));
+  assert.equal(catalog.access(project,meta.connectionId!),undefined);
+  catalog.allow(project,"A","full");
+  const opts={enabled:true,preferences:{},history:false,extract:false,background:false};
+  book.saveSettings(book.revision,opts,project,true,false);
+  const off=begin("绘制地图")!,offPacket=(await off.prepare())!;
+  assert(!offPacket.contextV1.overview&&!offPacket.contextV1.overviewRead&&JSON.stringify(offPacket.contextV1.items).includes("绘制地图"));
+  off.received();
+  assert((await off.call(offPacket.projectReadGrant!,randomUUID(),"project_overview",{view:"brief"},signal)).isError);
+  book.saveSettings(book.revision,{...opts,enabled:false});
+  assert(!begin());
+});
+
+test("B2 trace current and replaced records, inspect changes, find approved history only on request and invalidate removed history",async t=>{
+  const {begin,meta,bank,project,book,addRecord,index}=active(t);
+  await index.scan();
+  await addRecord({topic:"封面",statement:"原定黄色底纹",status:"confirmed"});
+  const old=(await book.list(project)).records[0];
+  await addRecord({topic:"封面",statement:"改用蓝色底纹",status:"confirmed",supersedes:old.id});
+  const s={project,owner:"A",identity:meta.memoryIdentity!};
+  const save=async(message:string)=>{
+    const id=randomUUID(),key=randomUUID();
+    mkdirSync(bank.dir,{recursive:true});
+    writeFileSync(path.join(bank.dir,id+".json"),JSON.stringify({meta:{...meta,id,conversationKey:key},items:[
+      {id:randomUUID(),kind:"user",text:message,at:1,memorySource:true,delivery:"delivered"},
+      {id:randomUUID(),kind:"assistant",text:"出版社附件需要核对",at:2},
+      {id:randomUUID(),kind:"turn",subtype:"success",at:3},
+    ]}));
+    return {id,key};
+  };
+  const yes=await save("出版社附件尚在内部校对");
+  await save("出版社附件包含未授权的私人地址");
+  book.saveSettings(book.revision,{enabled:true,history:true,extract:false,background:false,preferences:{}});
+  await bank.include(s,yes.id,yes.key,async()=>true);
+  const j=begin("继续")!;
+  const packet=(await j.prepare())!;
+  assert(JSON.stringify(packet.contextV1).includes("蓝色")&&!/黄色|出版社/.test(JSON.stringify(packet)));
+  j.received();
+  const call=async(view:string,query?:string)=>{
+    const r=await j.call(j.grant!,randomUUID(),"project_overview",{view,query},signal);
+    assert(!r.isError,r.text);
+    assert(validProjectReply("project_overview",JSON.parse(r.text),view));
+    j.reported(r);
+    return JSON.parse(r.text) as {items:import("../../src/project-context").BriefItem[]};
+  };
+  const trace=(await call("decisions","黄色")).items;
+  const earlier=trace.find(i=>i.status==="superseded")!,now=trace.find(i=>i.status==="confirmed")!;
+  assert(earlier.excerpt.includes("黄色")&&now.excerpt.includes("蓝色")&&now.replaces===earlier.ref);
+  const changes=await call("changes");
+  assert(JSON.stringify(changes).includes("蓝色")&&!JSON.stringify(changes).includes("黄色"));
+  const history=await call("history","出版社附件");
+  assert.equal(history.items[0].kind,"user");
+  assert(history.items.some(i=>i.kind==="assistant"));
+  assert(!/私人地址|session|digest/.test(JSON.stringify(history)));
+  const local=j.receipt("received").refs.find(r=>r.ref===history.items[0].ref)!;
+  assert.equal(local.history?.session,yes.id);
+  bank.forget({session:yes.id});
+  assert(!j.valid);
+  assert((await j.call(j.grant!,randomUUID(),"project_overview",{view:"history",query:"出版社"},signal)).isError);
+  const fresh=begin()!;
+  await fresh.prepare();fresh.received();
+  const empty=await fresh.call(fresh.grant!,"history","project_overview",{view:"history",query:"出版社"},signal);
+  assert(!empty.isError&&JSON.parse(empty.text).items.length===0);
+});
+
+test("B2 exact questions retain both requested evidence slots. Complete overview entries compete only within their allowance",async t=>{
+  const {file,index,addRecord,begin}=active(t);
+  for(let n=0;n<8;n++)file(n+".txt","资料"+n+"。"+("说明".repeat(135))+" ZB-208 稿件编号不可省略。");
+  await index.scan();
+  for(let n=0;n<8;n++)await addRecord({topic:"任务"+n,statement:"甲".repeat(450)+"未确认外发",section:"constraint",status:"confirmed"});
+  const j=begin("请解释 ZB-208 的上下文")!;
+  const c=(await j.prepare())!.contextV1;
+  assert(validContext(c)&&size(c)<=8192);
+  assert(c.overview?.partial&&c.overview.items.length&&size(c.overview)<=3584);
+  assert(c.overview.items.every(i=>i.excerpt.endsWith("未确认外发")&&!i.limited));
+  assert(c.items.length>=2&&c.items.every(i=>i.excerpt.includes("ZB-208")));
+  j.received();
+  for(let i=0;i<6;i++){
+    const r=await j.call(j.grant!,randomUUID(),"project_overview",{view:"brief"},signal);
+    if(r.isError){assert.equal(JSON.parse(r.text).code,"budget_exhausted");continue;}
+    assert(size(JSON.parse(r.text))<=8192);
+  }
+  const no=await j.call(j.grant!,randomUUID(),"project_list_sources",{},signal);
+  assert.equal(JSON.parse(no.text).code,"budget_exhausted");
+});
+
+test("B2 revoked source check never releases a pending packet and leaving an empty project states no evidence",async t=>{
+  const {begin,index,file,open}=active(t);
+  await index.scan();
+  const empty=begin()!,first=(await empty.prepare())!;
+  assert.deepEqual(first.contextV1.overview?.items,[]);
+  empty.received();empty.end();
+  file("交接.md","当前阶段：核对授权。");
+  await index.scan();
+  const changed=begin("项目进度",{},open())!;
+  const packet=(await changed.prepare())!;
+  assert(packet.contextV1.overview?.items.length);
+  file("交接.md","当前阶段：停止核对。");
+  await assert.rejects(changed.revalidate());
+  assert(changed.checkingSource);
 });

@@ -348,14 +348,14 @@ export class Knowledge {
   }
 
   /** A superseded name can locate a current answer, but never grants access to its successor. */
-  async select(a:Authorization,question:string):Promise<{
-    records:Supplement[];changed:boolean;partial?:boolean;dependencies?:Citation[];
+  async select(a:Authorization,question:string,trace=false):Promise<{
+    records:BriefRecord[];changed:boolean;partial?:boolean;dependencies?:Citation[];
   }> {
     this.db.authorize(a);
     const revision=this.readRevision(a.projectId),{data,options}=this.ledger.current;
     if(!options.enabled)return {records:[],changed:false};
     const project=a.projectId,folder=a.folder?.rel;
-    const history=/之前|为何|为什么|原来|当时|历史|曾经|变更|旧版|原先|最初|原定|起初|原因|缘由|怎么改|如何改|怎么定的|如何决定|\b(?:previous(?:ly)?|earlier|why|initially|originally|reasons? for|history of|how did)\b/i.test(question);
+    const history=trace||/之前|为何|为什么|原来|当时|历史|曾经|变更|旧版|原先|最初|原定|起初|原因|缘由|怎么改|如何改|怎么定的|如何决定|\b(?:previous(?:ly)?|earlier|why|initially|originally|reasons? for|history of|how did)\b/i.test(question);
     const visible=data.filter(row=>row.project===project && row.entry.enabled).map(r=>r.entry)
       .filter(r=>!folder || r.support?.name.startsWith(folder+"/"))
       .filter(r=>exactPassage(question,r.statement,r.topic??null,""));
@@ -372,7 +372,7 @@ export class Knowledge {
     verify();
     return {
       changed:stale,partial,dependencies,
-      records:rows.slice(0,3).map(supplement),
+      records:rows.slice(0,trace?10:3).map(d=>({...supplement(d),section:sectionOf(d),supersedes:d.supersedes})),
     };
   }
 }

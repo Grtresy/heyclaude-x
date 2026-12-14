@@ -57,6 +57,8 @@ export type LocalEvidence={
   ref:string;
   kind:import("../../../src/project-context").EvidenceKind;
   citation?:Citation;
+  section?:import("../../../src/project-context").BriefItem["section"];
+  overview?:boolean;
   record?:string;
   history?:import("./knowledge").HistoryLink;
   locator?:string;
@@ -76,6 +78,7 @@ export type EvidenceReceipt={
   phase:"preparing"|"sent"|"received"|"limited"|"cancelled"|"unconfirmed";
   reason?:string;
   preferences?:boolean;
+  overview?:{count:number;partial:boolean;bytes:number};
   coverage?:"complete"|"partial"|"unavailable";
   changed?:boolean;
   refs:LocalEvidence[];
