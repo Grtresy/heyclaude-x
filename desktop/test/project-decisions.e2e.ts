@@ -72,11 +72,13 @@ try {
   await t("open-project-code").click();
   await page.getByLabel("工作文件夹",{exact:true}).click();
   await t("draft-memory").click();
+  await t("project-chip").filter({hasText:"记忆已关闭"}).waitFor();
   await t("composer-input").fill("私人备忘");
   await t("new-session").click();
   await t("projects").click();
   await t("open-project-code").click();
   await page.locator(".memory-caption").waitFor();
+  await t("project-chip").filter({hasText:"记忆已关闭"}).waitFor();
   await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.value==="私人备忘");
   assert.equal(await t("composer-input").inputValue(),"私人备忘");
   await lab.app.close();
@@ -84,6 +86,7 @@ try {
   await t("projects").click();
   await t("open-project-code").click();
   await page.locator(".memory-caption").waitFor();
+  await t("project-chip").filter({hasText:"记忆已关闭"}).waitFor();
   await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.value==="私人备忘");
   assert.equal(await t("composer-input").inputValue(),"私人备忘");
   await t("composer-input").press("Enter");

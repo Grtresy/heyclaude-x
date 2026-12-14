@@ -242,3 +242,34 @@ test("verification and delivery limits on decisions are explicit, and conflicts 
   const many=await book.select(full,"花溪");
   assert(many.partial&&!many.records.length);
 });
+
+test("repeat adoption across distinct requests is a no-op; supporting records stay distinct without a false conflict",async t=>{
+  const {record,list,book,file,index,id,make,full}=lab(t);
+  await record(confirmed);
+  const revision=book.revision;
+  await record({...confirmed,statement:"　"+confirmed.statement+"  "});
+  assert.equal(book.revision,revision);
+  assert.equal((await list()).length,1);
+  file("甲.txt",confirmed.statement);
+  file("乙.txt",confirmed.statement);
+  await index.scan();
+  const matches=index.lookup(confirmed.statement).matches;
+  assert.equal(matches.length,2);
+  for(const {source} of matches){
+    const citation={id:source.id,version:source.version!,part:0};
+    await record({...confirmed,citation},id);
+    await record({...confirmed,citation},id);
+  }
+  const copies=await list();
+  assert.equal(copies.length,3);
+  assert(!copies.some(d=>d.conflict));
+  await record({...confirmed,status:"proposal"});
+  const proposal=(await list())[0];
+  await assert.rejects(book.update(make({op:"confirm",id:proposal.id})),/已有相同/);
+  await record({...confirmed,supersedes:copies[0].id});
+  assert.equal((await list()).find(r=>r.id===copies[0].id)?.status,"superseded");
+  await record({...confirmed,statement:"改在戊城过夜"});
+  assert.equal((await list()).filter(d=>d.conflict).length,4);
+  const result=await book.select(full,"返回乙城过夜");
+  assert(result.records.some(d=>d.item.excerpt.includes("戊城")&&d.item.conflict));
+});

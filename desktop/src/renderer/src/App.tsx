@@ -1,6 +1,6 @@
 import { shortcutKey } from "./host-ui";
 import { MemoryCard } from "./MemoryCard";
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TerminalRunner, useTerminalVisible } from "./terminal-visibility";
 import { concreteEffort } from "../../shared/effort";
 // The embedded terminal (xterm) loads the first time it is opened.
@@ -54,6 +54,7 @@ const SUGGESTIONS = ["解释这个项目的结构", "运行测试并修复失败
 
 export function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [setupError,setSetupError]=useState(false);
   const [activity, setActivity] = useState<SpaceActivity[]>([]);
   const [sessions, setSessions] = useState<SessionMeta[]>([]);
   const [storedView, setView] = useState<SessionView>(EMPTY);
@@ -73,6 +74,7 @@ export function App() {
   const remoteState = visibleState && visibleState.step !== "idle" && (visibleState.step !== "ready" || needsAuth) ? visibleState : undefined;
   const nav = useNavigation();
   const [starting, setStarting] = useState(false);
+  const [draftOff,setDraftOff]=useState<boolean>();
   const [homeSurface, setHomeSurface] = useState<Surface>("chat");
   const surface: Surface = view.meta ? view.meta.surface ?? "code" : view.recoveredChat ? "chat" : view.startRestore ? view.startRestore.chat ? "chat" : "code" : homeSurface;
   const newDraft = useRef<(() => void) | null>(null);
@@ -127,8 +129,13 @@ export function App() {
   function retryAuth() {
     if (visibleConnection?.kind === "ssh") void api.authStatus(visibleConnection.id).catch(fail);
   }
+  async function loadSettings(){
+    setSetupError(false);
+    try {setSettings(await api.getSettings());}
+    catch(error){setSetupError(true);fail(error);}
+  }
   useEffect(() => {
-    void Promise.allSettled([api.getSettings().then(setSettings).catch(fail), api.listSessions().then(setSessions).catch(fail), api.spaceActivity().then(setActivity).catch(fail), api.getView().then(setView).catch(fail)])
+    void Promise.allSettled([loadSettings(), api.listSessions().then(setSessions).catch(fail), api.spaceActivity().then(setActivity).catch(fail), api.getView().then(setView).catch(fail)])
       .then(() => api.takeStateWarnings()).then((warnings) => { if (warnings.length) setToast(warnings.join("\n")); }).catch(fail);
     return api.onEvent((e: MainEvent) => {
       if (e.type === "view") setView(v => ({ ...e.view, items: [...e.view.items],
@@ -298,9 +305,10 @@ export function App() {
         {view.meta && !view.archive && selected && (projectId || surface==="chat") && <ConversationMemory key={view.meta.id}
           owner={selected.id} id={view.meta.id} off={view.meta.memoryOff} live={view.live} fresh={privateChat} fail={fail}/>}
         {projectId && <button data-testid="project-chip" className="project-chip" title={project?.name}
-        onClick={()=>openLibrary(project?.id)}><Icon name="folder" size={15}/><span>{project?.name??"项目不可用"}</span>
+        onClick={()=>openLibrary(projectId)}><Icon name="folder" size={15}/><span>{project?.name??"项目不可用"}</span>
         <small>{project && (project.enabled&&!project.unavailable
-          ? view.meta?.memoryOff||library.memoryEnabled===false?"记忆已关闭"
+          ? (view.meta?view.meta.memoryOff:draftOff)||library.memoryEnabled===false?"记忆已关闭"
+            : !view.meta&&draftOff===undefined?"正在读取草稿"
             : project.access==="local"?"仅本机":!view.meta||!view.live?"已授权 · 待连接"
             : !view.aux?.projectContext?"仅本机 · 服务未协商"
             : project.access==="full"&&view.aux.projectContext==="full"?"按需阅读":"只发摘录"
@@ -317,11 +325,13 @@ export function App() {
       {view.meta ? <Conversation key={JSON.stringify([view.archive, view.meta.connectionId, view.meta.localId ?? view.meta.id])} view={view} serverName={visibleConnection?.name ?? view.meta.connectionName} authMode={visibleConnection?.authMode} mode={view.aux?.mode ?? settings?.mode ?? "auto"}
         evidenceOpen={!view.archive&&!view.meta.forkedFrom&&selected&&selected.id===view.meta.connectionId&&(!projectId||project)?library.open:undefined}
         onMode={setMode} onError={fail} onRestart={showStart} pane={pane} setPane={setPane} onNotice={setToast} />
+        : !settings?<div className="welcome" role="status">{setupError?
+          <button className="secondary" onClick={()=>void loadSettings()}>重新读取本机设置</button>:"正在读取本机设置…"}</div>
         : <StartScope newDraft={newDraft} projectId={projectId} key={JSON.stringify([surface, scope, projectId, home?.token, view.startRestore?.key])}
           owner={selected?.id} surface={surface} existingId={view.recoveredChat?.draftId ?? view.startRestore?.chat?.draftId}
           remembered={home?.token ? selectedDraft.current.get(draftSlot) : undefined}
           onSelectDraft={id=>selectedDraft.current.set(draftSlot,id)} onError={fail}>
-          {(load,chat) => <Welcome project={project} boundId={projectId} openLibrary={openLibrary} key={chat?.draftId ?? choiceKey} chat={chat} load={load} choices={codeChoices.current} scope={choiceKey}
+          {(load,chat) => <Welcome reportMemory={setDraftOff} project={project} boundId={projectId} openLibrary={openLibrary} key={chat?.draftId ?? choiceKey} chat={chat} load={load} choices={codeChoices.current} scope={choiceKey}
             consumePlugin={n => { consumedPlugin.current = n; }} surface={surface} focusRequest={focusRequest} draftRequest={pluginOwner.current === scope && consumedPlugin.current !== draftRequest?.n ? draftRequest : undefined}
           consumeRestore={key => { consumedRestore.current = key; }}
           restore={consumedRestore.current === view.startRestore?.key || (chat && chat.draftId !== view.startRestore?.chat?.draftId) ? undefined : view.startRestore} recent={recent} onFolder={dir=>{
@@ -358,8 +368,8 @@ function startOptions(model:string,effort:EffortLevel|null|undefined,mode:Mode,a
   return {model,effort:concreteEffort(effort,offered),mode:mode==="bypass"?"ask":mode};
 }
 
-function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, scope, consumeRestore, consumePlugin, connections, selected, states, workspace, recent, onFolder, starting, needsSetup, onStart, onSettings, onSelect, onLogin, onRetry, model, effort, mode, aux, focusRequest, draftRequest, restore, onError }: {
-  boundId?:string; project?:Project; openLibrary:(id?:string)=>void;
+function Welcome({ reportMemory, boundId, project, openLibrary, surface, chat, load, choices, scope, consumeRestore, consumePlugin, connections, selected, states, workspace, recent, onFolder, starting, needsSetup, onStart, onSettings, onSelect, onLogin, onRetry, model, effort, mode, aux, focusRequest, draftRequest, restore, onError }: {
+  reportMemory:(off:boolean|undefined)=>void; boundId?:string; project?:Project; openLibrary:(id?:string)=>void;
   load:LoadDraft; choices:Map<string,DraftOptions>; scope:string; consumeRestore:(key:string)=>void; consumePlugin:(n:number)=>void;
   chat?: ChatDraft; surface: Surface; connections: Connection[]; selected?: Connection; states: RemoteState[]; workspace?: string; recent: string[];
   /** Issue #84: a new conversation that did not start, opened from the sidebar: its message goes back in the box. */
@@ -429,6 +439,10 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
   const options = { ...initial, ...(choice.memoryOff?{memoryOff:true}:{}),mode: choice.mode ?? initial.mode };
   const state = visibleRemoteState(states, selected?.id);
   const missing=!!boundId&&!project;
+  useLayoutEffect(()=>{
+    reportMemory(codeLoading||!draft.seed?undefined:!!options.memoryOff);
+    return ()=>reportMemory(undefined);
+  },[codeLoading,draft.seed,options.memoryOff,reportMemory]);
   const [retired,setRetired]=useState<{id:string;updatedAt:number}[]>([]);
   useEffect(()=>{
     if(isChat || !menu || !selected || !api.retiredCode) return;
@@ -487,7 +501,7 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
             {(isChat||boundId)&&<button data-testid="draft-memory" aria-pressed={!!options.memoryOff}
               onClick={()=>{select({memoryOff:!options.memoryOff});setMenu(false);}}>
               <Icon name={options.memoryOff?"check":"archive"} size={16}/>本次不用记忆</button>}
-            <button onClick={()=>{setMenu(false);openLibrary(project?.id);}}><Icon name="folder" size={16}/>{project?"查看项目资料和权限":"从项目开始…"}</button>
+            <button onClick={()=>{setMenu(false);openLibrary(boundId);}}><Icon name="folder" size={16}/>{missing?"查看不可用项目":project?"查看项目资料和权限":"从项目开始…"}</button>
             {isChat ? <>
               <p className="scope-info">独立目录 · 文件工具仅操作此对话的文件。Shell 命令可能访问其他目录。</p>
               {chat?.offline && <button onClick={() => { setMenu(false); void api.importOffline(chat).then(value =>

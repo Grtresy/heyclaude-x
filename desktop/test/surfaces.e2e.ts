@@ -36,10 +36,9 @@ try {
         collapsed:document.querySelector(".app")!.classList.contains("nav-closed") };
     });
     assert.deepEqual(info,{clipped:[],horizontal:0,collapsed:width/zoom<850});
-    if (zoom === 1) {
-      await page.waitForTimeout(220);
-      await lab.shot("welcome-"+width+"-"+theme+"-"+zoom);
-    }
+    await page.waitForTimeout(250);
+    assert.equal(await page.getByText(/请在对应连接下取回草稿|未能读完整份草稿/).count(),0);
+    await lab.shot("welcome-native-"+width+"-"+theme+"-"+zoom,true);
   }
   console.log("PASS 12 width / zoom / theme checks");
   await lab.app.evaluate(({BrowserWindow}) => { const w=BrowserWindow.getAllWindows()[0]; w.webContents.setZoomFactor(1); w.setContentSize(800,640); });

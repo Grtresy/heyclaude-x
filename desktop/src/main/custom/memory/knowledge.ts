@@ -73,13 +73,17 @@ export function relevance(query:string,body:string) {
 }
 
 const topicOf=(r:Decision)=>JSON.stringify([topicKey(r.topic??""),exactKeys(r.statement).sort()]);
+const sameAdoption=(a:Decision,b:Decision)=>a.enabled&&a.status===b.status&&a.kind===b.kind&&
+  a.statement===b.statement&&a.topic===b.topic&&a.asOf===b.asOf&&isDeepStrictEqual(a.support,b.support);
 function conflicts(records:DecisionView[]) {
-  const keys=new Map<string,number>();
+  const keys=new Map<string,Set<string>>();
   for(const r of records) if(r.enabled && !r.stale && r.status==="confirmed" && r.topic) {
     const k=topicOf(r);
-    keys.set(k,(keys.get(k)??0)+1);
+    const statements=keys.get(k)??new Set<string>();
+    statements.add(r.statement);
+    keys.set(k,statements);
   }
-  return records.map(r=>({...r,conflict:!!(r.enabled&&!r.stale&&r.status==="confirmed"&&r.topic&&(keys.get(topicOf(r))??0)>1)}));
+  return records.map(r=>({...r,conflict:!!(r.enabled&&!r.stale&&r.status==="confirmed"&&r.topic&&(keys.get(topicOf(r))?.size??0)>1)}));
 }
 
 export class Knowledge {
@@ -197,6 +201,11 @@ export class Knowledge {
     if(this.ledger.current.requests.includes(transaction))return;
     this.assert(revision);
     if(epoch!==this.db.catalog.get(project,restrictive).epoch)throw changed();
+    const duplicate=(item:Decision)=>this.ledger.current.data.some(row=>
+      row.project===project&&row.entry.id!==item.id&&sameAdoption(row.entry,item));
+    if(added&&!added.supersedes&&duplicate(added))return;
+    if(action.op==="confirm"&&old&&duplicate({...old,status:"confirmed"}))
+      throw new Error("本项目已有相同的已确认记录，请核对后处理这条提议。");
     this.ledger.change(d=>{
       const target=d.data.find(r=>r.project===project&&r.entry.id===existingId)?.entry;
       if(added) {
@@ -354,6 +363,12 @@ async function relatedDecisions(visible:Decision[],hits:Decision[],history:boole
     d.id===anchor?.id?5:history&&anchor&&(d.id===anchor.supersedes||d.supersedes===anchor.id)?4:
     d.status==="confirmed"?2:d.status==="proposal"?1:0;
   const rows=conflicts([...found]).sort((a,b)=>priority(b)-priority(a));
+  // Several files can corroborate a decision. Keep room for the opposing claim.
+  const first=rows[0];
+  if(first?.conflict) {
+    const opposing=rows.findIndex(d=>d.conflict&&topicOf(d)===topicOf(first)&&d.statement!==first.statement);
+    if(opposing>1)rows.splice(1,0,...rows.splice(opposing,1));
+  }
   const direct=rows.findIndex(d=>d.id===anchor?.id);
   if(direct>2)rows.splice(2,0,...rows.splice(direct,1));
   return {rows,stale,partial:partial||stale||rows.length>3,dependencies};

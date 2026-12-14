@@ -1,6 +1,6 @@
 /** Real window, preload, main, worker, local server, SDK CLI. Model responses only are scripted. */
 import assert from "node:assert/strict";
-import {readFileSync,writeFileSync} from "node:fs";
+import {mkdirSync,readFileSync,writeFileSync} from "node:fs";
 import path from "node:path";
 import {makeDocx,wordParagraph} from "../../test/fixtures/documents";
 import {startE2EStack} from "./fixtures/e2e-stack";
@@ -74,6 +74,40 @@ try {
   await t("close-projects").click();
   assert.equal((await page.evaluate(id=>window.heyclaude.projectDecisions(id),project.id)).records.length,0);
   console.log("PASS real desktop + SDK. Authorized project, three calls",receipt.bytes,"bytes and citation resolved in Word.");
+  const second=path.join(lab.root,"other");
+  mkdirSync(second);
+  await lab.app.evaluate(({dialog},root)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root]});},second);
+  await page.evaluate(async()=>{
+    const api=window.heyclaude,selection=(await api.pickProject())!;
+    await api.createProject(selection.ticket,"第二个项目",["md"]);
+  });
+  const roundTrip=async()=>{
+    const list=page.locator(".library-list");
+    await list.getByText("第二个项目").click();
+    assert.equal(await t("decision-text").count(),0);
+    await list.getByText("行程筹备").click();
+  };
+  const custom="核对采用的说明";
+  await t("adopt-answer").click();
+  await t("decision-text").fill(custom);
+  await roundTrip();
+  assert.equal(await t("decision-text").inputValue(),custom);
+  await page.getByRole("button",{name:"取消",exact:true}).click();
+  await roundTrip();
+  assert.equal(await t("decision-text").count(),0);
+  await t("close-projects").click();
+  for(let n=0;n<2;n++) {
+    await t("adopt-answer").click();
+    await t("decision-text").fill(custom);
+    await t("save-decision").click();
+    await t("decision").waitFor();
+    await roundTrip();
+    assert.equal(await t("decision-text").count(),0);
+    await t("decision").waitFor();
+    await t("close-projects").click();
+  }
+  assert.equal((await page.evaluate(id=>window.heyclaude.projectDecisions(id),project.id)).records.length,1);
+  console.log("PASS active edits survive switching; cancel and save clear the prefilled reply; repeat adoption is idempotent");
   await page.evaluate(id=>window.heyclaude.allowProject(id,"local","excerpts"),project.id);
   const limited=await send(prompt);
   assert(limited.user.memoryReceipt?.refs.length&&!limited.user.memoryReceipt.calls);

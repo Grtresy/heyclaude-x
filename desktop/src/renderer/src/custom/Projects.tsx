@@ -75,6 +75,9 @@ export function ProjectLibrary({library,owner,start,canQuote,currentProject}:{cu
   const loadModel=()=>void api.projectModelInfo?.().then(setModel).catch(()=>setModel(undefined));
   useEffect(()=>{loadModel();},[library.tick()]);
   const [selection,setSelection]=useState(page?.project);
+  // A prefilled answer is an initial value only. Keep each project's edits until dismissed or saved.
+  const [drafts,setDrafts]=useState<Record<string,DecisionDraft|undefined>>(()=>
+    page?.project&&page.draft?{[page.project]:page.draft}:{});
   const [newFolder,setNewFolder]=useState<{root:string;ticket:string}>();
   const [name,setName]=useState("");
   const [kinds,setKinds]=useState<Format[]>([...formats]);
@@ -140,7 +143,11 @@ export function ProjectLibrary({library,owner,start,canQuote,currentProject}:{cu
           <div className="library-buttons"><button type="button" className="secondary" onClick={()=>setNewFolder(undefined)}>取消</button>
             <button className="primary" data-testid="confirm-project" disabled={!kinds.length||!name.trim()||busy}>开始本机索引</button></div>
         </form> : project ? <ProjectDetails installed={!!model?.installed} key={project.id} p={project} library={library} start={start} owner={owner}
-          act={act} busy={busy} canQuote={canQuote&&(!currentProject||currentProject===project.id)} removed={()=>choose()} /> :
+          draft={drafts[project.id]} edit={draft=>setDrafts(previous=>({...previous,[project.id]:draft}))}
+          act={act} busy={busy} canQuote={canQuote&&(!currentProject||currentProject===project.id)} removed={()=>choose(project.id)} /> :
+          selection ? <div className="library-empty" data-testid="missing-project"><Icon name="folder" size={38}/>
+            <h2>原项目不可用</h2><p>请检查项目登记，或从左侧选择其他项目。<br/>原对话和草稿不会转到其他项目。</p>
+            <button className="secondary" onClick={()=>open(undefined)}>返回对话</button></div> :
           <div className="library-empty"><Icon name="folder" size={38}/><h2>把一组资料放进项目</h2>
             <p>选择一个文件夹，之后就能在不同对话里搜索、核对原文。<br/>新 Chat 仍使用自己的文件夹。</p>
             <button disabled={busy||!!registrationError} className="primary" onClick={pick}>选择资料文件夹</button></div>}
@@ -149,15 +156,15 @@ export function ProjectLibrary({library,owner,start,canQuote,currentProject}:{cu
   </dialog>;
 }
 
-function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuote}:{
+function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuote,draft,edit}:{
+  draft?:DecisionDraft;edit:(value?:DecisionDraft)=>void;
   installed:boolean;p:Project;library:Library;start:StartProject;owner?:Connection;busy:boolean;canQuote:boolean;
   act:(fn:()=>Promise<unknown>)=>Promise<void>;removed:()=>void;
 }) {
   const initial=library.page?.project===p.id?library.page:undefined;
   const live=useRef(false);
   useEffect(()=>{live.current=true;return ()=>{live.current=false;};},[]);
-  const [tab,setTab]=useState(initial?.tab??"sources");
-  const [draft,edit]=useState<DecisionDraft|undefined>(initial?.draft);
+  const [tab,setTab]=useState(draft?"decisions":initial?.tab??"sources");
   const [subset,setSubset]=useState(!!p.accessFolder);
   useEffect(()=>setSubset(!!p.accessFolder),[p.id,p.accessFolder,owner?.id]);
   const [offset,setOffset]=useState(0);

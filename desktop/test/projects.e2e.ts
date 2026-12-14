@@ -69,6 +69,12 @@ try {
   await tid("project-chip").waitFor();
   await wait(async()=>(await input.inputValue())==="","a new managed workspace has a blank draft");
   await lab.shot("project-chat");
+  for(const off of [true,false]) {
+    await page.getByLabel("对话范围",{exact:true}).click();
+    await tid("draft-memory").click();
+    await tid("project-chip").filter({hasText:off?"记忆已关闭":"已授权"}).waitFor();
+    assert.equal(await page.locator(".memory-caption").count(),off?1:0);
+  }
   await input.fill("甲项目草稿");
   await tid("project-chip").click();
   const second=await create(other,"独立的第二项目");
@@ -158,6 +164,18 @@ try {
   await tid("project-chip").filter({hasText:second.name}).waitFor();
   await input.fill("准备移除项目");
   await page.evaluate(id=>window.heyclaude.configureProject(id,"remove"),second.id);
+  await tid("project-chip").filter({hasText:"项目不可用"}).click();
+  await tid("missing-project").waitFor();
+  assert.equal(await tid("open-project-chat").count(),0);
+  assert.equal(await tid("source-entry").count(),0);
+  await lab.shot("missing-project",true);
+  await tid("close-projects").click();
+  await page.getByLabel("对话范围",{exact:true}).click();
+  await page.getByText("查看不可用项目",{exact:true}).click();
+  await tid("missing-project").waitFor();
+  await page.locator(".library-list").getByText(project.name).click();
+  await tid("open-project-chat").waitFor();
+  await tid("close-projects").click();
   await page.getByText("转为独立草稿").click();
   await tid("project-chip").waitFor({state:"detached"});
   await wait(async()=>await input.inputValue()==="准备移除项目","lost draft after removing project");
