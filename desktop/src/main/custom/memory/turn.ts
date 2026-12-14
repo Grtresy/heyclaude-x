@@ -23,7 +23,7 @@ const status=(c:Coverage)=>c.scanning||c.clipped||c.pending||c.partial||c.skippe
 const baseName=(s:Source)=>projectLabel(path.posix.basename(s.name),80);
 const MAX_REQUESTS=6,MAX_BYTES=32*1024,MAX_TIME=20*60_000;
 type Reader=Pick<Projects,"authorize"|"list"|"search"|"read"|"validate">;
-export type Supplement={item:Omit<EvidenceItem,"ref">;local:Omit<LocalEvidence,"ref">};
+export type Supplement={item:Omit<EvidenceItem,"ref">;local:Omit<LocalEvidence,"ref">;viaAlias?:boolean};
 export type Extras={
   preferences?:ProjectContext["preferences"];
   records?:Supplement[];
@@ -63,19 +63,28 @@ export function composeEvidence(extras:Extras,coverage:ProjectContext["coverage"
     remaining-=sizes[i];
   }
   const precise=!!query&&!!exactKeys(query).length;
+  // A labelled record is indivisible. Reserve the actual byte cost of the first two file hits
+  // before spending the remaining space on such records, even when they are all distinct.
+  const files=list.filter(c=>c.item.kind==="file").slice(0,2);
+  const reserved=new Map(files.map(({item})=>[item,Math.min(precise?MAX_EVIDENCE:cap,bytes(item))+1]));
+  let held=[...reserved.values()].reduce((n,cost)=>n+cost,0);
   for(const {item,local} of list) {
+    held-=reserved.get(item)??0;
     if(context.items.length>=6){context.coverage="partial";break;}
     if(unsafeText([item.name,item.locator,item.excerpt].join("\n"))) {context.coverage="partial";continue;}
     // A long exact code may not fit a sixth of the budget. Keep the leading hits intact before sharing the rest.
-    const room=Math.min(MAX_EVIDENCE,MAX_CONTEXT-bytes(context)-18);
+    const room=Math.min(MAX_EVIDENCE,MAX_CONTEXT-bytes(context)-held-18);
     const labeled=!!local.section&&item.kind==="decision";
-    const budget=precise&&context.items.length<2||labeled?room:Math.min(cap,room);
+    const priority=precise&&(reserved.has(item)||context.items.length<2);
+    const budget=priority||labeled?room:Math.min(cap,room);
     const fitted=budget<=0||labeled&&bytes(item)>budget?undefined:cut(item,budget,query);
     if(!fitted){context.coverage="partial";continue;}
     const {ref,...fields}=fitted;
     const fingerprint=sha(JSON.stringify([local.record,local.history,local.citation,fields]));
-    const previous=labeled?undefined:extras.prior?.get(fingerprint);
-    const candidate=previous?{...fitted,previous,excerpt:"同一来源和版本，原文见先前的 ["+previous+"]。"}:fitted;
+    const prior=labeled?undefined:extras.prior?.get(fingerprint);
+    const pointer=prior?{...fitted,previous:prior,excerpt:"同一来源和版本，原文见先前的 ["+prior+"]。"}:undefined;
+    const candidate=pointer&&bytes(pointer)<=room?pointer:fitted;
+    const previous=candidate.previous;
     if(!validContext({...context,items:[candidate]}) ||
       bytes({...context,items:[...context.items,candidate]})>MAX_CONTEXT-16) {context.coverage="partial";continue;}
     if(candidate.limited)context.coverage="partial";
@@ -195,8 +204,12 @@ export class ProjectTurn {
     this.check();
     const candidates:{item:EvidenceItem;local:LocalEvidence}[]=[];
     let coverage:ProjectContext["coverage"]=extras.partial||data.truncated?"partial":status(data.coverage);
-    for(const {item,local} of extras.records??[]) {
+    const overview=extras.overview?packBrief(extras.overview,()=>this.ref()):undefined;
+    for(const {item,local,viaAlias} of extras.records??[]) {
       if(item.kind!==local.kind || this.folder && (item.kind!=="decision" || !local.citation))continue;
+      // The overview already carries the full record with its section and source. An alias can add new information.
+      if(!viaAlias&&local.record&&overview?.refs.some(r=>r.record===local.record&&r.kind===item.kind&&
+          r.status===item.status&&!!r.conflict===!!item.conflict))continue;
       const ref=this.ref();
       candidates.push({item:{...item,ref},local:{...local,ref}});
     }
@@ -208,7 +221,6 @@ export class ProjectTurn {
     }
     // Reserve a place for the source and a counterexample even with a long list of related memories.
     const supplement=candidates.splice(4);
-    const overview=extras.overview?packBrief(extras.overview,()=>this.ref()):undefined;
     const {context:result,refs:local}=composeEvidence(extras,coverage,[...candidates,...files.slice(0,2),...supplement,...files.slice(2)],question,overview);
     await this.verify(local);
     this.check();

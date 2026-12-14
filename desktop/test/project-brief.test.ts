@@ -513,3 +513,45 @@ test("B5.2 stable keys preserve people, decimal dates and coded assignments",()=
     assert.notEqual(lineKey("file",line,"next"),key);
   assert.notEqual(lineKey("file","2026.12.16 乙组交付 PR-11","done"),key);
 });
+
+test("B5.3 never spend the original and counterexample budget duplicating long, labelled records",async t=>{
+  const {file,index,addRecord,begin,open}=active(t);
+  file("甲.md","ZB-208 获准发稿。");
+  file("乙.md","ZB-208 禁止发稿。");
+  await index.scan();
+  for(let i=0;i<3;i++)await addRecord({status:"confirmed",section:"next",topic:"海外实践访谈交接"+i,statement:"ZB-208 "+"确".repeat(488)+i});
+  for(const brief of [false,true]) {
+    const job=begin("ZB-208",{},open(),brief)!;
+    const c=(await job.prepare())!.contextV1;
+    assert(validContext(c)&&size(c)<=8192);
+    assert.deepEqual(c.items.filter(i=>i.kind==="file").map(i=>i.excerpt).sort(),["ZB-208 获准发稿。","ZB-208 禁止发稿。"].sort());
+    const records=job.receipt("received").refs.flatMap(r=>r.record?[r.record]:[]);
+    assert.equal(records.length,3);
+    assert.equal(new Set(records).size,records.length);
+    job.end();
+  }
+});
+
+test("B5.3 unrelated context cannot crowd out exact documents even when no entry is repeated",async t=>{
+  const {file,index,addRecord,begin}=active(t);
+  for(const name of ["获准","禁止"])file(name+".md","ZB-208 "+name+"发稿。"+"文".repeat(502));
+  await index.scan();
+  for(let i=0;i<3;i++)await addRecord({status:"confirmed",section:"next",topic:"海外实践访谈交接"+i,statement:"ZB-208 "+"确".repeat(488)+i});
+  for(const section of ["goal","stage"] as const)await addRecord({status:"confirmed",section,statement:section+"演".repeat(488)});
+  const c=(await begin("ZB-208")!.prepare())!.contextV1;
+  assert(validContext(c)&&size(c)<=8192&&c.overview&&size(c.overview)>3000);
+  const files=c.items.filter(i=>i.kind==="file");
+  assert.equal(files.length,2);
+  assert(files.every(r=>!r.limited&&r.excerpt.includes("ZB-208")));
+  assert.equal(c.coverage,"partial");
+});
+
+test("B5.3 keep an alias match when the brief alone does not explain who the alias refers to",async t=>{
+  const {index,addRecord,begin}=active(t);
+  await index.scan();
+  await addRecord({section:"people",statement:"阿榆负责版权联络",status:"confirmed",aliases:["榆树","版权同学"]});
+  const c=(await begin("榆树的职责")!.prepare())!.contextV1;
+  assert(c.overview?.items.some(i=>i.section==="people"&&i.excerpt.includes("阿榆")));
+  assert(c.items.some(i=>i.excerpt.includes("榆树")&&i.excerpt.includes("阿榆")));
+  assert(!JSON.stringify(c).includes("版权同学"));
+});

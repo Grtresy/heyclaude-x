@@ -126,7 +126,7 @@ function supplement(d:DecisionView,alias?:string,inline=false):Supplement {
   };
 }
 
-export type BriefRecord=Supplement & {section:BriefSection;supersedes?:string;viaAlias?:boolean;dispute?:string;recordedAt?:number};
+export type BriefRecord=Supplement & {section:BriefSection;supersedes?:string;dispute?:string;recordedAt?:number};
 export type BriefScope=Authorization|{local:string};
 const sectionOf=(d:Decision):BriefSection=>d.section??(d.kind==="external"?"resource":"decision");
 
