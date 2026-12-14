@@ -1,0 +1,33 @@
+/** Types safe for the desktop window. Project paths must never appear in a model or mobile frame. */
+export const formats = ["md", "txt", "docx", "pdf"] as const;
+export type Format = typeof formats[number];
+export type AccessLevel = "local" | "excerpts" | "full";
+export type ProjectScope = { id: string; name: string; root: string; formats: Format[] };
+export interface Project extends ProjectScope {
+  enabled: boolean;
+  excluded: string[];
+  access: AccessLevel;
+  unavailable?: boolean;
+}
+export type SourceState = "pending" | "ready" | "partial" | "skipped" | "failed";
+export interface Source {
+  id: string;
+  version: string;
+  name: string;
+  kind: string;
+  state: SourceState;
+  reason?: string;
+  observedAt: number;
+  size: number;
+  count: number;
+}
+export type Citation = Pick<Source,"id" | "version"> & { part: number };
+export type Passage = { part:number; locator:string; text:string; heading?:string };
+export type Match = Passage & { source:Source };
+export interface Coverage {
+  total: number; complete: number; partial: number; skipped: number; failed: number; pending: number;
+  ignored: number; clipped: boolean; scanning: boolean; lastScan?:number; error?:string;
+}
+export interface SourcePage { sources: Source[]; total:number; coverage:Coverage }
+export interface Reading { source:Source; passages:Passage[]; next?:number }
+export interface SearchResult { matches:Match[]; coverage:Coverage; method:string }

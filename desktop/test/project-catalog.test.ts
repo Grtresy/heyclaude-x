@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { projectLab } from "./fixtures/project-lab";
+import { checkFile, inventory, readSource } from "../src/main/custom/memory/paths";
+
+test("separate project identities and independent grants, reconnect, expiration by removal, no grant on restart",t=>{
+  const {catalog,open,scope,profiles,add,b}=projectLab(t);
+  const other=add(b);
+  assert.notEqual(scope.id,other.id);
+  const a=catalog.allow(scope.id,"A","excerpts")!;
+  const same=catalog.allow(scope.id,"B","full")!;
+  assert(!catalog.access(other.id,"A"));
+  assert(catalog.valid(same));
+  profiles.set("A","new output");
+  assert(!catalog.valid(a));
+  profiles.set("A","first");
+  assert(!catalog.valid(a));
+  assert(catalog.valid(same));
+  assert.equal(open().list("B")[0].access,"local");
+  const replacement=catalog.allow(scope.id,"A","full")!;
+  catalog.revoke(undefined,"A");
+  assert(!catalog.valid(replacement));
+  assert(catalog.valid(same));
+  catalog.configure(scope.id,{exclude:"notes.md"});
+  assert(!catalog.valid(same));
+  assert.deepEqual(open().get(scope.id).excluded,["notes.md"]);
+  const json=path.join(catalog.home,"catalog.json");
+  if (process.platform!=="win32") assert.equal(statSync(json).mode & 0o777,0o600);
+  assert(!readFileSync(json,"utf8").includes(same.id));
+});
+
+test("untrusted folders, overlapping roots, changed folder and paused policy fail closed",t=>{
+  const {catalog,scope,root,userData,managed,base,b,add}=projectLab(t);
+  const nested=path.join(root,"nested");
+  mkdirSync(nested);
+  const link=path.join(base,"alias");
+  symlinkSync(b,link,"junction");
+  for (const p of [nested,userData,managed,base,root,link]) assert.throws(()=>add(p));
+  assert.throws(()=>catalog.configure(scope.id,{exclude:"../other"}));
+  const grant=catalog.allow(scope.id,"A","full")!;
+  renameSync(root,root+"-old");
+  mkdirSync(root);
+  assert(!catalog.valid(grant));
+  assert.throws(()=>catalog.get(scope.id));
+  assert(catalog.list("A")[0].unavailable);
+  catalog.configure(scope.id,{enabled:false});
+  assert.throws(()=>catalog.configure(scope.id,{enabled:true}));
+  assert.throws(()=>catalog.get(scope.id));
+  catalog.remove(scope.id);
+  assert.deepEqual(catalog.all,[]);
+});
+
+test("scan metadata only within scope. No hard links, credentials, omitted paths or old file identity",async t=>{
+  const {catalog,scope,file,b,root}=projectLab(t);
+  const txt=file("子目录/计划.txt","日程"), outside=file("note.md","other",b);
+  for (const rel of ["token.txt","id_rsa.txt",".env.md",".cache/input.md","build/input.md","CLAUDE.md","密码.md","exclude/note.md"]) file(rel,"ignored");
+  file("老表.xlsx","skip");
+  symlinkSync(b,path.join(root,"alias"),"junction");
+  linkSync(outside,path.join(root,"twin.md"));
+  const restricted=catalog.configure(scope.id,{formats:["txt"],exclude:"exclude"});
+  const controller=new AbortController();
+  const found=await inventory(restricted,controller.signal);
+  assert.equal(found.entries.length,2);
+  const entry=found.entries.find(e=>e.kind==="txt")!;
+  assert.equal((await readSource(restricted,entry)).toString(),"日程");
+  await assert.rejects(readSource(restricted,found.entries.find(e=>e.kind==="xlsx")!));
+  for (const rel of ["../note.md","/plan.txt","alias/note.md","twin.md","exclude/note.md"]) assert.throws(()=>checkFile(restricted,rel));
+  renameSync(txt,txt+".old");
+  writeFileSync(txt,"替换");
+  await assert.rejects(readSource(restricted,entry));
+  assert((await inventory(restricted,controller.signal,{depth:1,entries:1,sources:1})).clipped);
+  controller.abort();
+  await assert.rejects(inventory(restricted,controller.signal));
+});
+
+test("failed revocation disables all local reads and sends even on restart, old copy is never silently trusted",t=>{
+  const {open,scope}=projectLab(t);
+  const broken=open(()=>{ throw new Error("ENOSPC"); });
+  const grant=broken.allow(scope.id,"A","full")!;
+  assert.throws(()=>broken.configure(scope.id,{enabled:false}));
+  assert(!broken.valid(grant));
+  assert.throws(()=>broken.get(scope.id));
+  assert(existsSync(path.join(broken.home,"catalog.json.blocked")));
+  assert.throws(()=>open());
+});
+test("damaged registry does not overwrite the original",t=>{
+  const {catalog,open}=projectLab(t);
+  const p=path.join(catalog.home,"catalog.json");
+  writeFileSync(p,"broken");
+  assert.throws(()=>open());
+  assert.equal(readFileSync(p,"utf8"),"broken");
+});

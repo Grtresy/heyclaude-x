@@ -1,0 +1,165 @@
+import { randomUUID } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync } from "node:fs";
+import path from "node:path";
+import { formats, type Format, type AccessLevel, type Project } from "../../../shared/projects";
+import { writePrivateAtomic } from "../../state-files";
+import { uuid } from "../chat-workspaces";
+import { legalRelative, projectRoot, sha, verifyRoot, type Safety, type Scope } from "./paths";
+
+const privateName = "project-memory";
+export const databaseHome = (userData:string) => path.join(userData,privateName);
+const corrupt = "项目登记损坏或有未完成的撤销。自动读取已停用，请检查备份。";
+export function privateFolder(folder:string) {
+  try { mkdirSync(folder,{mode:0o700}); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  const s = lstatSync(folder);
+  if (!s.isDirectory() || (process.getuid && s.uid !== process.getuid())) throw new Error(corrupt);
+  chmodSync(folder,0o700);
+}
+export function nameOf(s:unknown):string {
+  if (typeof s !== "string" || !s.trim() || s.length > 96 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(s)) throw new Error("请填写简短的项目名称");
+  return s.trim();
+}
+function kinds(input:Format[]) {
+  if (!Array.isArray(input) || !input.length || input.some(k=>!formats.includes(k))) throw new Error("请选择允许的格式");
+  return [...new Set(input)];
+}
+type Registry = { schema:1; revision:number; projects:Scope[] };
+function validate(data:Registry) {
+  if (data?.schema !== 1 || !Number.isSafeInteger(data.revision) || !Array.isArray(data.projects)) throw new Error(corrupt);
+  const keys = new Set<string>();
+  for (const p of data.projects) {
+    if (!p || !uuid(p.id) || !uuid(p.epoch) || keys.has(p.id) || typeof p.enabled !== "boolean" ||
+        typeof p.root !== "string" || !path.isAbsolute(p.root) || typeof p.identity !== "string" ||
+        !Array.isArray(p.excluded) || !p.excluded.every(legalRelative)) throw new Error(corrupt);
+    kinds(p.formats);
+    nameOf(p.name);
+    keys.add(p.id);
+  }
+  return data;
+}
+export interface Authorization {
+  projectId:string;
+  owner:string;
+  destination:string;
+  level:Exclude<AccessLevel,"local">;
+  epoch:string;
+  id:string;
+  expires:number;
+}
+
+/**
+ * Local indexing permission is durable. Sending is a per-process lease. Its random ID never
+ * appears on disk. A restored registry or database cannot re-enable sending.
+ */
+export class ProjectCatalog {
+  readonly home:string;
+  private data:Registry;
+  private file:string;
+  private blocked=false;
+  private grants=new Map<string,Authorization>();
+  private readonly key=(id:string,owner:string)=>JSON.stringify([id,owner]);
+  constructor(private safety:Safety,private endpoint:(owner:string)=>string,private write=writePrivateAtomic) {
+    this.home=databaseHome(safety.userData);
+    privateFolder(this.home);
+    this.file=path.join(this.home,"catalog.json");
+    try {
+      if (existsSync(this.file+".blocked")) throw new Error(corrupt);
+      if (!existsSync(this.file)) {
+        if (existsSync(this.file+".previous")) throw new Error(corrupt);
+        this.data={schema:1,revision:0,projects:[]};
+      } else {
+        const st=lstatSync(this.file);
+        if (!st.isFile() || st.nlink !== 1 || st.size>8*1024*1024) throw new Error(corrupt);
+        this.data=validate(JSON.parse(readFileSync(this.file,"utf8")));
+      }
+    } catch { throw new Error(corrupt); }
+  }
+  private publish(projects:Scope[], restrictive:boolean) {
+    if (this.blocked) throw new Error(corrupt);
+    const next=validate({schema:1,revision:this.data.revision+1,projects});
+    try {
+      this.write(this.file+".previous",JSON.stringify(this.data));
+      this.write(this.file,JSON.stringify(next));
+      this.data=next;
+    } catch {
+      if (restrictive) {
+        this.grants.clear();
+        this.blocked=true;
+        // A rename normally still works on a full volume. Never repair from an older backup on startup.
+        try { renameSync(this.file,this.file+".blocked"); } catch { /* sending still needs a new explicit grant */ }
+      }
+      throw new Error("无法安全保存项目登记，请检查磁盘空间与权限。已暂停涉及的操作。");
+    }
+  }
+  get all() { return this.blocked ? [] : this.data.projects.map(p=>structuredClone(p)); }
+  get(id:string,allowPaused=false):Scope {
+    const p=this.data.projects.find(q=>q.id===id);
+    if (this.blocked || !p || (!allowPaused && !p.enabled)) throw new Error("项目不可用");
+    if (!allowPaused) verifyRoot(p);
+    return structuredClone(p);
+  }
+  list(owner?:string):Project[] {
+    if (this.blocked) throw new Error(corrupt);
+    return this.all.map(({id,root,name,formats,enabled,excluded})=>{
+      let unavailable=false;
+      try { verifyRoot(this.get(id,true)); } catch { unavailable=true; }
+      const access = !unavailable && owner ? this.access(id,owner)?.level ?? "local" : "local";
+      return {id,name,root,formats,enabled,excluded,access,unavailable};
+    });
+  }
+  inspect(root:string) { return projectRoot(root,this.safety,this.data.projects); }
+  add(root:string,identity:string,name:string,input:Format[]) {
+    const location=this.inspect(root);
+    if (identity!==location.identity) throw new Error("所选目录已变化，请重新选择");
+    const scope:Scope={ ...location, name:nameOf(name),id:randomUUID(),epoch:randomUUID(),formats:kinds(input),enabled:true,excluded:[] };
+    this.publish([...this.data.projects,scope],false);
+    return structuredClone(scope);
+  }
+  /** Apply revocations before any asynchronous cleanup. A regrant always gets a fresh epoch. */
+  configure(id:string,patch:{enabled?:boolean;formats?:Format[];exclude?:string;include?:string}) {
+    const old=this.get(id,true);
+    const next={...old,epoch:randomUUID()};
+    if (patch.formats!==undefined) next.formats=kinds(patch.formats);
+    if (patch.enabled!==undefined) {
+      if (typeof patch.enabled!=="boolean") throw new Error("项目状态无效");
+      next.enabled=patch.enabled;
+    }
+    if (patch.exclude!==undefined) {
+      if (!legalRelative(patch.exclude)) throw new Error("不能排除此来源");
+      next.excluded=[...new Set([...old.excluded,patch.exclude])];
+    }
+    if (patch.include!==undefined) next.excluded=next.excluded.filter(p=>p!==patch.include);
+    if (next.enabled && (patch.enabled===true || patch.include || patch.formats)) verifyRoot(next);
+    this.revoke(id);
+    this.publish(this.data.projects.map(p=>p.id===id ? next : p),true);
+    return structuredClone(next);
+  }
+  remove(id:string) {
+    this.get(id,true);
+    this.revoke(id);
+    this.publish(this.data.projects.filter(p=>p.id!==id),true);
+  }
+  allow(id:string,owner:string,level:AccessLevel) {
+    this.revoke(id,owner);
+    if (level==="local") return;
+    if (!owner || !["excerpts","full"].includes(level)) throw new Error("无效授权");
+    const p=this.get(id);
+    const next:Authorization={projectId:id,owner,level,destination:sha(this.endpoint(owner)),epoch:p.epoch,
+      id:randomUUID(),expires:Date.now()+24*3600_000};
+    this.grants.set(this.key(id,owner),next);
+    return {...next};
+  }
+  access(id:string,owner:string) {
+    const grant=this.grants.get(this.key(id,owner));
+    if (!grant) return;
+    try {
+      if (this.get(id).epoch===grant.epoch && grant.destination===sha(this.endpoint(owner)) && grant.expires>Date.now()) return {...grant};
+    } catch { /* connection removed or root is unavailable */ }
+    this.revoke(id,owner);
+  }
+  valid(a:Authorization) { return this.access(a.projectId,a.owner)?.id===a.id; }
+  revoke(id?:string,owner?:string) {
+    for (const [key,g] of this.grants) if ((!id || g.projectId===id) && (!owner || g.owner===owner)) this.grants.delete(key);
+  }
+}
