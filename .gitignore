@@ -50,3 +50,7 @@ release_ed25519
 .envrc
 .ssh/
 *.kdbx
+
+# Optional local retrieval weights, obtained independently
+/e5-offline/
+/desktop/e5-offline/

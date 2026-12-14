@@ -39,7 +39,7 @@ export class Projects {
   private process() {
     if(this.closed) throw unavailable();
     if(this.worker) return this.worker;
-    const env:NodeJS.ProcessEnv={};
+    const env:NodeJS.ProcessEnv={ORT_DISABLE_TELEMETRY:"1"};
     for(const key of ["HOME","USERPROFILE","SystemRoot","TMP","TEMP","TMPDIR","LANG","APPDATA","LOCALAPPDATA"])
       if(process.env[key]) env[key]=process.env[key];
     const proc=utilityProcess.fork(this.script,[],{env,stdio:"ignore",serviceName:"本机项目索引"});

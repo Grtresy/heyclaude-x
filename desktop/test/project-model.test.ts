@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { mkdirSync,writeFileSync,existsSync,readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { Encoder,unit,cosine } from "../src/main/custom/memory/encoder";
+import { EmbeddingQueue } from "../src/main/custom/memory/embedding-queue";
+import { importModel, modelFiles, installed, removeModel, modelHome } from "../src/main/custom/memory/model-files";
+import { projectLab } from "./fixtures/project-lab";
+
+test("do not load unverified files or run before opt-out",async t=>{
+  const {root,userData}=projectLab(t);
+  writeFileSync(path.join(root,"tokenizer.json"),"{}");
+  writeFileSync(path.join(root,"model_quantized.onnx"),"test");
+  await assert.rejects(importModel(userData,root));
+  assert(!installed(userData));
+  if(process.env.ORT_DISABLE_TELEMETRY!=="1") await assert.rejects(Encoder.create(root),/隐私/);
+  assert.throws(()=>unit(new Float32Array(384)));
+  assert.throws(()=>unit(new Float32Array([1])));
+  const dir=modelHome(userData);
+  mkdirSync(dir);
+  writeFileSync(path.join(dir,"not-owned"),"preserve");
+  await assert.rejects(removeModel(userData));
+  assert.equal(readFileSync(path.join(dir,"not-owned"),"utf8"),"preserve");
+});
+
+const local=process.env.HC_E5_DIR;
+test("real pinned E5 model and packaged CPU worker, cancelled job, removal, invalidated import",{skip:!local},async t=>{
+  const {userData}=projectLab(t);
+  await importModel(userData,local!);
+  const dir=modelHome(userData);
+  assert(installed(userData));
+  await assert.rejects(importModel(userData,local!));
+  const queue=new EmbeddingQueue(path.resolve("out/main/encoder-worker.js"),dir);
+  t.after(()=>queue.stop());
+  const v=await queue.encode("第三站晚上住哪？",true);
+  const a=await queue.encode("第三站为丙城，当日返回乙城过夜。",false);
+  const b=await queue.encode("学校年度预算审批。",false);
+  const c=await queue.encode("Where did the group stay overnight?",true);
+  assert(Math.abs(cosine(v,v)-1)<0.00001);
+  assert(cosine(v,a)>cosine(v,b));
+  assert(cosine(c,a)>cosine(c,b));
+  assert(Math.abs(cosine(v,a)-0.91274)<0.035);
+  const controller=new AbortController();
+  const task=queue.encode("取消",false,controller.signal);
+  controller.abort();
+  await assert.rejects(task);
+  assert.equal((await queue.encode("字".repeat(550),false)).length,384);
+  queue.stop();
+  writeFileSync(path.join(dir,"tokenizer.json"),"{}");
+  await assert.rejects(modelFiles(dir));
+  await removeModel(userData);
+  assert(!existsSync(dir));
+  await removeModel(userData);
+});

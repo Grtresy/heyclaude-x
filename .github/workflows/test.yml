@@ -68,5 +68,7 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: npm ci && npm --prefix desktop ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip # CPU only, no optional Linux CUDA download
       - run: npm test
       - run: npm --prefix desktop test

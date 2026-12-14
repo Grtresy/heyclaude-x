@@ -101,7 +101,7 @@ export async function packageApp({ out = path.join(desktop, "dist-app"), force =
     rmSync(target, { recursive: true, force: true });
   }
   if (!skipBuild) execFileSync(process.execPath, [path.join(desktop, "node_modules/electron-vite/bin/electron-vite.js"), "build"], { cwd: desktop, stdio: "inherit", env });
-  for (const f of ["out/main/index.js", "out/preload/index.cjs", "out/renderer/index.html", "out/server/manifest.json"]) {
+  for (const f of ["out/main/index.js", "out/main/memory-worker.js", "out/main/encoder-worker.js", "out/preload/index.cjs", "out/renderer/index.html", "out/server/manifest.json"]) {
     if (!existsSync(path.join(desktop, f))) die(`${f} missing: the build did not finish`);
   }
   const electronVersion = require("electron/package.json").version;
@@ -128,7 +128,19 @@ export async function packageApp({ out = path.join(desktop, "dist-app"), force =
   // character maps, 3.5 MB of a 37 MB package. Its optional native canvas package (@napi-rs/canvas, about 30 MB per
   // platform) is for rendering, is never loaded, and is left out.
   const pdfKeep = /^\/node_modules\/pdfjs-dist(?:\/(?:package\.json|LICENSE|legacy|legacy\/build|legacy\/build\/pdf(?:\.worker)?\.min\.mjs|cmaps(?:\/.*)?))?$/;
+  const ortRoot="/node_modules/onnxruntime-node";
+  const native="bin/napi-v6/"+platform+"/"+arch;
   const included = (file) => {
+    if (file.startsWith(ortRoot+"/")) {
+      const rel=file.slice(ortRoot.length+1);
+      if (rel.startsWith("bin/") || rel==="bin") {
+        if ((native+"/").startsWith(rel+"/")) return true;
+        if (!rel.startsWith(native+"/")) return false;
+        if (platform==="darwin") return ["libonnxruntime.1.dylib","onnxruntime_binding.node"].includes(path.posix.basename(rel));
+        return true;
+      }
+      return rel==="package.json" || rel==="README.md" || rel==="LICENSE" || rel==="dist" || rel.startsWith("dist/");
+    }
     if (/^\/node_modules\/@napi-rs(?:\/|$)/.test(file)) return false;
     if (file.startsWith("/node_modules/pdfjs-dist")) return pdfKeep.test(file);
     return !file.startsWith("/node_modules/node-pty") || ptyKeep.test(file);
@@ -138,7 +150,7 @@ export async function packageApp({ out = path.join(desktop, "dist-app"), force =
     electronVersion, ...(electronZipDir ? { electronZipDir } : { download: { checksums } }), ...platformOptions,
     // The native addon and spawn-helper cannot be loaded from inside the asar: node-pty stays unpacked next to it.
     // pdf.js is unpacked too: the document worker thread imports it and reads its character maps as plain files.
-    asar: { unpackDir: "node_modules/{node-pty,pdfjs-dist}" }, prune: true, junk: true, overwrite: false, quiet: true,
+    asar: { unpackDir: "node_modules/{node-pty,pdfjs-dist,onnxruntime-node}" }, prune: true, junk: true, overwrite: false, quiet: true,
     ignore: (file) => { if (!file) return false; const f = file.split(path.sep).join("/"); return !keep.test(f) || !included(f); },
     // A packaged app gets its own name, so its data folder (~/Library/Application Support/heyClaude) and its Keychain
     // item ("heyClaude Safe Storage") are not the ones `npm run dev` uses (heyclaude-desktop).
@@ -149,6 +161,10 @@ export async function packageApp({ out = path.join(desktop, "dist-app"), force =
   const asar = windows ? path.join(dir, "resources/app.asar") : path.join(app, "Contents/Resources/app.asar");
   checkTerminalAddon(`${asar}.unpacked`, platform, arch);
   checkPdfFiles(`${asar}.unpacked`);
+  const ort=path.join(asar+".unpacked",ortRoot,native);
+  for (const file of ["onnxruntime_binding.node",windows?"onnxruntime.dll":"libonnxruntime.1.dylib"]) {
+    if (!existsSync(path.join(ort,file))) die("offline CPU runtime missing from the package: "+file);
+  }
   let sizeKiB;
   if (windows) {
     writeWindowsBuildInfo(dir, build);

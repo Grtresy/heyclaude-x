@@ -16,11 +16,13 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@huggingface/tokenizers": "0.2.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
     "diff": "^9.0.0",
     "highlight.js": "^11.12.0",
     "node-pty": "1.1.0",
+    "onnxruntime-node": "1.31.1",
     "pdfjs-dist": "6.5.438",
     "qrcode": "1.5.4",
     "react": "^19.3.1",
