@@ -1,4 +1,4 @@
-import type { ChatItem, SessionMeta } from "../../../shared/types";
+import type { ChatItem, SessionMeta, SessionAux } from "../../../shared/types";
 
 /** Only the existing conversation is mirrored. Memory controls and local citation targets stay on the desktop. */
 export function mobileItem(item:ChatItem):ChatItem {
@@ -8,5 +8,10 @@ export function mobileItem(item:ChatItem):ChatItem {
 }
 export function mobileMeta(meta:SessionMeta):SessionMeta {
   const {conversationKey,projectId,workspaceId,memoryIdentity,memoryOff,...rest}=meta;
+  return rest;
+}
+
+export function mobileAux(aux:SessionAux):SessionAux {
+  const {projectContext,retrieving,...rest}=aux;
   return rest;
 }

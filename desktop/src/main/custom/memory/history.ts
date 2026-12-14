@@ -156,27 +156,30 @@ export class PrivateHistory {
     const users=rows.filter(r=>r.role==="user").length;
     if(!await confirm(users,rows.length-users,meta.title))return;
     if(!this.ledger.matches(revision)||!current())throw unavailable();
+    const affected=this.ledger.current.included.filter(a=>a.key===key||a.session===id).map(a=>a.project);
     this.ledger.change(d=>{
       d.included=d.included.filter(a=>a.key!==key&&a.session!==id);
       if(d.included.length>=maxSessions)throw new Error("每个连接最多纳入 12 个对话，请先移出旧记录");
       d.included.push({session:id,key,project:s.project,identity:s.identity,points:rows.map(({text,...p})=>p)});
-    },true);
+    },true,[...affected,s.project]);
   }
+  readRevision(project?:string){return this.ledger.readRevision(project);}
   get revision(){return this.ledger.current.revision;}
   valid(revision:number){return this.ledger.matches(revision);}
   disabled(key:string) {return this.ledger.current.disabled?.includes(key)??false;}
   disable(key:string) {
     if(!uuid(key))throw unavailable();
     if(this.disabled(key))return;
+    const affected=this.ledger.current.included.filter(a=>a.key===key).map(a=>a.project);
     this.ledger.change(d=>{
       (d.disabled??=[]).push(key);
       d.included=d.included.filter(a=>a.key!==key);
-    },true);
+    },true,affected);
   }
   forget(filter:{session?:string;project?:string;all?:true}) {
     const remove=(a:Snapshot)=>filter.all||filter.session===a.session||!!filter.project&&filter.project===a.project;
-    if(this.ledger.current.included.some(remove))
-      this.ledger.change(d=>{d.included=d.included.filter(a=>!remove(a));},true);
+    const affected=this.ledger.current.included.filter(remove).map(a=>a.project);
+    if(affected.length)this.ledger.change(d=>{d.included=d.included.filter(a=>!remove(a));},true,affected);
   }
 
   private async source(s:HistoryScope,a:Snapshot) {
@@ -189,17 +192,17 @@ export class PrivateHistory {
     })};
   }
   async quote(s:HistoryScope,ref:HistoryLink) {
-    const {revision,included}=this.ledger.current;
+    const revision=this.readRevision(s.project),{included}=this.ledger.current;
     const a=included.find(a=>a.key===ref.key && a.session===ref.session);
     if(!a)throw unavailable();
     const {rows,current}=await this.source(s,a);
     const row=rows.find(r=>r.message===ref.message && r.digest===ref.digest);
-    if(!row || !current() || !this.ledger.matches(revision))throw unavailable();
+    if(!row || !current() || this.readRevision(s.project)!==revision)throw unavailable();
     return {role:row.role,text:row.text,at:row.at};
   }
   async selected(s:HistoryScope,signal?:AbortSignal) {
     if(s.owner!==this.owner)throw unavailable();
-    const {revision,included}=this.ledger.current;
+    const revision=this.readRevision(s.project),{included}=this.ledger.current;
     const selected=included.filter(a=>usable(a,s));
     const out:{row:Row;link:HistoryLink;current:()=>boolean}[]=[];
     let partial=false;
@@ -212,7 +215,7 @@ export class PrivateHistory {
       } catch {partial=true;}
     }
     signal?.throwIfAborted();
-    if(!this.ledger.matches(revision))throw unavailable();
+    if(this.readRevision(s.project)!==revision)throw unavailable();
     return {out,partial,revision};
   }
   async select(s:HistoryScope,question:string,signal?:AbortSignal) {
@@ -229,6 +232,6 @@ export class PrivateHistory {
         local:{kind:row.role,history:link,observedAt:row.at,digest:row.digest,limited:portion.limited},
       });
     }
-    return {records,partial:partial||records.length<best.length,verify:()=>this.ledger.matches(revision)&&best.every(i=>i.current())};
+    return {records,partial:partial||records.length<best.length,verify:()=>this.readRevision(s.project)===revision&&best.every(i=>i.current())};
   }
 }

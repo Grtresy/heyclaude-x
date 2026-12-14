@@ -24,7 +24,7 @@ export type EvidencePayload={contextV1:ProjectContext;projectReadGrant?:string};
 type Prior={stamp:string;refs:LocalEvidence[]};
 const obsolete=()=>new Error("本次记忆的范围已变化。消息没有发送，请重新核对。");
 const denied:ToolResult={text:'{"code":"unavailable"}',isError:true};
-const unique=(rows:LocalEvidence[])=>[...new Map(rows.filter(r=>r.fingerprint).map(r=>[r.fingerprint,r])).values()];
+const unique=(rows:LocalEvidence[])=>[...new Map(rows.filter(r=>r.fingerprint||r.citation&&!r.catalogue).map(r=>[r.fingerprint??"file:"+r.citation!.id+":"+r.citation!.version,r])).values()];
 const MAX_ACTIVE=18;
 
 /** One live SDK conversation. No text, authorization handles or prior indices persist across restarts. */
@@ -50,12 +50,13 @@ export class ConversationEvidence {
     const prefs=book.preferences(meta.projectId);
     const history=settings.history && (!meta.projectId || auth&&!auth.folder) ? this.resources.bank():undefined;
     if(!auth&&!prefs&&!history&&!this.prior&&!this.changed)return;
-    const stamp=sha(JSON.stringify([meta.conversationKey,meta.memoryIdentity,meta.projectId,settings.revision,auth?.id,history?.revision]));
+    const revision=book.readRevision(meta.projectId);
+    const stamp=sha(JSON.stringify([meta.conversationKey,meta.memoryIdentity,meta.projectId,revision,auth?.id,history?.readRevision(meta.projectId)]));
     if(this.prior&&this.prior.stamp!==stamp)this.reset();
     const previous=this.prior?.refs??[];
-    return new EvidenceJob(this.resources,input,auth,settings.revision,history,
+    return new EvidenceJob(this.resources,input,auth,revision,history,
       {preferences:prefs,changed:this.changed},previous,(refs,changed)=>{
-        const kept=unique([...(changed?[]:previous),...refs.filter(r=>!r.previous)]);
+        const kept=unique([...(changed?[]:this.prior?.refs??[]),...refs.filter(r=>!r.previous)]);
         this.prior=kept.length?{stamp,refs:kept.slice(-MAX_ACTIVE)}:undefined;
         this.changed=false;
       });
@@ -70,6 +71,8 @@ export class EvidenceJob {
   private delivered=false;
   private prepared=false;
   private initial:LocalEvidence[]=[];
+  private issued:LocalEvidence[]=[];
+  private incomplete=false;
   private replace=false;
   private context?:ProjectContext;
   constructor(
@@ -77,19 +80,20 @@ export class EvidenceJob {
     private revision:number,private history:PrivateHistory|undefined,private extras:Extras,
     private previous:LocalEvidence[],private save:(refs:LocalEvidence[],changed:boolean)=>void,
   ) {
-    this.historyRevision=history?.revision;
+    this.historyRevision=history?.readRevision(input.meta.projectId);
     if(auth)this.turn=new ProjectTurn(resources.db,{
       owner:input.meta.connectionId!,conversation:input.meta.conversationKey!,message:input.id,
       authorized:auth,valid:()=>this.valid,extend:resources.extend,
     });
   }
   get id(){return this.input.id;}
+  get checkingSource(){return this.turn?.checkingSource===true;}
   get grant(){return this.input.read && this.turn?.canRead?this.turn.grant:undefined;}
   get valid(){
     try {
       const {input,auth,resources:{book,db,current}}=this;
-      return !this.stop.signal.aborted&&!input.meta.memoryOff&&input.valid()&&current()&&book.valid(this.revision)&&
-        (!auth||db.catalog.valid(auth))&&(!this.history||this.history.valid(this.historyRevision!))&&
+      return !this.stop.signal.aborted&&!input.meta.memoryOff&&input.valid()&&current()&&book.readRevision(input.meta.projectId)===this.revision&&
+        (!auth||db.catalog.valid(auth))&&(!this.history||this.history.readRevision(input.meta.projectId)===this.historyRevision)&&
         (!this.verifyHistory||this.verifyHistory());
     } catch{return false;}
   }
@@ -100,6 +104,9 @@ export class EvidenceJob {
     this.context=undefined;
     this.initial=[];
     this.previous=[];
+    this.issued=[];
+    this.extras={};
+    this.verifyHistory=undefined;
   }
   async prepare():Promise<EvidencePayload|undefined> {
     this.verify();
@@ -112,8 +119,9 @@ export class EvidenceJob {
       const files=this.previous.flatMap(r=>r.citation?[r.citation]:[]);
       try {
         if(auth&&files.length)await db.validate(auth.projectId,files,auth.folder?.rel);
-        this.extras.prior=new Map(this.previous.map(r=>[r.fingerprint!,r.ref]));
-      } catch {this.replace=true;this.extras.changed=true;}
+        this.verify();
+        this.extras.prior=new Map(this.previous.filter(r=>r.fingerprint).map(r=>[r.fingerprint!,r.ref]));
+      } catch {this.verify();this.replace=true;this.extras.changed=true;}
       this.verify();
     }
     const [decisions,history]=await Promise.all([
@@ -121,6 +129,7 @@ export class EvidenceJob {
       this.history?.select({owner:meta.connectionId!,identity:meta.memoryIdentity!,project:meta.projectId,
         exclude:meta.conversationKey},text,this.stop.signal),
     ]);
+    this.verify();
     this.verifyHistory=history?.verify;
     this.verify();
     if(history?.partial||decisions?.changed) {
@@ -129,8 +138,11 @@ export class EvidenceJob {
       this.replace=true;
     }
     this.extras.records=[...decisions?.records??[],...history?.records??[]];
+    this.extras.partial=history?.partial;
     if(this.turn) {
-      this.context=await this.turn.prepare(text,this.extras);
+      const context=await this.turn.prepare(text,this.extras);
+      this.verify();
+      this.context=context;
       this.initial=[...this.turn.refs.values()];
     } else {
       if(!this.extras.records.length&&!this.extras.changed&&!this.extras.preferences)return;
@@ -139,7 +151,7 @@ export class EvidenceJob {
         this.extras.records.map(({item,local},i)=>{
           const ref="R"+(base+i);
           return {item:{...item,ref},local:{...local,ref}};
-        }));
+        }),text);
       this.context=context;
       this.initial=refs;
     }
@@ -159,9 +171,22 @@ export class EvidenceJob {
       this.delivered=true;
     }
   }
+  /** Only the specific result handed to the live socket joins the answer's receipt. */
+  reported(result:ToolResult) {
+    if(!this.delivered||!this.turn||!this.valid)return;
+    if(result.isError){this.incomplete=true;return;}
+    const data=JSON.parse(result.text) as {items:{ref:string;limited?:boolean}[];coverage:string;limit?:boolean;next?:string};
+    if(data.coverage!=="complete"||data.limit||data.items.some(i=>i.limited))this.incomplete=true;
+    const rows=data.items.flatMap(({ref})=>{
+      const row=this.turn!.refs.get(ref);
+      return row?[row]:[];
+    });
+    this.issued.push(...rows);
+    this.save(rows,false);
+  }
   receipt(phase:EvidenceReceipt["phase"]):EvidenceReceipt {
-    return {id:this.id,phase,refs:structuredClone(this.turn?[...this.turn.refs.values()]:this.initial),
-      ...(this.turn?.usage??{calls:0,bytes:0}),coverage:this.context?.coverage,preferences:!!this.context?.preferences,
+    return {id:this.id,phase,refs:structuredClone([...this.initial,...this.issued]),
+      ...(this.turn?.usage??{calls:0,bytes:0}),coverage:this.incomplete?"partial":this.context?.coverage,preferences:!!this.context?.preferences,
       changed:this.context?.changed};
   }
   async call(grant:string,id:string,tool:ProjectTool,params:unknown,signal:AbortSignal):Promise<ToolResult> {

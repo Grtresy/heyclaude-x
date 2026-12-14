@@ -13,7 +13,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { draftScope } from "../shared/types";
 import { ChatWorkspaces, managedRoots, uuid, assertExternalSource, type ChatLaunch } from "./custom/chat-workspaces";
 import { importModel } from "./custom/memory/model-files";
-import { mobileItem,mobileMeta } from "./custom/memory/mobile";
+import { mobileItem,mobileMeta,mobileAux } from "./custom/memory/mobile";
 import { PrivateHistory, type HistoryScope } from "./custom/memory/history";
 import type { HistoryLink } from "../shared/knowledge";
 import { ConversationEvidence } from "./custom/memory/delivery";
@@ -941,7 +941,7 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
         if (aux.model?.models?.length) modelCatalogs.set(profile.id, aux.model);
         if (aux.commands?.length) commandCatalogs.set(profile.id, aux.commands);
         if (aux.localSkills) skillServers.add(profile.id);
-        mobile?.gateway?.event(session.meta.localId!, { type: "session.aux", key: session.meta.localId!, aux: withCommands(aux, profile.id) });
+        mobile?.gateway?.event(session.meta.localId!, { type: "session.aux", key: session.meta.localId!, aux: mobileAux(withCommands(aux, profile.id)) });
         if (current === session) { view.aux = withCommands(aux, profile.id); emit({ type: "aux", aux: view.aux }); }
         updatePowerBlock(); pushSessions();
       },
@@ -1265,7 +1265,7 @@ function openPendingStart(key: string): boolean {
 
 function liveSnapshot(session: LiveSession): SessionSnapshot {
   return { key: session.meta.localId!, serverId: session.meta.connectionId!, meta: mobileMeta(session.meta), items: session.items.map(mobileItem),
-    status: session.status, live: true, aux: withCommands(session.aux(), session.meta.connectionId) };
+    status: session.status, live: true, aux: mobileAux(withCommands(session.aux(), session.meta.connectionId)) };
 }
 
 function savedSnapshot(serverId: string, saved: SavedSession): SessionSnapshot {

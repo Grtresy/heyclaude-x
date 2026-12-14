@@ -215,3 +215,22 @@ test("a long name, Markdown or Word heading can never shorten an exact identifie
   const search=await turn.call(turn.grant,"s","project_search",{query:"H-01"});
   assert.deepEqual(JSON.parse(search.text).items,[]);
 });
+
+test("a crowded evidence packet reserves bytes for original and counterexample without losing conflict labels",async t=>{
+  const {begin,index,file}=turnLab(t);
+  file("甲.txt","住宿安排已通过。"+"甲".repeat(530));
+  file("乙.txt","住宿安排有异议。"+"乙".repeat(530));
+  await index.scan();
+  const records=(["decision","decision","decision","user"] as const).map((kind,i)=>({
+    item:{kind,excerpt:"住宿安排"+"旧".repeat(i===3?556:496),...(i<3?{status:"confirmed" as const,conflict:true}:{})},
+    local:{kind,digest:"x",record:String(i),observedAt:1},
+  }));
+  const ctx=await begin().prepare("住宿安排",{records});
+  assert(validContext(ctx));
+  assert.equal(ctx.coverage,"partial");
+  assert.equal(ctx.items.filter(i=>i.kind==="file").length,2);
+  assert.equal(ctx.items.filter(i=>i.status==="confirmed"&&i.conflict&&i.limited).length,3);
+  assert(ctx.items.some(i=>i.kind==="user"));
+  assert(ctx.items.every(i=>i.limited));
+  assert(Buffer.byteLength(JSON.stringify(ctx))<=8192);
+});

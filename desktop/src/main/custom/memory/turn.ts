@@ -26,6 +26,7 @@ export type Extras={
   preferences?:ProjectContext["preferences"];
   records?:Supplement[];
   changed?:boolean;
+  partial?:boolean;
   verify?:()=>boolean;
   prior?:ReadonlyMap<string,string>;
 };
@@ -40,30 +41,44 @@ type Payload={items:Record<string,unknown>[];coverage:"complete"|"partial";next?
 type Prepared={row:Record<string,unknown>;local:LocalEvidence;source:Source};
 const reference=(s:Source,p:Passage):Citation=>({id:s.id,version:s.version,part:p.part,through:p.through});
 const maxCount=2; // initial budget plus one user-approved increase
-function cut(item:EvidenceItem):EvidenceItem|undefined {
-  if(bytes(item)<=MAX_EVIDENCE)return item;
+function cut(item:EvidenceItem,budget=MAX_EVIDENCE,key?:string,tail=false):EvidenceItem|undefined {
+  if(bytes(item)<=budget)return item;
   const chars=Array.from(item.excerpt);
+  if(tail)chars.reverse();
   let lo=0,hi=chars.length;
   item={...item,limited:true};
   while(lo<hi) {
     const n=Math.ceil((lo+hi)/2);
-    if(bytes({...item,excerpt:chars.slice(0,n).join("")})>MAX_EVIDENCE)hi=n-1;
+    if(bytes({...item,excerpt:chars.slice(0,n).join("")})>budget)hi=n-1;
     else lo=n;
   }
   if(!lo)return;
-  const excerpt=intactPrefix(chars,lo);
-  return excerpt?{...item,excerpt}:undefined;
+  const fragment=intactPrefix(chars,lo);
+  const excerpt=tail?[...fragment].reverse().join(""):fragment;
+  if(key&&!exactAllowed(key,[excerpt,item.name,item.locator].join(" ")))
+    return tail?undefined:cut(item,budget,key,true);
+  return excerpt.trim()?{...item,excerpt}:undefined;
 }
 
 /** Shared size and provenance rules for project evidence and approved chat history. */
-export function composeEvidence(extras:Extras,coverage:ProjectContext["coverage"],candidates:Iterable<{item:EvidenceItem;local:LocalEvidence}>) {
+export function composeEvidence(extras:Extras,coverage:ProjectContext["coverage"],candidates:Iterable<{item:EvidenceItem;local:LocalEvidence}>,query?:string) {
   const context:ProjectContext={items:[],...(coverage?{coverage}:{}),
     ...(extras.preferences?{preferences:extras.preferences}:{}),...(extras.changed?{changed:true}:{})};
   const refs:LocalEvidence[]=[];
-  for(const {item,local} of candidates) {
+  // Reserve bytes as well as slots. Redistribute the unused allowance of small records.
+  const list=[...candidates];
+  const sizes=list.slice(0,6).map(({item})=>Math.min(MAX_EVIDENCE,bytes(item))).sort((a,b)=>a-b);
+  let remaining=MAX_CONTEXT-bytes(context)-48,cap=MAX_EVIDENCE;
+  for(let i=0;i<sizes.length;i++){
+    const fair=Math.floor(remaining/(sizes.length-i));
+    if(sizes[i]>fair){cap=fair;break;}
+    remaining-=sizes[i];
+  }
+  const key=query&&exactKeys(query).length?query:undefined;
+  for(const {item,local} of list) {
     if(context.items.length>=6){context.coverage="partial";break;}
     if(unsafeText([item.name,item.locator,item.excerpt].join("\n"))) {context.coverage="partial";continue;}
-    const fitted=cut(item);
+    const fitted=cut(item,cap,key);
     if(!fitted){context.coverage="partial";continue;}
     const {ref,...fields}=fitted;
     const fingerprint=sha(JSON.stringify([local.record,local.history,local.citation,fields]));
@@ -92,6 +107,8 @@ export class ProjectTurn {
   private expired=false;
   private abort=new AbortController();
   private prepared=false;
+  private checking=false;
+  get checkingSource(){return this.checking;}
   private approvalRequested=false;
   private cursors=new Map<string,Cursor>();
   private ids=new Set<string>();
@@ -123,8 +140,13 @@ export class ProjectTurn {
   private async verify(items:LocalEvidence[]) {
     this.check();
     const refs=items.flatMap(i=>i.citation?[i.citation]:[]);
-    if(refs.length)await this.db.validate(this.p,refs,this.folder);
-    this.check();
+    if(refs.length){
+      // A failed final source check cannot be downgraded to a plain user turn.
+      this.checking=true;
+      await this.db.validate(this.p,refs,this.folder);
+      this.check();
+      this.checking=false;
+    }
   }
   async revalidate(){await this.verify([...this.refs.values()]);}
   private file(source:Source,part:Passage,excerptOnly:boolean,question=""):Prepared|undefined {
@@ -137,7 +159,7 @@ export class ProjectTurn {
     let item:EvidenceItem={ref,name,locator:place,version:source.version.slice(0,12),kind:"file",excerpt:part.text,
       ...(part.limited||source.state==="partial"?{limited:true}:{})};
     if(excerptOnly) {
-      const result=cut(item);
+      const result=cut(item,MAX_EVIDENCE,keys.length?question:undefined);
       if(!result || (keys.length&&!exactAllowed(question,[result.excerpt,heading,name].join(" "))))return;
       item=result;
     }
@@ -152,7 +174,7 @@ export class ProjectTurn {
     const data=await this.db.search(this.p,retrievalQuery(question),16,this.folder);
     this.check();
     const candidates:{item:EvidenceItem;local:LocalEvidence}[]=[];
-    let coverage:ProjectContext["coverage"]=status(data.coverage);
+    let coverage:ProjectContext["coverage"]=extras.partial?"partial":status(data.coverage);
     for(const {item,local} of extras.records??[]) {
       if(item.kind!==local.kind || this.folder && (item.kind!=="decision" || !local.citation))continue;
       const ref=this.ref();
@@ -166,7 +188,7 @@ export class ProjectTurn {
     }
     // Reserve a place for the source and a counterexample even with a long list of related memories.
     const supplement=candidates.splice(4);
-    const {context:result,refs:local}=composeEvidence(extras,coverage,[...candidates,...files.slice(0,2),...supplement,...files.slice(2)]);
+    const {context:result,refs:local}=composeEvidence(extras,coverage,[...candidates,...files.slice(0,2),...supplement,...files.slice(2)],question);
     await this.verify(local);
     this.check();
     for(const e of local)this.refs.set(e.ref,e);

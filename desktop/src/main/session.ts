@@ -1074,7 +1074,7 @@ export class LiveSession {
     this.waiting={...pending,ticket:pending.ticket??randomUUID()};
     const settle=(payload?:EvidencePayload,reason?:string)=>{
       if(this.retrieving?.job!==job||this.retrieving.pending!==pending)return;
-      if(!job.valid||!this.connected||this.status!=="ready"||(pending.original&&!payload)) {
+      if(!job.valid||job.checkingSource||!this.connected||this.status!=="ready"||(pending.original&&!payload)) {
         this.abortPreparation("记忆、连接或原文已变化。请核对后再发送。");
         return;
       }
@@ -1645,7 +1645,7 @@ export class LiveSession {
   aux(): SessionAux {
     return { ...(this.mode === "plan" && this.previousMode === "bypass" ? { planReturnsToBypass: true } : {}), tasks: this.taskList(), queueAhead: this.queueAhead, queueTicket: this.waiting?.ticket, offlineSince: this.offlineSince, turnStartedAt: this.turnStartedAt, wakeup: this.wakeup && { at: this.wakeup.at, reason: this.wakeup.reason }, todos: this.todos, mode: this.mode, nativeAuto: this.nativeAuto, worktree: this.workspace.worktree,
       ...(this.retrieving?{retrieving:true}:{}),
-      ...(this.memoryChannel.enabled?{projectContext:this.memoryChannel.allowRead(this.meta)?"full" as const:"excerpts" as const}:{}),
+      ...(this.memoryChannel.enabled&&!this.meta.memoryOff?{projectContext:this.memoryChannel.allowRead(this.meta)?"full" as const:"excerpts" as const}:{}),
       ...(this.activeNextStep ? { activeNextStep: this.activeNextStep } : {}),
       ...(this.warm ? { keepWarm: this.warm.view(this.sideQuestions) } : {}),
       ...(this.preview?.state() ? { preview: this.preview.state() } : {}),
@@ -2181,8 +2181,9 @@ export class LiveSession {
           if(!this.connected || !this.memoryChannel.enabled || !this.turnActive || this.interrupted)break;
           await this.memoryChannel.read(m,reply=>{
             if(this.connected && this.ws===socket){
-              try{send(socket,reply);}catch{this.dropConnection();}
+              try{send(socket,reply);return true;}catch{this.dropConnection();}
             }
+            return false;
           });
           break;
         }

@@ -17,6 +17,8 @@ function read(file:string) {
 /** Single main-process writer. A partial publish or stale restore may never enable reads implicitly. */
 export class Ledger<T extends {schema:1;revision:number}> {
   private blocked=false;
+  private shared=0;
+  private local=new Map<string|undefined,number>();
   private content:T;
   readonly file:string;
   private checkpoint:string;
@@ -40,6 +42,7 @@ export class Ledger<T extends {schema:1;revision:number}> {
         this.content=JSON.parse(raw);
       }
       this.verify(this.content);
+      this.shared=this.content.revision;
     } catch {throw damaged();}
   }
   private verify(data:T) {
@@ -51,7 +54,12 @@ export class Ledger<T extends {schema:1;revision:number}> {
     return this.content;
   }
   matches(revision:number){return !this.blocked && revision===this.content.revision;}
-  change(edit:(draft:T)=>void,forget=false) {
+  /** Only the current process can have in-flight reads. Writes always compare the complete ledger. */
+  readRevision(project?:string){
+    if(this.blocked)throw damaged();
+    return Math.max(this.shared,this.local.get(project)??0);
+  }
+  change(edit:(draft:T)=>void,forget=false,affected?:(string|undefined)[]) {
     const draft=structuredClone(this.current) as T;
     edit(draft);
     draft.revision++;
@@ -69,6 +77,8 @@ export class Ledger<T extends {schema:1;revision:number}> {
       this.write(this.file+".head",sha(next));
       this.write(this.checkpoint,sha(next));
       this.content=draft;
+      if(affected)for(const project of affected)this.local.set(project,draft.revision);
+      else {this.local.clear();this.shared=draft.revision;}
     } catch {
       this.blocked=true;
       try { renameSync(this.file,this.file+".blocked"); } catch { /* incomplete head also stops reopening */ }

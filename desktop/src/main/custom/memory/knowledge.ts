@@ -1,4 +1,5 @@
 import {projectLabel} from "../../../../../src/project-label";
+import {isDeepStrictEqual} from "node:util";
 import { randomUUID } from "node:crypto";
 import { validPreferences, type DisplayPreferences } from "../../../../../src/project-context";
 import type {
@@ -86,6 +87,7 @@ export class Knowledge {
   constructor(private db:SourceLibrary,private changed:(project:string)=>void=()=>{},write?:ConstructorParameters<typeof Ledger<LibraryData>>[4]) {
     this.ledger=new Ledger(db.catalog.home,"knowledge",initial,validate,write);
   }
+  readRevision(project?:string){return this.ledger.readRevision(project);}
   get revision(){return this.ledger.current.revision;}
   valid(revision:number){return this.ledger.matches(revision);}
   private assert(revision:number){if(!this.valid(revision))throw changed();}
@@ -101,14 +103,15 @@ export class Knowledge {
       this.db.catalog.get(project,true);
       if(typeof preferences!=="boolean")throw invalid();
     }
+    const local=project&&isDeepStrictEqual(this.ledger.current.options,options)?project:undefined;
     this.ledger.change(d=>{
       d.options=structuredClone(options);
       if(project) {
         d.withoutPreferences=d.withoutPreferences.filter(p=>p!==project);
         if(!preferences)d.withoutPreferences.push(project);
       }
-    },true);
-    this.changed("");
+    },true,local?[local]:undefined);
+    this.changed(local??"");
   }
   preferences(project?:string):DisplayPreferences|undefined {
     const s=this.settings(project);
@@ -122,7 +125,7 @@ export class Knowledge {
       d.withoutPreferences=d.withoutPreferences.filter(p=>p!==project);
       d.data=d.data.filter(row=>row.project!==project);
       d.suppressed=d.suppressed.filter(row=>row.project!==project);
-    },true);
+    },true,[project]);
     this.changed(project);
   }
   private async support(project:string,c:Citation,folder?:string):Promise<Support> {
@@ -209,17 +212,17 @@ export class Knowledge {
         }
       } else throw changed();
       d.requests=[...d.requests.slice(-127),transaction];
-    },restrictive);
+    },restrictive,[project]);
     this.changed(project);
   }
 
   async list(project:string):Promise<Decisions> {
     const epoch=this.db.catalog.get(project,true).epoch;
-    const {revision,data}=this.ledger.current;
+    const revision=this.readRevision(project),{data}=this.ledger.current;
     const rows:DecisionView[]=[];
     const selected=data.filter(row=>row.project===project);
     for(let i=0;i<selected.length;i+=4){
-      this.assert(revision);
+      if(this.readRevision(project)!==revision)throw changed();
       rows.push(...await Promise.all(selected.slice(i,i+4).map(async row=>{
         const d=structuredClone(row.entry);
         let stale=false;
@@ -230,15 +233,15 @@ export class Knowledge {
         return {...d,stale};
       })));
     }
-    this.assert(revision);
+    if(this.readRevision(project)!==revision)throw changed();
     if(epoch!==this.db.catalog.get(project,true).epoch)throw changed();
-    return {revision,records:conflicts(rows).reverse()};
+    return {revision:this.revision,records:conflicts(rows).reverse()};
   }
 
   /** Retain at most one closely related topic and its counter-evidence. No persistent text cache. */
   async select(a:Authorization,question:string):Promise<{records:Supplement[];changed:boolean}> {
     this.db.authorize(a);
-    const {revision,data,options}=this.ledger.current;
+    const revision=this.readRevision(a.projectId),{data,options}=this.ledger.current;
     if(!options.enabled)return {records:[],changed:false};
     const project=a.projectId,folder=a.folder?.rel;
     const history=/之前|为何|为什么|原来|当时|历史|曾经|变更|旧版|原先|previous|earlier|why/i.test(question);
@@ -264,7 +267,7 @@ export class Knowledge {
         try {await this.check(project,r.support,folder);}
         catch {stale=true;continue;}
       }
-      this.assert(revision);
+      if(this.readRevision(project)!==revision)throw changed();
       this.db.authorize(a);
       found.push(r);
     }
@@ -275,7 +278,7 @@ export class Knowledge {
     const rows=conflicts(found).sort((a,b)=>priority(b)-priority(a));
     const exact=rows.findIndex(d=>d.id===first?.id);
     if(exact>2)rows.splice(2,0,...rows.splice(exact,1));
-    this.assert(revision);
+    if(this.readRevision(project)!==revision)throw changed();
     this.db.authorize(a);
     return {
       changed:stale || candidates.size>12,

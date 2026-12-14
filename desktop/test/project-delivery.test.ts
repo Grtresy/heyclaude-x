@@ -140,3 +140,84 @@ test("a query interrupted by revocation or a changed endpoint returns no payload
   assert(!b.valid);
   assert((await b.call(payload.projectReadGrant!,"post","project_list_sources",{},signal)).isError);
 });
+
+test("another project's records, preferences or private history do not invalidate a read",async t=>{
+  const {next,file,index,book,bank,b,add,scope,meta}=lab(t);
+  const other=add(b);
+  const options={enabled:true,preferences:{language:"en" as const},history:true,extract:false,background:false};
+  book.saveSettings(book.revision,options);
+  file("甲.txt",statement);await index.scan();
+  const change=(project:string)=>book.update({project,revision:book.revision,request:randomUUID(),
+    action:{op:"add",data:{statement:"乙城过夜？",status:"proposal"}}});
+  const user=next()!,work=user.prepare();
+  await change(other.id);
+  const packet=(await work)!;
+  user.received();
+  assert(user.valid);
+  const ref=packet.contextV1.items[0].ref;
+  book.saveSettings(book.revision,options,other.id,false);
+  const id=randomUUID(),key=randomUUID();
+  mkdirSync(bank.dir,{recursive:true});
+  writeFileSync(path.join(bank.dir,id+".json"),JSON.stringify({
+    meta:{...meta,id,conversationKey:key,projectId:other.id},
+    items:[{id:randomUUID(),kind:"user",text:"乙项目",at:1,memorySource:true,delivery:"delivered"},
+      {id:randomUUID(),kind:"turn",subtype:"success",at:2}],
+  }));
+  await bank.include({owner:"A",identity:meta.memoryIdentity!,project:other.id},id,key,async()=>true);
+  assert(user.valid);
+  const result=await user.call(packet.projectReadGrant!,"read","project_read_source",{ref},new AbortController().signal);
+  assert(!result.isError,result.text);
+  bank.forget({project:other.id});
+  assert(user.valid);
+  user.end();
+  const later=next()!,reuse=(await later.prepare())!;
+  assert.equal(reuse.contextV1.items[0].previous,ref);
+  await change(scope.id);
+  assert(!later.valid);
+});
+
+test("tool-only observations invalidate after replacement. Unsent results and old pages never supply reusable excerpts",async t=>{
+  const {next,file,index}=lab(t);
+  file("提案.txt","夏季方案已获批准");
+  await index.scan();
+  const current=next()!,packet=(await current.prepare())!;
+  assert(!packet.contextV1.items.length);
+  current.received();
+  const result=await current.call(packet.projectReadGrant!,"tool","project_search",{query:"夏季方案"},new AbortController().signal);
+  assert(result.text.includes("已获批准"));
+  assert.equal(current.receipt("received").refs.length,0);
+  current.reported(result);
+  assert(current.receipt("received").refs.length);
+  current.end();
+  file("提案.txt","夏季方案已撤回");
+  await index.scan();
+  const fresh=(await next()!.prepare())!.contextV1;
+  assert(fresh.changed);
+  assert(!JSON.stringify(fresh).includes("已获批准"));
+});
+
+test("a selected history gap is partial even if the file index is complete, and end drops any extras",async t=>{
+  const {next,index,book,bank,meta,scope}=lab(t);
+  await index.scan();
+  book.saveSettings(book.revision,{enabled:true,history:true,preferences:{},background:false,extract:false});
+  const id=randomUUID(),key=randomUUID(),project=scope.id;
+  const original=path.join(bank.dir,id+".json");
+  mkdirSync(bank.dir,{recursive:true});
+  writeFileSync(original,JSON.stringify({meta:{...meta,id,conversationKey:key},
+    items:[{id:randomUUID(),kind:"user",text:"乙城过夜是因为次日早会",at:1,memorySource:true,delivery:"delivered"},
+    {id:randomUUID(),kind:"turn",subtype:"success",at:2}]}));
+  await bank.include({owner:"A",identity:meta.memoryIdentity!,project},id,key,async()=>true);
+  await book.update({project,revision:book.revision,request:randomUUID(),action:{op:"add",data:{status:"proposal",statement}}});
+  const first=next()!;
+  const payload=(await first.prepare())!;
+  assert(payload.contextV1.items.some(i=>i.kind==="user"));
+  first.received();first.end();
+  const ended=first as unknown as {extras:object;verifyHistory?:unknown};
+  assert.deepEqual(ended.extras,{});
+  assert.equal(ended.verifyHistory,undefined);
+  writeFileSync(original,"{}");
+  const ctx=(await next()!.prepare())!.contextV1;
+  assert(ctx.changed&&ctx.coverage==="partial");
+  assert(!ctx.items.some(i=>i.kind==="user"));
+  assert(ctx.items.some(i=>i.kind==="decision"));
+});

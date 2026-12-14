@@ -354,3 +354,33 @@ test("a withdrawn retry cannot validate a later retry of the same message",async
   callbacks[1]();await settle(()=>!!last(next));
   assert.equal(last(next).id,id);
 });
+
+test("an original changed during the last hash check aborts delivery, even on first send",async t=>{
+  const {make,db,file}=await setup(t);
+  const a=make();
+  const check=db.validate;
+  db.validate=(...args)=>{file("纪要.txt","表决已经撤回");return check(...args);};
+  a.send();await settle(()=>!a.s.aux().retrieving);
+  assert(!last(a.socket));
+  assert.equal(a.user().delivery,"cancelled");
+});
+
+test("failed source reads spend their allowance and never mint additional citations",async t=>{
+  const {make,file}=await setup(t);
+  const a=make();
+  a.send();await settle(()=>!!last(a.socket));
+  const prompt=last(a.socket);
+  a.received();
+  const original=a.user().memoryReceipt!.refs;
+  file("纪要.txt","表决已经撤回");
+  for(let i=1;i<=7;i++){
+    const id="gone-"+i;
+    a.socket.receive({type:"tool_call",id,name:"project_read_source",messageId:prompt.id!,
+      projectReadGrant:prompt.projectReadGrant!,input:{ref:original[0].ref}});
+    await settle(()=>!!a.socket.result(id));
+    assert(a.socket.result(id)?.isError);
+    assert.equal(a.user().memoryReceipt?.calls,Math.min(i,6));
+    assert.equal(a.user().memoryReceipt?.coverage,"partial");
+    assert.deepEqual(a.user().memoryReceipt?.refs,original);
+  }
+});

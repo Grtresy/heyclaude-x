@@ -109,7 +109,7 @@ export class MemoryTransport {
     this.calls.get(id)?.abort();
     return true;
   }
-  async read(m:Read,send:(reply:Reply)=>void) {
+  async read(m:Read,send:(reply:Reply)=>boolean) {
     const active=this.active;
     const respond=(result:ToolResult)=>send({type:"tool_result",id:m.id,...result});
     if(!active||active.job.id!==m.messageId||!active.job.grant||m.projectReadGrant!==active.job.grant||
@@ -123,8 +123,9 @@ export class MemoryTransport {
       const result=await active.job.call(m.projectReadGrant,m.id,m.name,m.input,stop.signal).catch(()=>denied);
       if(stop.signal.aborted||this.active!==active)return;
       const {job,item}=active;
-      if(!job.valid||result.isError) {respond(!job.valid?denied:result);return;}
-      respond(result);
+      if(!job.valid) {respond(denied);return;}
+      if(!respond(result)||this.active!==active)return;
+      job.reported(result);
       item.memoryReceipt=job.receipt("received");
       this.emit(item);
     } finally {if(this.calls.get(m.id)===stop)this.calls.delete(m.id);}

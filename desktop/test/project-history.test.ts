@@ -91,10 +91,11 @@ test("no quote from replaced message, deleted conversation or a stale acceptance
   assert((await bank.select(s,"早会")).partial);
 });
 
-import {mobileItem,mobileMeta} from "../src/main/custom/memory/mobile";
+import {mobileItem,mobileMeta,mobileAux} from "../src/main/custom/memory/mobile";
 test("the mobile mirror never gets a desktop project identity or receipt",t=>{
   const {data}=lab(t);
   const meta=mobileMeta(data.meta);
+  assert.deepEqual(mobileAux({tasks:[],projectContext:"full",retrieving:true,mode:"auto"}),{tasks:[],mode:"auto"});
   assert(!meta.memoryIdentity&&!meta.projectId&&!meta.conversationKey);
   const item=data.items[0];
   assert(item.kind==="user");
