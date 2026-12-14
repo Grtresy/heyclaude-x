@@ -1,6 +1,10 @@
-import type { DisplayPreferences } from "../../../src/project-context";
+import type { BriefSection, DisplayPreferences } from "../../../src/project-context";
 import type { Citation } from "./projects";
 
+export const briefLabels={
+  goal:"项目目标",stage:"当前阶段",done:"已完成",next:"下一步",open:"待定事项",
+  constraint:"约束",decision:"决定",change:"近期变化",resource:"重要资料",people:"人物与分工",
+} satisfies Record<BriefSection,string>;
 export type MemoryOptions={
   enabled:boolean;
   preferences:DisplayPreferences;
@@ -8,12 +12,13 @@ export type MemoryOptions={
   extract:boolean;
   background:boolean;
 };
-export type MemorySettings=MemoryOptions & {revision:number;projectPreferences:boolean};
+export type MemorySettings=MemoryOptions & {revision:number;projectPreferences:boolean;projectOverview?:boolean};
 export type Support={citation:Citation;name:string;locator:string;quoteHash:string};
 export type Decision={
   id:string;
   kind:"decision"|"external";
   topic?:string;
+  section?:BriefSection;
   statement:string;
   asOf?:string;
   recordedAt:number;
@@ -28,6 +33,7 @@ export type Decision={
 export type DecisionView=Decision & {stale?:boolean;conflict?:boolean};
 export type Decisions={revision:number;records:DecisionView[]};
 export type DecisionInput={
+  section?:BriefSection;
   statement:string;
   topic?:string;
   asOf?:string;
@@ -44,7 +50,7 @@ export type DecisionOperation=
 export type DecisionRequest={revision:number;request:string;project:string;action:DecisionOperation};
 export interface KnowledgeApi {
   memorySettings(project?:string):Promise<MemorySettings>;
-  saveMemorySettings(revision:number,options:MemoryOptions,project?:string,projectPreferences?:boolean):Promise<void>;
+  saveMemorySettings(revision:number,options:MemoryOptions,project?:string,projectPreferences?:boolean,overview?:boolean):Promise<void>;
   projectDecisions(project:string):Promise<Decisions>;
   updateDecision(request:DecisionRequest):Promise<void>;
 }

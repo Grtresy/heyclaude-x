@@ -10,7 +10,7 @@ import type {Authorization} from "./catalog";
 import {ProjectTurn,composeEvidence,type Extras,type SourceTurn} from "./turn";
 import {sha} from "./paths";
 
-type Store=Pick<Projects,"catalog"|"list"|"read"|"validate"|"search"|"authorize">;
+type Store=Pick<Projects,"outline"|"catalog"|"list"|"read"|"validate"|"search"|"authorize">;
 export type EvidenceResources={
   db:Store;book:Knowledge;bank:()=>PrivateHistory;
   current:()=>boolean;

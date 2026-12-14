@@ -1,7 +1,7 @@
 import {projectLabel} from "../../../../../src/project-label";
 import {isDeepStrictEqual} from "node:util";
 import { randomUUID } from "node:crypto";
-import { validPreferences, type DisplayPreferences } from "../../../../../src/project-context";
+import { BRIEF_SECTIONS, type BriefSection, isBriefSection, validPreferences, type DisplayPreferences } from "../../../../../src/project-context";
 import type {
   Decision, DecisionInput, DecisionRequest, Decisions, DecisionView, MemoryOptions, MemorySettings, Support,
 } from "../../../shared/knowledge";
@@ -19,7 +19,7 @@ import type { Supplement } from "./turn";
 type SourceLibrary=Pick<Projects,"catalog"|"read"|"validate"|"authorize">;
 type RecordRow={project:string;entry:Decision};
 type LibraryData={
-  schema:1;revision:number;options:MemoryOptions;withoutPreferences:string[];
+  schema:1;revision:number;options:MemoryOptions;withoutPreferences:string[];withoutOverview?:string[];
   data:RecordRow[];suppressed:{project:string;digest:string}[];requests:string[];
 };
 const initial:LibraryData={
@@ -40,12 +40,13 @@ export const plain=(s:string,max:number)=>typeof s==="string" && !!s.trim() && [
 const optionsValid=(p:MemoryOptions)=>!!p && [p.enabled,p.history,p.extract,p.background].every(v=>typeof v==="boolean")
   && validPreferences(p.preferences) && Object.keys(p).every(k=>["enabled","history","preferences","extract","background"].includes(k));
 function validate(d:LibraryData) {
-  if(!optionsValid(d.options) || !d.withoutPreferences.every(uuid) || !d.requests.every(digestValid) ||
+  if(!optionsValid(d.options) || !d.withoutPreferences.every(uuid) || d.withoutOverview!==undefined&&!d.withoutOverview.every(uuid) || !d.requests.every(digestValid) ||
       !d.suppressed.every(r=>uuid(r.project)&&digestValid(r.digest)))throw invalid();
   const ids=new Map<string,string>(),replaced=new Set<string>();
   for(const {entry:e,project} of d.data) {
     if(!uuid(project) || !uuid(e.id) || ids.has(e.id) || typeof e.enabled!=="boolean" ||
       !plain(e.statement,500) || e.topic!==undefined && !plain(e.topic,64) || e.asOf!==undefined&&!dayValid(e.asOf) ||
+      e.section!==undefined&&(!isBriefSection(e.section)||e.kind!=="decision") ||
       !["decision","external"].includes(e.kind) || !["proposal","confirmed","superseded"].includes(e.status) ||
       e.historyIncomplete!==undefined && (e.historyIncomplete!==true || !!e.supersedes || e.kind!=="decision" || e.status==="proposal") ||
       e.kind==="external" && (!e.asOf || e.status!=="proposal" || e.support || e.supersedes) ||
@@ -78,7 +79,7 @@ const topicOf=(r:Decision)=>{
   return JSON.stringify([topicKey(r.topic??""),(ids.length?ids:exactKeys(r.topic??"")).sort()]);
 };
 const sameAdoption=(a:Decision,b:Decision)=>a.enabled&&a.status===b.status&&a.kind===b.kind&&
-  a.statement===b.statement&&a.topic===b.topic&&a.asOf===b.asOf&&isDeepStrictEqual(a.support,b.support);
+  (a.section??"decision")===(b.section??"decision")&&a.statement===b.statement&&a.topic===b.topic&&a.asOf===b.asOf&&isDeepStrictEqual(a.support,b.support);
 function conflicts(records:DecisionView[]) {
   const keys=new Map<string,Set<string>>();
   for(const r of records) if(r.enabled && !r.stale && r.status==="confirmed" && r.topic) {
@@ -89,6 +90,21 @@ function conflicts(records:DecisionView[]) {
   }
   return records.map(r=>({...r,conflict:!!(r.enabled&&!r.stale&&r.status==="confirmed"&&r.topic&&(keys.get(topicOf(r))?.size??0)>1)}));
 }
+
+function supplement(d:DecisionView):Supplement {
+  const excerpt=(d.topic?"【"+d.topic+"】":"")+d.statement;
+  return {
+    item:{kind:d.kind,excerpt,asOf:d.asOf,status:d.kind==="decision"?d.status:undefined,
+      conflict:d.conflict||undefined,locator:d.support?.locator,
+      name:d.support?projectLabel(d.support.name.split("/").at(-1)!,80):undefined,version:d.support?.citation.version.slice(0,12)},
+    local:{kind:d.kind,record:d.id,citation:d.support?.citation,locator:d.support?.locator,
+      observedAt:d.confirmedAt??d.recordedAt,digest:sha(excerpt)},
+  };
+}
+
+export type BriefRecord=Supplement & {section:BriefSection;supersedes?:string};
+export type BriefScope=Authorization|{local:string};
+const sectionOf=(d:Decision):BriefSection=>d.section??(d.kind==="external"?"resource":"decision");
 
 export class Knowledge {
   private ledger:Ledger<LibraryData>;
@@ -102,11 +118,12 @@ export class Knowledge {
   settings(project?:string):MemorySettings {
     const d=this.ledger.current;
     if(project!==undefined)this.db.catalog.get(project,true);
-    return {...structuredClone(d.options),revision:d.revision,projectPreferences:!project||!d.withoutPreferences.includes(project)};
+    return {...structuredClone(d.options),revision:d.revision,projectPreferences:!project||!d.withoutPreferences.includes(project),
+      ...(project?{projectOverview:!d.withoutOverview?.includes(project)}:{})};
   }
-  saveSettings(revision:number,options:MemoryOptions,project?:string,preferences?:boolean) {
+  saveSettings(revision:number,options:MemoryOptions,project?:string,preferences?:boolean,overview?:boolean) {
     this.assert(revision);
-    if(!optionsValid(options))throw invalid();
+    if(!optionsValid(options)||overview!==undefined&&(!project||typeof overview!=="boolean"))throw invalid();
     if(project!==undefined) {
       this.db.catalog.get(project,true);
       if(typeof preferences!=="boolean")throw invalid();
@@ -117,6 +134,10 @@ export class Knowledge {
       if(project) {
         d.withoutPreferences=d.withoutPreferences.filter(p=>p!==project);
         if(!preferences)d.withoutPreferences.push(project);
+        if(overview!==undefined) {
+          d.withoutOverview=(d.withoutOverview??[]).filter(p=>p!==project);
+          if(!overview)d.withoutOverview.push(project);
+        }
       }
     },true,local?[local]:undefined);
     this.changed(local??"");
@@ -149,6 +170,7 @@ export class Knowledge {
   remove(project:string) {
     this.ledger.change(d=>{
       d.withoutPreferences=d.withoutPreferences.filter(p=>p!==project);
+      if(d.withoutOverview)d.withoutOverview=d.withoutOverview.filter(p=>p!==project);
       d.data=d.data.filter(row=>row.project!==project);
       d.suppressed=d.suppressed.filter(row=>row.project!==project);
     },true,[project]);
@@ -168,12 +190,12 @@ export class Knowledge {
   }
 
   private async create(project:string,data:DecisionInput):Promise<Decision> {
-    if(!data || !plain(data.statement,500) || !["proposal","confirmed"].includes(data.status) ||
+    if(!data || data.section!==undefined&&(!isBriefSection(data.section)||data.kind==="external") || !plain(data.statement,500) || !["proposal","confirmed"].includes(data.status) ||
         data.supersedes!==undefined && (!uuid(data.supersedes) || data.status!=="confirmed"))throw invalid();
     const now=Date.now();
     return {
       id:randomUUID(),kind:data.kind??"decision",status:data.status,enabled:true,statement:data.statement.trim(),
-      topic:data.topic?.trim()||undefined,asOf:data.asOf||undefined,recordedAt:now,
+      section:data.section,topic:data.topic?.trim()||undefined,asOf:data.asOf||undefined,recordedAt:now,
       confirmedAt:data.status==="confirmed"?now:undefined,supersedes:data.supersedes,
       support:data.citation!==undefined?await this.support(project,data.citation):undefined,
     };
@@ -281,6 +303,50 @@ export class Knowledge {
     return {revision:this.revision,records:conflicts(rows).reverse()};
   }
 
+  /** Only enabled in-scope records participate in selection, conflict detection and ordering. */
+  async overview(scope:BriefScope,recent=false) {
+    const auth="local" in scope?undefined:scope;
+    const project="local" in scope?scope.local:scope.projectId,folder=auth?.folder?.rel;
+    const revision=this.readRevision(project),epoch=this.db.catalog.get(project).epoch;
+    const verify=()=>{
+      if(auth)this.db.authorize(auth);
+      const settings=this.settings(project);
+      if(!settings.enabled||!settings.projectOverview||this.db.catalog.get(project).epoch!==epoch||
+         revision!==this.readRevision(project))throw changed();
+    };
+    verify();
+    const eligible=this.ledger.current.data.filter(r=>r.project===project).map(r=>r.entry)
+      .filter(d=>!folder||d.support?.name.startsWith(folder+"/"));
+    // Retired or disabled source passages must not silently become automatic file suggestions.
+    const hidden=new Set(eligible.filter(d=>!d.enabled||d.status==="superseded").flatMap(d=>d.support?[d.support.quoteHash]:[]));
+    const current=eligible.filter(d=>d.enabled&&d.status!=="superseded");
+    const when=(d:Decision)=>d.confirmedAt??d.recordedAt;
+    const sorted=current.reverse().sort((a,b)=>
+      (!recent&&Number(b.status==="confirmed")-Number(a.status==="confirmed"))||when(b)-when(a));
+    const priority=recent?sorted:BRIEF_SECTIONS.flatMap(key=>sorted.filter(d=>sectionOf(d)===key).slice(0,1));
+    const related=new Set(priority.slice(0,10).map(d=>d.topic&&topicOf(d)).filter(Boolean));
+    const peers=sorted.filter(d=>d.status==="confirmed"&&d.topic&&related.has(topicOf(d)));
+    const candidates=[...new Set([...priority.slice(0,10),...peers,...sorted])];
+    const rows:DecisionView[]=[],dependencies:Citation[]=[];
+    let stale=false;
+    for(const d of candidates.slice(0,20)) {
+      if(d.support) {
+        verify();
+        try {await this.check(project,d.support,folder);}
+        catch {stale=true;continue;}
+        dependencies.push(d.support.citation);
+      }
+      rows.push(d);
+    }
+    verify();
+    const unverified=new Set(candidates.slice(20).filter(d=>d.status==="confirmed"&&d.topic).map(topicOf));
+    const records=conflicts(rows).map((d):BriefRecord=>{
+      if(d.topic&&unverified.has(topicOf(d)))d.conflict=true;
+      return {...supplement(d),section:sectionOf(d),supersedes:d.supersedes};
+    });
+    return {records,dependencies,hidden,verify,changed:stale,partial:stale||candidates.length>20};
+  }
+
   /** A superseded name can locate a current answer, but never grants access to its successor. */
   async select(a:Authorization,question:string):Promise<{
     records:Supplement[];changed:boolean;partial?:boolean;dependencies?:Citation[];
@@ -306,16 +372,7 @@ export class Knowledge {
     verify();
     return {
       changed:stale,partial,dependencies,
-      records:rows.slice(0,3).map(d=>{
-        const excerpt=(d.topic?"【"+d.topic+"】":"")+d.statement;
-        return {
-          item:{kind:d.kind,excerpt,asOf:d.asOf,status:d.kind==="decision"?d.status:undefined,
-            conflict:d.conflict||undefined,locator:d.support?.locator,
-            name:d.support?projectLabel(d.support.name.split("/").at(-1)!,80):undefined,version:d.support?.citation.version.slice(0,12)},
-          local:{kind:d.kind,record:d.id,citation:d.support?.citation,locator:d.support?.locator,
-            observedAt:d.confirmedAt??d.recordedAt,digest:sha(excerpt)},
-        };
-      }),
+      records:rows.slice(0,3).map(supplement),
     };
   }
 }

@@ -9,6 +9,9 @@ export type DisplayPreferences={
   detail?:"brief"|"normal"|"detailed";
   format?:"plain"|"sections"|"bullets";
 };
+export const BRIEF_SECTIONS=["goal","stage","done","next","open","constraint","decision","change","resource","people"] as const;
+export type BriefSection=typeof BRIEF_SECTIONS[number];
+export const isBriefSection=(v:unknown):v is BriefSection=>BRIEF_SECTIONS.some(s=>v===s);
 export type EvidenceKind="file"|"decision"|"user"|"assistant"|"external";
 export type EvidenceItem={
   ref:string;kind:EvidenceKind;excerpt:string;

@@ -2,6 +2,7 @@ import type { Citation, Reading, SearchResult, SourcePage } from "../../../share
 import type { Scope, Safety } from "./paths";
 
 export interface Operations {
+  outline: [{folder?:string},import("./outline").Outline];
   start: [{safety:Safety;scope:Scope},void];
   refresh: [{retry:boolean},void];
   list: [{folder?:string;readable?:string;offset?:number;limit?:number},SourcePage];

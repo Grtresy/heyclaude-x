@@ -2104,9 +2104,9 @@ if (primaryInstance) app.whenReady().then(async () => {
     } finally {pushSessions();}
     if(draftFailed)throw new Error("本次已停止记忆，但草稿的关闭状态未能保存。请先检查磁盘，再核对草稿的记忆选项。");
   });
-  handle("saveMemorySettings",(revision:number,options:MemoryOptions,project?:string,use?:boolean)=>{
+  handle("saveMemorySettings",(revision:number,options:MemoryOptions,project?:string,use?:boolean,overview?:boolean)=>{
     const prev=knowledgeService().settings();
-    knowledgeService().saveSettings(revision,options,project,use);
+    knowledgeService().saveSettings(revision,options,project,use,overview);
     if(!options.enabled)memoryEpoch++;
     if(!options.enabled||!options.history||!options.extract||prev.background&&!options.background)reviews.clear();
   });

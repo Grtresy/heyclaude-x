@@ -27,9 +27,9 @@ export function MemoryPreferences({project}:{project?:string}) {
   async function change(patch:Partial<MemoryOptions>,use?:boolean) {
     if(!s || busy)return;
     pending(true);fail("");
-    const {revision,projectPreferences,...opts}=s;
+    const {revision,projectPreferences,projectOverview,...opts}=s;
     try {
-      await api.saveMemorySettings(revision,{...opts,...patch},project,use??projectPreferences);
+      await api.saveMemorySettings(revision,{...opts,...patch},project,use??projectPreferences,projectOverview);
       set(await api.memorySettings(project));
     } catch(e){fail(reason(e));reset(n=>n+1);}
     finally {pending(false);}

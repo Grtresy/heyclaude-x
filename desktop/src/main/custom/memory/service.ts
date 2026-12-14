@@ -225,6 +225,7 @@ export class Projects {
     this.catalog.setRanking(id,enabled);
     this.changed(id);
   }
+  outline(id:string,folder?:string) {return this.request(id,"outline",{folder});}
   async search(id:string,q:string,limit?:number,folder?:string) {
     const {rerank}=this.catalog.get(id);
     const result=await this.request(id,"search",{q,limit,folder,rerank});
