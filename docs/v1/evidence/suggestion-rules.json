@@ -1,0 +1,40 @@
+{
+  "digest": "57c4a8ffcdd3afeb1bf1cc18fcdd5f27f55075abeb4578e5692f2f05eae0e5a1",
+  "cases": 50,
+  "negative": 20,
+  "methods": {
+    "all": {
+      "hits": 36,
+      "predicted": 122,
+      "expected": 36,
+      "whole": 4,
+      "extra": 86,
+      "missed": 0,
+      "precision": 0.29508196721311475,
+      "coverage": 1,
+      "meetsRetrievalTargets": false
+    },
+    "explicit": {
+      "hits": 0,
+      "predicted": 1,
+      "expected": 36,
+      "whole": 19,
+      "extra": 1,
+      "missed": 36,
+      "precision": 0,
+      "coverage": 0,
+      "meetsRetrievalTargets": false
+    },
+    "local": {
+      "hits": 24,
+      "predicted": 36,
+      "expected": 36,
+      "whole": 27,
+      "extra": 12,
+      "missed": 12,
+      "precision": 0.6666666666666666,
+      "coverage": 0.6666666666666666,
+      "meetsRetrievalTargets": false
+    }
+  }
+}
