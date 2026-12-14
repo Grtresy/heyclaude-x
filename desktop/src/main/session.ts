@@ -1010,10 +1010,15 @@ export class LiveSession {
       if(this.events.length&&job){job.end();job=undefined;payload=undefined;}
       // Even an already displayed peer event travels with the next message.
       if(append||this.events.length)delete item.memorySource;
-      const withImages=images.length && this.serverCaps.userImages;
-      const check={type:"user_message",id,text,plan:this.mode==="plan",...(withImages?{content:images}:{}),...payload};
-      // Leave room for session notices or compatibility notes. Never reduce user text to fit context.
-      if(payload && Buffer.byteLength(JSON.stringify(check))>WEBSOCKET_MAX_PAYLOAD_BYTES-64*1024){
+      const sendImages = images.length > 0 && this.serverCaps.userImages === true;
+      const unsent = images.length > 0 && !sendImages;
+      const prefix = this.notes.length ? `[${this.notes.join("；")}]\n\n` : "";
+      const note = unsent ? `${text ? "\n\n" : ""}(The user attached ${images.length} image(s), but this server cannot receive images, so they were not sent.)` : "";
+      const baseMessage:UserMessage={type:"user_message",id,text:prefix+text+note,plan:this.mode==="plan",...(sendImages?{content:images}:{})};
+      // An exact size check must precede any irreversible draft, event or receipt change.
+      const room=WEBSOCKET_MAX_PAYLOAD_BYTES-Buffer.byteLength(JSON.stringify(baseMessage));
+      if(room<0)throw new Error("消息太大，发不出去：请少带几张图片或缩短文字");
+      if(payload && Buffer.byteLength(JSON.stringify(payload))>room-64*1024){
         reason="消息较大，已保留正文和图片，本轮未附资料。";
         payload=undefined;
       }
@@ -1022,13 +1027,10 @@ export class LiveSession {
       if(reason)item.memoryReceipt={id,phase:"limited",reason,refs:[],calls:0,bytes:0};
       options.dispatch?.commit();
       if (append) this.replyInChat();
-      const sendImages = images.length > 0 && this.serverCaps.userImages === true;
-      const unsent = images.length > 0 && !sendImages;
       if (unsent) item.imagesUnsent = true;
       if (this.serverMessageIds) item.delivery = "sending";
       display();
       if (unsent) this.push({ kind: "notice", id: randomUUID(), message: `图片没有发送：这个服务器不支持随消息发送图片，只发送了文字。升级服务器后才能发送图片。` });
-      const prefix = this.notes.length ? `[${this.notes.join("；")}]\n\n` : "";
       this.notes = [];
       this.assistantId = null;
       this.peerTurns = 0;
@@ -1038,11 +1040,9 @@ export class LiveSession {
       if (!append) {
         this.interrupted = false;
         // Events that piled up travel with the message, kept apart from what the user typed.
-        events = this.takeEvents();
+        events = this.takeEvents(false,room);
       } else if (this.interrupted) this.afterInterrupt.add(id);
-      const note = unsent ? `${text ? "\n\n" : ""}(The user attached ${images.length} image(s), but this server cannot receive images, so they were not sent.)` : "";
-      const message: UserMessage = { type: "user_message", id, ...payload,text: prefix + text + note, events: events.length ? eventsForServer(events) : undefined, plan: this.mode === "plan",
-        ...(sendImages ? { content: images } : {}) };
+      const message: UserMessage = { ...baseMessage,...payload,events: events.length ? eventsForServer(events) : undefined };
       if (this.serverMessageIds) {
         const {contextV1,projectReadGrant,...base}=message;
         this.sentMessages.set(id,base);
@@ -1055,6 +1055,10 @@ export class LiveSession {
       this.memoryChannel.finish();
       let job:EvidenceJob|undefined;
       if(item.memorySource && !append && !this.events.length && !options.continued && !this.notes.length) {
+        if(this.memoryChannel.enabled&&Buffer.byteLength(text)>16*1024) {
+          transmit(undefined,undefined,"消息较长，本轮未附资料。");
+          return;
+        }
         try {
           job=this.memoryChannel.begin(this.meta,id,text,()=>this.connected && this.status!=="closed");
         } catch {
@@ -1577,9 +1581,14 @@ export class LiveSession {
   }
 
   /** The next batch of queued events (in order); `skipPeers` leaves messages from other conversations queued. */
-  private takeEvents(skipPeers = false): ClientEvent[] {
+  private takeEvents(skipPeers = false,room=WEBSOCKET_MAX_PAYLOAD_BYTES): ClientEvent[] {
     const out: ClientEvent[] = [], keep: ClientEvent[] = [];
-    for (const e of this.events) (out.length < MAX_EVENTS_PER_MESSAGE && !(skipPeers && e.source === "session") ? out : keep).push(e);
+    let remaining=room-Buffer.byteLength(',"events":[]');
+    for (const e of this.events) {
+      if(out.length>=MAX_EVENTS_PER_MESSAGE || remaining<0 || skipPeers&&e.source==="session"){keep.push(e);continue;}
+      remaining-=Buffer.byteLength(JSON.stringify(eventsForServer([e])[0]))+(out.length?1:0);
+      (remaining>=0?out:keep).push(e);
+    }
     this.events = keep;
     for (const e of out) if (!this.shownEvents.has(e)) this.push({ kind: "event", id: randomUUID(), source: e.source, text: e.text });
     return out;
