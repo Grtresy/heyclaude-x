@@ -269,7 +269,18 @@ export type ChatItem =
 /** `images`: pasted or dropped on the start page, sent with the first message (checked again by the main process). */
 export interface FirstMessage { text: string; mode: Mode; model: string; effort: EffortLevel | null; images?: Uint8Array[] }
 /** Where dropped files are resolved and copied: a session's workspace, or on the start page the folder chosen there. */
-export type FilesTarget = string | { workspace: string };
+export type Surface = "chat" | "code";
+export interface ConversationScope {
+  surface?: Surface; // missing on legacy Code records
+  conversationKey?: string;
+  workspaceId?: string;
+  projectId?: string;
+  memoryOff?: boolean;
+}
+export interface ChatTarget { draftId: string; connectionId: string }
+export interface ChatDraft extends ChatTarget { imports: string[]; projectId?: string }
+export interface RetainedWorkspace { id: string; updatedAt: number; imports: number; state: "unused" | "unavailable" | "unregistered" }
+export type FilesTarget = string | { workspace: string } | ChatTarget;
 
 export interface SessionAux {
   /** Plugins: official keep warm (shared/plugins.ts). */
@@ -343,7 +354,7 @@ export interface PeerApproval {
   text: string;
 }
 
-export interface SessionMeta {
+export interface SessionMeta extends ConversationScope {
   startedBy?: { id: string; title: string };
   connectionId?: string;
   connectionName?: string; // retained for history when the profile is removed
@@ -473,7 +484,7 @@ export interface TaskRecord {
   key?: string; tail?: string; previous?: boolean; unknown?: boolean;
 }
 
-export interface StartRestore { key: string; workspace: string; text: string; images: Uint8Array[]; error: string }
+export interface StartRestore { chat?: ChatTarget; key: string; workspace: string; text: string; images: Uint8Array[]; error: string }
 
 /** A file shown through the private preview protocol (main/file-preview.ts). */
 export interface FilePreview { kind: "image" | "pdf" | "html"; url: string; mime: string; path: string; size: number }

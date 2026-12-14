@@ -6,7 +6,7 @@
 
 **第一版要解决的问题**　用户在一个项目里做了多轮讨论，把决定写入文件。几天后在同一项目新开 Chat，即使不记得文件名，换个说法提问，也能找到当时的依据，分清提议和决定。缺少依据时，用户能看出哪些地方还没查到。
 
-[使用体验与界面](experience.md) · [实现与通信](architecture.md) · [项目记忆](memory.md) · [验收计划](acceptance.md) · [研究与实验](research.md)
+[分批实施与验证](development.md) · [使用体验与界面](experience.md) · [实现与通信](architecture.md) · [项目记忆](memory.md) · [验收计划](acceptance.md) · [研究与实验](research.md)
 
 ## 先看一个完整场景
 

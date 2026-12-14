@@ -5,6 +5,8 @@ import path from "node:path";
 
 export interface WorkspaceSafetyOptions {
   userData?: string;
+  /** Desktop-only siblings of userData. Only registered Chat allocations may open a child. */
+  managedRoots?: readonly string[];
   home?: string;
   allowBroadWorkspace?: boolean;
   allowHint?: string;
@@ -97,6 +99,11 @@ export type WorkspaceProblem = { kind: "broad" | "protected"; reason: string };
 export function workspaceProblems(root: string, options: WorkspaceSafetyOptions = {}): WorkspaceProblem[] {
   const home = options.home ?? os.homedir();
   const problems: WorkspaceProblem[] = [];
+  for (const dir of options.managedRoots ?? []) {
+    if (isPathWithin(root, dir) || isPathWithin(dir, root)) {
+      problems.push({ kind: "protected", reason: "与 Chat 独立目录重叠，请改选其他项目" });
+    }
+  }
   if (isPathWithin(home, root) || canonicalPath(root) === path.parse(canonicalPath(root)).root) {
     problems.push({ kind: "broad", reason: "是家目录或包含家目录的上级目录，范围过宽，可能暴露个人文件和凭据" });
   }

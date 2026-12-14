@@ -5,5 +5,5 @@ node --import tsx --test --test-reporter=spec \
   test/workspace-safety.test.ts test/server-resume.test.ts test/server-fork.test.ts
 cd desktop
 node --import tsx --import ./test/fixtures/host-path.mjs --test --test-reporter=spec \
-  test/attach-files.test.ts test/workspace-import.test.ts test/document-preview.test.ts \
+  test/chat-workspaces.test.ts test/attach-files.test.ts test/workspace-import.test.ts test/document-preview.test.ts \
   test/drafts.test.ts test/session-connection.test.ts test/scheduler.test.ts test/preview-session.test.ts

@@ -1,0 +1,150 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { tmpdir } from "node:os";
+import { ChatWorkspaces, assertExternalSource, managedRoots, type ChatLaunch } from "../src/main/custom/chat-workspaces";
+import { Workspace } from "../../src/client/tools";
+import { assertWorkspaceAllowed, canonicalPath } from "../../src/client/workspace-safety";
+import { importIntoWorkspace } from "../src/main/workspace-import";
+import { WorkspaceFiles } from "../src/main/workspace-files";
+
+function setup(t: TestContext) {
+  const base = canonicalPath(mkdtempSync(path.join(tmpdir(), "hc-chat-")));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const data = path.join(base, "profile");
+  const roots = managedRoots(data);
+  let endpoint = "first";
+  const open = (owner = "s") => new ChatWorkspaces(owner, path.join(data, owner, "registry.json"), roots[1], data, () => endpoint);
+  return { base, data, roots, open, registry: open(), change: () => { endpoint = "other"; } };
+}
+async function started(registry: ChatWorkspaces, id = registry.prepare().draftId) {
+  let launch!: ChatLaunch;
+  await registry.launch(id, randomUUID(), async req => { launch = req; req.seal(); });
+  return launch;
+}
+
+test("Chat is lazy, keeps draft and unique imports across restart, never reuses Code or another chat", async t => {
+  const { registry, open, base, roots, data } = setup(t);
+  const draft = registry.prepare();
+  assert.deepEqual(registry.prepare(), draft);
+  assert(!existsSync(roots[1]));
+  const original = path.join(base, "notes.csv");
+  writeFileSync(original, "a,b");
+  const copy = (dir: string) => importIntoWorkspace([original], new WorkspaceFiles(new Workspace(dir)).importTarget(), { userData: data });
+  assert.deepEqual(await registry.attach(draft.draftId, copy), ["notes.csv"]);
+  assert.deepEqual(await registry.attach(draft.draftId, copy), ["notes 2.csv"]);
+  const dir = registry.existing(draft.draftId)!;
+  const next = open();
+  assert.deepEqual(next.prepare().imports, ["notes.csv", "notes 2.csv"]);
+  assert.equal(next.existing(draft.draftId), dir);
+  const first = await started(next);
+  const second = await started(next);
+  assert.notEqual(first.workspace, second.workspace);
+  assert.equal(first.workspace, dir);
+  const a = new Workspace(first.workspace);
+  const b = new Workspace(second.workspace);
+  writeFileSync(a.assertWritablePath("report.txt"), "first");
+  writeFileSync(b.assertWritablePath("report.txt"), "second");
+  assert.equal(readFileSync(a.resolve("report.txt"), "utf8"), "first");
+  assert.throws(() => a.resolve(b.resolve("report.txt")));
+  assert.throws(() => a.resolve(original));
+  assert.equal(readFileSync(original, "utf8"), "a,b");
+  open().validate(dir, first.scope);
+  assert.throws(() => open("s2").validate(dir, first.scope));
+  assert.throws(() => next.validate(second.workspace, first.scope));
+  await Promise.all([a.close(), b.close()]);
+});
+
+test("a failed launch can retry once, duplicate request shares the launch and a sealed send is never replayed", async t => {
+  const { registry, open, change } = setup(t);
+  const id = registry.prepare().draftId;
+  const request = randomUUID();
+  let calls = 0;
+  const fail = registry.launch(id, request, async () => { calls++; throw new Error("offline"); });
+  assert.equal(registry.launch(id, request, async () => {}), fail);
+  await assert.rejects(registry.launch(id, randomUUID(), async () => {}), /重复/);
+  await assert.rejects(fail, /offline/);
+  assert.equal(calls, 1);
+  const dir = registry.existing(id)!;
+  const next = open();
+  await assert.rejects(next.launch(id, randomUUID(), async r => {
+    assert.equal(r.workspace, dir);
+    next.validate(dir, r.scope);
+    r.seal();
+    assert.throws(r.seal);
+    throw new Error("delivery unknown");
+  }), /delivery unknown/);
+  const reopened = open();
+  await assert.rejects(reopened.launch(id, request, async () => { calls++; }), /草稿/);
+  assert.equal(calls, 1);
+  const scoped = await started(reopened);
+  change();
+  assert.throws(() => reopened.validate(scoped.workspace, scoped.scope));
+});
+
+test("import and launch are mutually exclusive and project drafts are distinct", async t => {
+  const { registry } = setup(t);
+  const id = registry.prepare().draftId;
+  const project = randomUUID();
+  assert.notEqual(id, registry.prepare(project).draftId);
+  const copy = registry.attach(id, async () => {
+    await assert.rejects(registry.launch(id, randomUUID(), async () => {}));
+    assert.throws(() => registry.discard(id));
+    throw new Error("cancel");
+  });
+  await assert.rejects(copy, /cancel/);
+  assert.deepEqual(registry.info(id).imports, []);
+  registry.discard(id);
+  assert.notEqual(registry.prepare().draftId, id);
+  assert.equal(registry.retained(() => [])[0].state, "unused");
+});
+
+test("both roots, aliases, parents and children are protected, missing or replaced directories fail closed", async t => {
+  const { base, registry, roots } = setup(t);
+  const chat = await started(registry);
+  const alias = path.join(base, "link");
+  symlinkSync(roots[1], alias, "junction");
+  for (const dir of [base, ...roots, alias, chat.workspace, path.join(roots[0], "child")]) {
+    assert.throws(() => assertWorkspaceAllowed(dir, { allowBroadWorkspace: true, managedRoots: roots }));
+    assert.throws(() => assertExternalSource(dir, roots));
+  }
+  renameSync(chat.workspace, chat.workspace + "-moved");
+  assert.throws(() => registry.validate(chat.workspace, chat.scope));
+  mkdirSync(chat.workspace, { mode: 0o700 });
+  assert.throws(() => registry.validate(chat.workspace, chat.scope));
+  assert.equal(registry.retained(() => [])[0].state, "unavailable");
+  await assert.rejects(registry.trash(chat.scope.workspaceId!, () => [], async () => assert.fail()), /不能清理/);
+});
+
+test("reject linked managed root, and never take ownership of its target", async t => {
+  const { base, registry, roots } = setup(t);
+  const other = path.join(base, "other");
+  mkdirSync(other, { mode: 0o700 });
+  symlinkSync(other, roots[1], "junction");
+  await assert.rejects(started(registry), /独立目录/);
+});
+
+test("fork references, unknown directories, failures and successful move to trash", async t => {
+  const { registry } = setup(t);
+  const chat = await started(registry);
+  const id = chat.scope.workspaceId!;
+  const refs = [chat.workspace, chat.workspace];
+  const extra = randomUUID();
+  mkdirSync(path.join(path.dirname(chat.workspace), extra));
+  refs.pop();
+  assert.equal(registry.retained(() => refs).length, 1);
+  assert.equal(registry.retained(() => refs)[0].state, "unregistered");
+  await assert.rejects(registry.trash(id, () => refs, async () => assert.fail()), /不能清理/);
+  await assert.rejects(registry.trash(extra, () => [], async () => assert.fail()), /不能清理/);
+  refs.pop();
+  await assert.rejects(registry.trash(id, () => refs, async () => { throw new Error("failed"); }), /failed/);
+  assert.equal(registry.unused(id, () => refs), chat.workspace);
+  await registry.trash(id, () => refs, async dir => {
+    assert.throws(() => registry.validate(dir, chat.scope));
+    renameSync(dir, dir + ".trash");
+  });
+  assert.throws(() => registry.validate(chat.workspace, chat.scope));
+  assert(!existsSync(chat.workspace));
+});
