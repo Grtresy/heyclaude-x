@@ -150,13 +150,17 @@ export class ProjectTurn {
   }
   async revalidate(){await this.verify([...this.refs.values()]);}
   private file(source:Source,part:Passage,excerptOnly:boolean,question=""):Prepared|undefined {
-    const name=baseName(source),ref=this.ref(),locator=part.locator;
-    if(!source.version || !part.text.trim() || unsafeText([name,locator,part.text].join("\n")))return;
+    const name=baseName(source),ref=this.ref(),title=part.heading?.replace(/\s+/g," ").trim()??"";
+    if(!source.version || !part.text.trim() || unsafeText([name,part.locator,title,part.text].join("\n")))return;
     const keys=exactKeys(question);
-    const heading=exactKeys(part.heading??"").filter(k=>keys.includes(k)).join(", ");
-    const place=heading&&!exactAllowed(question,part.text)?locator+" · 标题 "+heading:locator;
-    if(place.length>192)return;
-    let item:EvidenceItem={ref,name,locator:place,version:source.version.slice(0,12),kind:"file",excerpt:part.text,
+    let heading=projectLabel(title,76);
+    if(keys.length&&!exactAllowed(question,part.text)&&!exactAllowed(question,heading)) {
+      const ids=exactKeys(title).filter(k=>keys.includes(k));
+      if(ids.length)heading=ids.join(", ");
+    }
+    const locator=heading?part.locator+" · "+heading:part.locator;
+    if(locator.length>192||unsafeText(locator))return;
+    let item:EvidenceItem={ref,name,locator,version:source.version.slice(0,12),kind:"file",excerpt:part.text,
       ...(part.limited||source.state==="partial"?{limited:true}:{})};
     if(excerptOnly) {
       const result=cut(item,MAX_EVIDENCE,question);

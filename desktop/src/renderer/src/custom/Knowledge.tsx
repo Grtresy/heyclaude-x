@@ -70,7 +70,7 @@ export function MemoryPreferences({project}:{project?:string}) {
   </div>;
 }
 
-export type DecisionDraft=DecisionInput&{basis?:string};
+export type DecisionDraft=DecisionInput&{basis?:string;checkedRevision?:number};
 export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
   p:Project;draft?:DecisionDraft;edit:(draft?:DecisionDraft)=>void;view:(c:Citation)=>void;
   act:(action:()=>Promise<unknown>)=>Promise<void>;busy:boolean;tick:number;focus?:string;
@@ -90,26 +90,30 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
   const ready=p.enabled&&!p.unavailable;
   const items=value?.records??[];
   const order=focus?[...items].sort((a,b)=>Number(b.id===focus)-Number(a.id===focus)):items;
-  const mutate=(action:DecisionOperation)=>{
+  const mutate=(action:DecisionOperation,checkedRevision?:number)=>{
     if(!value||busy)return;
     void act(async()=>{
       try {
-        await api.updateDecision({project:p.id,revision:value.revision,request:crypto.randomUUID(),action});
+        await api.updateDecision({project:p.id,revision:checkedRevision??value.revision,request:crypto.randomUUID(),action});
         deleting(undefined);alsoExclude(false);edit(undefined);search("");
       } finally {refresh(n=>n+1);}
     });
   };
   const replaces=items.find(r=>r.id===draft?.supersedes);
   const external=draft?.kind==="external";
+  const expired=draft?.checkedRevision!==undefined&&value&&draft.checkedRevision!==value.revision;
   if(draft)return <form className="decision-form" onSubmit={e=>{
     e.preventDefault();
-    const {basis,...data}=draft;
-    mutate({op:"add",data});
+    const {basis,checkedRevision,...data}=draft;
+    mutate({op:"add",data},checkedRevision);
   }}>
     <h3>{external?"登记外部资料指引":replaces?"更正并替代决定":draft.citation?"从原文保存决定":"添加项目声明"}</h3>
     <p>「{p.name}」的获准连接可以使用以下文字。{draft.citation?"原文变化时会暂停引用。":"原对话和私有链接不会随声明共享。"}</p>
     {replaces&&<p className="replaces">将替代　{replaces.statement}</p>}
-    {draft.basis&&<p className="replaces">{draft.basis}</p>}
+    {expired?<p role="alert">记录已变化。请取消后重新核对依据，或保留文字作为未绑定的提议。
+      <button type="button" className="link" disabled={busy} onClick={()=>edit({statement:draft.statement,
+        topic:draft.topic,asOf:draft.asOf,status:"proposal",basis:"未绑定原文，请重新核实。"})}>改为提议</button>
+    </p>:draft.basis&&<p className="replaces">{draft.basis}</p>}
     <label>主题 <input data-testid="decision-topic" value={draft.topic??""} placeholder="例如　第三站住宿" maxLength={64} onChange={e=>edit({...draft,topic:e.target.value})}/></label>
     <label>{external?"资料位置与核验范围":"保存到项目的内容"}
       <textarea autoFocus value={draft.statement} rows={4} data-testid="decision-text" required onChange={e=>edit({...draft,statement:e.target.value})}/>
@@ -123,7 +127,7 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
     {external&&<p>只用于提醒核验。应用不会访问外部台账，也无法确认实时进展。</p>}
     {error&&<p role="alert">{error}</p>}
     <div className="library-buttons"><button className="secondary" type="button" disabled={busy} onClick={()=>edit(undefined)}>取消</button>
-      <button className="primary" data-testid="save-decision" disabled={busy||!ready||!value||!draft.statement.trim()||[...draft.statement].length>500}>
+      <button className="primary" data-testid="save-decision" disabled={busy||!!expired||!ready||!value||!draft.statement.trim()||[...draft.statement].length>500}>
         {draft.supersedes?"确认替代":external?"保存指引":draft.status==="confirmed"?"确认并保存到项目":"保存提议"}
       </button></div>
   </form>;

@@ -92,21 +92,60 @@ function ReferenceNotes({rows,used,show,expand}:{rows:LocalEvidence[];used:strin
   </div>;
 }
 
+// Receipts describe the send, not the current file or the current decision.
+export async function verifiedBasis(api:Pick<typeof window.heyclaude,"projectDecisions"|"projectRead">,
+  project:string,row:LocalEvidence) {
+  if(row.limited||row.conflict||row.catalogue||row.history||
+      row.kind!=="file"&&(row.kind!=="decision"||row.status!=="confirmed"||!row.record))return;
+  const citation=row.citation;
+  if(!citation&&row.kind==="file"||citation?.through!==undefined&&citation.through!==citation.part)return;
+  try {
+    const {revision,records}=await api.projectDecisions(project);
+    if(row.kind==="decision") {
+      const record=records.find(d=>d.id===row.record);
+      if(!record?.enabled||record.conflict||record.stale||record.kind!=="decision"||record.status!=="confirmed")return;
+      const c=record.support?.citation;
+      if(c?.id!==citation?.id||c?.version!==citation?.version||c?.part!==citation?.part)return;
+    }
+    if(citation) {
+      const {source,passages}=await api.projectRead(project,citation,1);
+      if(source.id!==citation.id||source.version!==citation.version||passages[0]?.part!==citation.part)return;
+      if(records.some(d=>{
+        const c=d.support?.citation;
+        return c?.id===citation.id&&c.part===citation.part&&c.version===citation.version&&
+          (!d.enabled||d.stale||d.conflict||d.status==="superseded");
+      }))return;
+    }
+    return {checkedRevision:revision,citation};
+  } catch {return;}
+}
+
 function Receipt({receipt,answer,project,open,used,missing,statement:cleaned,valid,counts,show}:Properties&Summary&Sources) {
   const [expanded,expand]=useState(false);
+  const [checking,check]=useState(false);
+  const request=useRef(0);
+  useEffect(()=>{check(false);return ()=>{request.current++;};},[project,receipt.id,answer]);
   const rows=[...valid.values()];
   const order=[...used.map(key=>valid.get(key)!),...rows.filter(r=>!used.includes(r.ref))];
   const records=new Set(used.flatMap(id=>valid.get(id)?.record??[]));
   const active=records.size===1?[...records][0]:undefined;
-  const caution=!!(missing||!used.length||receipt.changed||rows.some(r=>r.conflict||r.kind==="external"||r.status==="superseded")||
-    used.every(id=>{const row=valid.get(id);return row?.status==="proposal"||row?.kind==="assistant";}));
+  const one=used.length===1?valid.get(used[0]):undefined;
+  const caution=missing||!one||one.limited||receipt.changed||
+    !(one.kind==="file"||one.kind==="decision"&&one.status==="confirmed")||
+    rows.some(r=>r.conflict||r.kind==="external"||r.status==="superseded");
   const details=receipt.coverage==="partial"||receipt.changed||receipt.calls>0||receipt.preferences;
   if(!rows.length&&!details&&!missing)return <span className="evidence-empty">未找到可用依据</span>;
-  const draft=()=>{
+  const draft=async()=>{
+    if(!project||checking)return;
     const statement=(cleaned??answer).trim();
-    if(!project)return;
-    open({project,tab:"decisions",draft:{statement,status:caution?"proposal":"confirmed",
-      basis:(caution?"这份回答需要核实，先按提议填写。":"由本轮回答预填。")+"请核对、精简后再保存。要绑定原件，请从项目资料打开原文并确认采用。"}});
+    const id=++request.current;
+    check(true);
+    const verified=!caution&&one?await verifiedBasis(window.heyclaude,project,one):undefined;
+    if(request.current!==id)return;
+    check(false);
+    open({project,tab:"decisions",draft:{statement,...verified,status:verified?"confirmed":"proposal",
+      basis:verified?(verified.citation?"已核对来源版本，将绑定原文。":"已核对此决定仍有效。")+"请核对回答的措辞后再保存。":
+        "依据需要重新核实，先按提议填写。未绑定原文。若要绑定，请从项目资料打开原文并确认采用。"}});
   };
   return <div className="evidence" data-testid="evidence" aria-label="本轮资料">
     <ReferenceNotes rows={rows} used={used} show={show} expand={()=>expand(true)}/>
@@ -117,7 +156,7 @@ function Receipt({receipt,answer,project,open,used,missing,statement:cleaned,val
         <Icon name={expanded?"down":"right"} size={13}/>
       </button>
       {!!project&&!!rows.length&&<>
-        <button data-testid="adopt-answer" onClick={draft}>{caution?"核对并记录":"确认采用"}</button>
+        <button data-testid="adopt-answer" disabled={checking} onClick={()=>void draft()}>{checking?"正在核对…":caution?"核对并记录":"确认采用"}</button>
         <button data-testid="correct-answer" onClick={()=>open({project,tab:"decisions",decision:active})}>纠正</button></>}
       {!!missing&&<span className="evidence-alert">找不到对应依据{missing>1?" × "+missing:""}</span>}
     </div>

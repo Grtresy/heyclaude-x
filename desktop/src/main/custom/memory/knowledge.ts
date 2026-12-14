@@ -73,7 +73,10 @@ export function relevance(query:string,body:string) {
   return score;
 }
 
-const topicOf=(r:Decision)=>JSON.stringify([topicKey(r.topic??""),exactKeys(r.statement).sort()]);
+const topicOf=(r:Decision)=>{
+  const ids=exactKeys(r.statement);
+  return JSON.stringify([topicKey(r.topic??""),(ids.length?ids:exactKeys(r.topic??"")).sort()]);
+};
 const sameAdoption=(a:Decision,b:Decision)=>a.enabled&&a.status===b.status&&a.kind===b.kind&&
   a.statement===b.statement&&a.topic===b.topic&&a.asOf===b.asOf&&isDeepStrictEqual(a.support,b.support);
 function conflicts(records:DecisionView[]) {

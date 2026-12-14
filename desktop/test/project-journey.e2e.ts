@@ -257,6 +257,21 @@ try{
     await t("citation").first().click();
     await t("source-passage").getByText(line,{exact:true}).waitFor();
     await t("close-projects").click();
+    const toggle=(enabled:boolean)=>lab.page.evaluate(async({p,enabled})=>{
+      const api=window.heyclaude;
+      const {records,revision}=await api.projectDecisions(p);
+      await api.updateDecision({project:p,revision,request:crypto.randomUUID(),
+        action:{op:"toggle",id:records[0].id,enabled}});
+    },{p:project,enabled});
+    for(const enabled of [true,false]){
+      if(!enabled)await toggle(false);
+      await t("adopt-answer").click();
+      assert.equal(await t("decision-state").inputValue({timeout:5000}),enabled?"confirmed":"proposal");
+      await lab.page.getByRole("button",{name:"取消",exact:true}).click();
+      await t("close-projects").click();
+    }
+    await toggle(true);
+    console.log("PASS an old receipt no longer defaults to confirmed after disabling its decision");
   }else await lab.shot("journey-confirmed");
   console.log("PASS confirmed decision returns to the matching second Word paragraph");
 

@@ -272,7 +272,16 @@ test("distinct heading contexts survive, and hitting the query ceiling is disclo
   file("超长台账.md","H-22 仍在讨论\n\n".repeat(1026)+"H-22 已定稿");
   await index.scan();
   const turn=begin();
-  assert.equal((await turn.prepare("H-33")).items.length,2);
+  const initial=await turn.prepare("H-33");
+  const sections=(items:{locator?:string}[])=>{
+    assert.equal(items.length,2);
+    for(const group of ["甲组","乙组"])assert(items.some(i=>i.locator?.includes(group)),group);
+    assert(items.every(i=>i.locator?.includes("行")));
+  };
+  sections(initial.items);
+  sections([...turn.refs.values()]);
+  const follow=await turn.call(turn.grant,"follow","project_search",{query:"H-33"});
+  sections(JSON.parse(follow.text).items);
   const result=JSON.parse((await turn.call(turn.grant,"cap","project_search",{query:"H-22"})).text);
   assert.equal(result.coverage,"partial");
   assert(result.limit);
