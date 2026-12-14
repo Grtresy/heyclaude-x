@@ -412,3 +412,31 @@ test("B4.3 a new scoped file refreshes a previously empty handoff, unrelated edi
   await index.scan();
   assert((await ask())?.items.some(r=>r.excerpt.includes("授权材料")));
 });
+
+test("B4.4 status of a pending action survives targeted retrieval without overview or new server features",async t=>{
+  const {begin,index,book,project,addRecord,open,full}=active(t);
+  await index.scan();
+  await addRecord({status:"confirmed",topic:"外宣",statement:"发布照片",section:"open"});
+  await addRecord({status:"confirmed",topic:"外宣",statement:"阿榆负责",section:"people",aliases:["art lead"]});
+  await addRecord({status:"confirmed",topic:"外宣",statement:"交付图册",section:"done"});
+  assert(!(await book.list(project)).records.some(r=>r.conflict));
+  assert(JSON.stringify((await book.select(full,"part leadership and art lead")).records).includes("阿榆"));
+  for(const job of [begin("可以发布照片吗？",{},open(),false)!,begin("可以发布照片吗？",{surface:"code"},open())!]){
+    const c=(await job.prepare())!.contextV1;
+    assert(!c.overview);
+    const result=c.items.find(r=>r.excerpt.includes("发布照片"))!;
+    assert.match(result.excerpt,/待定.*未获批准/);
+    assert.equal(job.receipt("sent").refs.find(r=>r.ref===result.ref)?.section,"open");
+  }
+});
+
+test("B4.4 long exact identifiers take priority over dividing the context budget equally",async t=>{
+  const {file,index,addRecord,begin}=active(t);
+  const code="ZB-208-"+"x".repeat(205);
+  for(let n=0;n<6;n++)file("实".repeat(77)+n+".md","# "+"合同".repeat(38)+"\n\n"+"注".repeat(100)+" "+code+" 这是重要编号。"+"再".repeat(25));
+  await index.scan();
+  for(let n=0;n<3;n++)await addRecord({status:"confirmed",section:"resource",statement:"确".repeat(n===2?40:496)+n});
+  const c=(await begin(code)!.prepare())!.contextV1;
+  assert(validContext(c)&&size(c)<=8192&&c.overview&&size(c.overview)>3000);
+  assert(c.items.filter(r=>r.excerpt.includes(code)).length>=2);
+});

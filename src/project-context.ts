@@ -43,6 +43,11 @@ const object=(x:unknown,keys:string[]):x is Record<string,unknown>=>
 const optional=(s:unknown,options:string[])=>s===undefined||typeof s==="string"&&options.includes(s);
 const validString=(s:unknown,n:number):s is string=>typeof s==="string" && s.length<=n && !!s.trim() &&
   !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufffd]|\p{Surrogate}/u.test(s);
+const validDay=(s:unknown)=>{
+  if(typeof s!=="string"||!/^\d{4}-\d\d-\d\d$/.test(s))return false;
+  const t=Date.parse(s);
+  return Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===s;
+};
 const fits=(value:unknown,limit:number)=>new TextEncoder().encode(JSON.stringify(value)).byteLength<=limit;
 export function validPreferences(v:unknown):v is DisplayPreferences {
   return object(v,["language","detail","format"]) && optional(v.language,["zh-CN","en","auto"]) &&
@@ -55,7 +60,7 @@ function evidence(i:unknown,refs:Set<string>):i is EvidenceItem {
       i.name!==undefined && (!validString(i.name,160) || /[\\/\r\n]/.test(i.name)) ||
       i.locator!==undefined && !validString(i.locator,192) ||
       i.version!==undefined && (typeof i.version!=="string" || !/^[a-f0-9]{8,64}$/.test(i.version)) ||
-      i.asOf!==undefined && (typeof i.asOf!=="string" || !/^\d{4}-\d\d-\d\d$/.test(i.asOf)) ||
+      i.asOf!==undefined&&!validDay(i.asOf) ||
       i.limited!==undefined && typeof i.limited!=="boolean" ||
       i.previous!==undefined&&(!refValid(i.previous)||i.previous===i.ref) ||
       i.conflict!==undefined && typeof i.conflict!=="boolean" ||
@@ -69,7 +74,7 @@ function validBriefItems(rows:unknown,view:BriefView,refs:Set<string>):rows is B
     if(!row||typeof row!=="object"||Array.isArray(row))return false;
     const {section,recordedOn,replaces,...item}=row;
     if(!evidence(item,refs)||item.previous!==undefined||!fits(row,MAX_EVIDENCE))return false;
-    if(recordedOn!==undefined&&(typeof recordedOn!=="string"||!/^\d{4}-\d\d-\d\d$/.test(recordedOn)))return false;
+    if(recordedOn!==undefined&&!validDay(recordedOn))return false;
     if(view==="history") {
       if(section!=="history"||!["user","assistant"].includes(item.kind)||!item.asOf||recordedOn!==undefined||replaces!==undefined)return false;
     } else {
@@ -83,7 +88,18 @@ function validBriefItems(rows:unknown,view:BriefView,refs:Set<string>):rows is B
     }
     refs.add(item.ref);
   }
-  return rows.every(row=>row.replaces===undefined||rows.some(x=>x.ref===row.replaces&&x.status==="superseded"));
+  const parents=new Map<string,string>(),retired=new Set<string>();
+  for(const row of rows)if(row.replaces!==undefined) {
+    if(retired.has(row.replaces)||!rows.some(x=>x.ref===row.replaces&&x.status==="superseded"))return false;
+    retired.add(row.replaces);
+    parents.set(row.ref,row.replaces);
+    let prior=row.replaces;
+    while(parents.has(prior)){
+      if(prior===row.ref)return false;
+      prior=parents.get(prior)!;
+    }
+  }
+  return true;
 }
 
 export function validContext(v:unknown):v is ProjectContext {

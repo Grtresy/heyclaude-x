@@ -26,7 +26,7 @@ type Properties={
 };
 const kinds={user:"用户原话",assistant:"助手历史 · 待核实",decision:"项目决定",external:"外部指引",file:"项目原文"};
 const states={confirmed:"已确认",superseded:"已被替代",proposal:"提议"};
-const label=(r:LocalEvidence)=>[r.section&&r.section!=="history"&&((r.overview?"概览":"补查")+" · "+briefLabels[r.section]),r.kind==="file"?r.name||"项目原文":kinds[r.kind],r.locator,r.status&&states[r.status],
+const label=(r:LocalEvidence)=>[r.section&&r.section!=="history"&&((r.overview?"概览 · ":r.overview===false?"补查 · ":"")+briefLabels[r.section]),r.kind==="file"?r.name||"项目原文":kinds[r.kind],r.locator,r.status&&states[r.status],
   r.conflict&&"有冲突",r.asOf,r.limited&&"部分内容",r.previous&&"已核对旧摘录"].filter(Boolean).join(" · ");
 const time=(n:number)=>new Date(n).toLocaleString("zh-CN",{year:"numeric",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 

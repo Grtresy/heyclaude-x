@@ -252,6 +252,9 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
       {canRead && <button className="link" disabled={busy} onClick={retry}>刷新索引</button>}
     </nav>
     {!owner && <p>添加服务器后可从项目新建会话。本机搜索无需登录。</p>}
+    {draft?.supersedes&&tab==="sources"&&<div className="library-buttons">查看资料，选择一段作为更正依据。
+      <button className="link" onClick={()=>setTab("decisions")}>返回更正</button>
+    </div>}
     {(error||notice||coverage?.error) && <div role="alert" className="library-error">{error||notice||coverage?.error}</div>}
     {tab==="overview" ? <ProjectOverview key={JSON.stringify([p.id,owner?.id,p.access,p.accessFolder])}
       project={p} owner={owner?.id} connection={owner?.name} tick={tick} busy={busy} act={act} editing={!!draft}
@@ -259,6 +262,7 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
       manage={id=>{focusRecord(id);setTab("decisions");}}
       add={()=>{edit({statement:"",section:"stage",status:"proposal"});setTab("decisions");}}/>
     : tab==="history" ? <PrivateHistoryList key={p.id+":"+owner?.id} project={p.id} canReview={canRead} tick={tick}/> : tab==="decisions" ? <ProjectDecisions p={p} draft={draft} edit={edit} act={act} busy={busy} tick={tick} focus={record}
+      chooseBasis={()=>{setNotice("");setFocus(undefined);setTab("sources");}}
       view={c=>{setNotice("");setTab("sources");setFocus(c);}}/> : tab==="settings" ? <div className="project-settings">
       <h3>本地目录</h3><p className="library-path">{p.root}</p>
       <div className="library-buttons">{formats.map(k=><label key={k}><input type="checkbox" checked={p.formats.includes(k)} disabled={busy||!canRead||p.formats.length===1&&p.formats.includes(k)}
@@ -306,10 +310,11 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
             <div className="library-buttons">
             <button className="link" data-testid="adopt-passage" disabled={busy} onClick={()=>{
               setNotice("");
-              edit({statement:part.text,status:"confirmed",basis:reading.source.name+" · "+part.locator,
+              edit({...(draft?.supersedes?{...draft,asOf:undefined}:{statement:part.text,status:"confirmed" as const}),
+                basis:reading.source.name+" · "+part.locator,
                 citation:{id:reading.source.id,version:reading.source.version,part:part.part}});
               setTab("decisions");
-            }}>确认采用</button>
+            }}>{draft?.supersedes?"改用本段":"确认采用"}</button>
             {canQuote && <button className="link" onClick={()=>quote(reading,part.part)}>{focus.part===part.part&&focus.through===part.part+1?"引用本段和下一段":"引用到输入框"}</button>}</div></div>
           <pre>{part.text}</pre>
         </article>)}

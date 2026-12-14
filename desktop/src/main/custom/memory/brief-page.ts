@@ -6,7 +6,7 @@ import type { LocalEvidence,Citation } from "../../../shared/projects";
 import type { Supplement } from "./turn";
 import { unsafeText } from "./parse";
 
-type Row=Supplement & {section:BriefItem["section"];supersedes?:string};
+type Row=Supplement & {section:BriefItem["section"];supersedes?:string;recordedAt?:number};
 export type BriefSelection={records:Row[];partial?:boolean;changed?:boolean;dependencies?:Citation[]};
 export type InspectBrief=(input:ReadParams)=>Promise<BriefSelection>;
 const size=(v:unknown)=>Buffer.byteLength(JSON.stringify(v));
@@ -20,10 +20,10 @@ export function packBrief(data:BriefSelection,ref:()=>string,view?:BriefView) {
   const items:BriefItem[]=[],refs:LocalEvidence[]=[];
   const links=new Map<string,string>();
   let partial=!!(data.partial||data.changed);
-  for(const {item,local,section,supersedes} of data.records) {
+  for(const {item,local,section,supersedes,recordedAt} of data.records) {
     if(items.length>=10){partial=true;break;}
     if(unsafeText([item.name,item.locator,item.excerpt].join("\n"))||local.kind!==item.kind){partial=true;continue;}
-    const row:BriefItem={...item,ref:ref(),section,...(local.record?{recordedOn:day(local.observedAt)}:{})};
+    const row:BriefItem={...item,ref:ref(),section,...(local.record?{recordedOn:day(recordedAt??local.observedAt)}:{})};
     const cost=view?size([...items,row])+128+32*(links.size+1):size({items:[...items,row],partial:false});
     if(size(row)+(supersedes&&view==="decisions"?32:0)>MAX_EVIDENCE||
         cost>(view?MAX_PROJECT_RESULT:MAX_OVERVIEW)){partial=true;continue;}

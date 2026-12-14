@@ -997,3 +997,20 @@ test("a keyword-free Chat sends the brief after the first user action and only o
   assert(!m.contextV1?.overview&&!m.contextV1?.overviewRead);
   old.received();old.done();
 });
+
+test("/clear invalidates earlier reference numbers and the initial handoff on the desktop",async t=>{
+  const {make,file,index}=await setup(t);
+  file("项目.txt","项目目标：筹备座谈会");await index.scan();
+  const {send,socket,received,done}=make({...caps,projectBriefV1:true});
+  const run=async(text:string)=>{
+    const n=prompts(socket).length;
+    send(text);await settle(()=>prompts(socket).length===n+1);
+    const result=last(socket);
+    received();done();
+    return result.contextV1;
+  };
+  assert((await run(q))?.overview);
+  assert.equal(await run("/clear"),undefined);
+  const after=await run(q);
+  assert(after?.overview&&after.items.length&&!after.items.some(i=>i.previous));
+});

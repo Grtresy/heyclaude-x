@@ -53,7 +53,7 @@ const answer=async(text:string,id?:string)=>{
 try {
   writeFileSync(doc,handoff);
   mkdirSync(hidden);
-  writeFileSync(path.join(hidden,"资料.md"),"另一份不带背景标记的材料。");
+  writeFileSync(path.join(hidden,"资料.md"),"编辑组的交付安排以编辑样张在先。");
   await lab.launch();await settings();
   await t("projects").click();await t("add-project").click();
   await lab.page.getByLabel("项目名称").fill("海外实践 · 编辑组");
@@ -109,6 +109,12 @@ try {
   assert.equal(await t("decision-section").inputValue(),"decision");
   assert.equal(await t("decision-aliases").inputValue(),"送审版、样刊");
   await t("decision-text").fill("先交编辑样张");
+  await t("choose-basis").click();
+  await t("source-entry").filter({hasText:"资料.md"}).first().click();
+  await t("adopt-passage").first().click();
+  assert.equal(await t("decision-text").inputValue(),"先交编辑样张");
+  assert.equal(await t("decision-aliases").inputValue(),"送审版、样刊");
+  await lab.page.getByText(/资料.md · 第 1 行/).first().waitFor();
   await t("save-decision").click();
   await lab.page.getByText("已被替代",{exact:true}).waitFor();
   await t("close-projects").click();
@@ -121,6 +127,7 @@ try {
   const next=await answer(prompts[1],p.id);
   assert.notEqual(next.view.meta?.id,first.view.meta?.id);
   assert.equal(next.receipt.calls,1,next.response);
+  assert(next.receipt.refs.some(r=>r.record&&r.citation&&r.status==="confirmed"));
   assert(next.response.includes("先交编辑样张")&&!next.response.includes("校内印样"),next.response);
   assert.equal(next.tags.length,10);
   assert(next.tags.every(r=>next.receipt.refs.find(e=>e.ref===r)?.overview===false));

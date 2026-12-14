@@ -174,3 +174,14 @@ test("overview read views reject arbitrary inputs and mismatched history, trace 
     reply("decisions",[current]),reply("history",[{...history,path:"hidden"}]),reply("changes",[{...past,status:"confirmed",debug:"x"}])])
     assert(bad.isError);
 });
+
+test("invalid dates, cyclic replacement and ambiguous successors cannot enter the SDK",()=>{
+  const old={ref:"R1",kind:"decision",section:"decision",recordedOn:"2026-02-28",status:"superseded",excerpt:"A"};
+  const newer={...old,ref:"R2",replaces:"R1",excerpt:"B"};
+  const invalid=(items:unknown[])=>checkedReply("project_overview",{text:JSON.stringify({view:"decisions",items,coverage:"complete"})}).isError;
+  assert(!invalid([old,newer]));
+  assert(invalid([{...old,replaces:"R2"},newer]));
+  assert(invalid([old,newer,{...newer,ref:"R3"}]));
+  assert(invalid([{...old,recordedOn:"2026-02-31"}]));
+  assert(!validContext({items:[{kind:"user",excerpt:"文",ref:"R12",asOf:"2026-04-31"}]}));
+});

@@ -1083,7 +1083,7 @@ export class LiveSession {
     this.admit(append,()=>{
       checkImages();
       if(options.desktop&&this.cfg.activeOwner?.()===false)throw new Error("连接已切换，本轮没有发送");
-      this.memoryChannel.finish();
+      this.memoryChannel.finish(/^\/(?:clear|reset|compact)(?:\s|$)/i.test(text.trimStart()));
       let job:EvidenceJob|undefined;
       if(item.memorySource&&(this.meta.memoryOff||!this.cfg.memoryEnabled?.()))delete item.memorySource;
       if(item.memorySource && !append && !this.events.length && !options.continued && !this.notes.length) {

@@ -2,6 +2,7 @@ import {projectLabel} from "../../../../../src/project-label";
 import {isDeepStrictEqual} from "node:util";
 import { randomUUID } from "node:crypto";
 import { BRIEF_SECTIONS, type BriefSection, isBriefSection, validPreferences, type DisplayPreferences } from "../../../../../src/project-context";
+import { briefLabels } from "../../../shared/knowledge";
 import type {
   Decision, DecisionInput, DecisionRequest, Decisions, DecisionView, MemoryOptions, MemorySettings, Support,
 } from "../../../shared/knowledge";
@@ -46,11 +47,12 @@ function aliasFor(r:Decision,question:string) {
   const q=topicKey(question);
   return r.aliases.find(a=>{
     const alias=topicKey(a);
-    const at=q.indexOf(alias);
-    if(at<0)return false;
-    if(/^[a-z0-9]/.test(alias)&&/[a-z0-9_-]/.test(q[at-1]??""))return false;
-    if(/[a-z0-9]$/.test(alias)&&/[a-z0-9_-]/.test(q[at+alias.length]??""))return false;
-    return true;
+    for(let at=q.indexOf(alias);at>=0;at=q.indexOf(alias,at+1)) {
+      if(/^[a-z0-9]/.test(alias)&&/[a-z0-9_-]/.test(q[at-1]??""))continue;
+      if(/[a-z0-9]$/.test(alias)&&/[a-z0-9_-]/.test(q[at+alias.length]??""))continue;
+      return true;
+    }
+    return false;
   });
 }
 const optionsValid=(p:MemoryOptions)=>!!p && [p.enabled,p.history,p.extract,p.background].every(v=>typeof v==="boolean")
@@ -96,7 +98,7 @@ const hasTopic=(r:Decision)=>!!r.topic||r.section==="stage";
 const topicOf=(r:Decision)=>{
   if(!r.topic&&r.section==="stage")return "project-stage";
   const ids=exactKeys(r.statement);
-  return JSON.stringify([topicKey(r.topic??""),(ids.length?ids:exactKeys(r.topic??"")).sort()]);
+  return JSON.stringify([r.section??"decision",topicKey(r.topic??""),(ids.length?ids:exactKeys(r.topic??"")).sort()]);
 };
 const sameAdoption=(a:Decision,b:Decision)=>a.enabled&&a.status===b.status&&a.kind===b.kind&&
   (a.section??"decision")===(b.section??"decision")&&a.statement===b.statement&&a.topic===b.topic&&isDeepStrictEqual(a.aliases,b.aliases)&&a.asOf===b.asOf&&isDeepStrictEqual(a.support,b.support);
@@ -111,18 +113,20 @@ function conflicts(records:DecisionView[]) {
   return records.map(r=>({...r,conflict:!!(r.enabled&&!r.stale&&r.status==="confirmed"&&hasTopic(r)&&(keys.get(topicOf(r))?.size??0)>1)}));
 }
 
-function supplement(d:DecisionView,alias?:string):Supplement {
-  const excerpt=(d.topic?"【"+d.topic+"】":"")+(alias?"〔别名 "+alias+"〕":"")+d.statement;
+function supplement(d:DecisionView,alias?:string,inline=false):Supplement {
+  const purpose=d.section==="open"?"待定事项，未获批准":d.section==="next"?"下一步，尚未完成":
+    d.section&&d.section!=="decision"?briefLabels[d.section]:"";
+  const excerpt=(inline&&purpose?"【"+purpose+"】":"")+(d.topic?"【"+d.topic+"】":"")+(alias?"〔别名 "+alias+"〕":"")+d.statement;
   return {
     item:{kind:d.kind,excerpt,asOf:d.asOf,status:d.kind==="decision"?d.status:undefined,
       conflict:d.conflict||undefined,locator:d.support?.locator,
       name:d.support?projectLabel(d.support.name.split("/").at(-1)!,80):undefined,version:d.support?.citation.version.slice(0,12)},
-    local:{kind:d.kind,record:d.id,citation:d.support?.citation,locator:d.support?.locator,
+    local:{kind:d.kind,...(d.section?{section:d.section}:{}),record:d.id,citation:d.support?.citation,locator:d.support?.locator,
       observedAt:d.confirmedAt??d.recordedAt,digest:sha(excerpt)},
   };
 }
 
-export type BriefRecord=Supplement & {section:BriefSection;supersedes?:string;viaAlias?:boolean;dispute?:string};
+export type BriefRecord=Supplement & {section:BriefSection;supersedes?:string;viaAlias?:boolean;dispute?:string;recordedAt?:number};
 export type BriefScope=Authorization|{local:string};
 const sectionOf=(d:Decision):BriefSection=>d.section??(d.kind==="external"?"resource":"decision");
 
@@ -366,7 +370,7 @@ export class Knowledge {
     const unverified=new Set(candidates.slice(20).filter(d=>d.status==="confirmed"&&hasTopic(d)).map(topicOf));
     const records=conflicts(rows).map((d):BriefRecord=>{
       if(hasTopic(d)&&unverified.has(topicOf(d)))d.conflict=true;
-      return {...supplement(d),section:sectionOf(d),supersedes:d.supersedes,dispute:d.conflict?topicOf(d):undefined};
+      return {...supplement(d),section:sectionOf(d),recordedAt:d.recordedAt,supersedes:d.supersedes,dispute:d.conflict?topicOf(d):undefined};
     });
     return {records,dependencies,hidden,uncertain,verify,changed:stale,partial:stale||candidates.length>20};
   }
@@ -398,7 +402,7 @@ export class Knowledge {
       changed:stale,partial,dependencies,
       records:rows.slice(0,trace?10:3).map(d=>{
         const alias=aliasFor(d,question);
-        return {...supplement(d,alias),section:sectionOf(d),supersedes:d.supersedes,viaAlias:!!alias};
+        return {...supplement(d,alias,!trace),section:sectionOf(d),recordedAt:d.recordedAt,supersedes:d.supersedes,viaAlias:!!alias};
       }),
     };
   }

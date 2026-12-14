@@ -72,7 +72,8 @@ export function MemoryPreferences({project}:{project?:string}) {
 }
 
 export type DecisionDraft=DecisionInput&{aliasText?:string;basis?:string;checkedRevision?:number};
-export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
+export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus,chooseBasis}:{
+  chooseBasis:()=>void;
   p:Project;draft?:DecisionDraft;edit:(draft?:DecisionDraft)=>void;view:(c:Citation)=>void;
   act:(action:()=>Promise<unknown>)=>Promise<void>;busy:boolean;tick:number;focus?:string;
 }) {
@@ -114,7 +115,14 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
   }}>
     <h3>{external?"登记外部资料指引":replaces?"更正并替代决定":draft.citation?"从原文保存决定":"添加项目声明"}</h3>
     <p>「{p.name}」的获准连接可以使用以下文字。{draft.citation?"原文变化时会暂停引用。":"原对话和私有链接不会随声明共享。"}</p>
-    {replaces&&<p className="replaces">将替代　{replaces.statement}</p>}
+    {replaces&&<div className="replaces">
+      <p>将替代　{replaces.statement}</p>
+      {!draft.citation&&<p>更正会作为独立声明保存，不沿用旧原文。只获准访问子目录的连接无法收到这条声明。</p>}
+      <button type="button" className="link" data-testid="choose-basis" disabled={!ready||busy}
+        onClick={chooseBasis}>{draft.citation?"重新选择原文":"为更正选择新依据"}</button>
+      {draft.citation&&<button type="button" className="link" disabled={busy}
+        onClick={()=>edit({...draft,citation:undefined,basis:undefined,asOf:undefined})}>解除绑定</button>}
+    </div>}
     {expired?<p role="alert">记录已变化。请取消后重新核对依据，或保留文字作为未绑定的提议。
       <button type="button" className="link" disabled={busy} onClick={()=>edit({statement:draft.statement,
         section:draft.section,aliasText,topic:draft.topic,asOf:draft.asOf,status:"proposal",basis:"未绑定原文，请重新核实。"})}>改为提议</button>
@@ -123,6 +131,7 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
       onChange={e=>edit({...draft,section:e.target.value as DecisionInput["section"]})}>
       {Object.entries(briefLabels).map(([k,name])=><option key={k} value={k}>{name}</option>)}
     </select></label>}
+    {draft.section==="open"&&<p>确认后仍列为待定，只表示你确认此事还没有定论。</p>}
     <label>主题 <input data-testid="decision-topic" value={draft.topic??""} placeholder="例如　第三站住宿" maxLength={64} onChange={e=>edit({...draft,topic:e.target.value})}/></label>
     {!external&&<label>别名（可选）
       <input data-testid="decision-aliases" placeholder="例如　主编、小榆" value={aliasText} maxLength={155}

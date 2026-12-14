@@ -62,14 +62,19 @@ export function composeEvidence(extras:Extras,coverage:ProjectContext["coverage"
     if(sizes[i]>fair){cap=fair;break;}
     remaining-=sizes[i];
   }
+  const precise=!!query&&!!exactKeys(query).length;
   for(const {item,local} of list) {
     if(context.items.length>=6){context.coverage="partial";break;}
     if(unsafeText([item.name,item.locator,item.excerpt].join("\n"))) {context.coverage="partial";continue;}
-    const fitted=cut(item,cap,query);
+    // A long exact code may not fit a sixth of the budget. Keep the leading hits intact before sharing the rest.
+    const room=Math.min(MAX_EVIDENCE,MAX_CONTEXT-bytes(context)-18);
+    const labeled=!!local.section&&item.kind==="decision";
+    const budget=precise&&context.items.length<2||labeled?room:Math.min(cap,room);
+    const fitted=budget<=0||labeled&&bytes(item)>budget?undefined:cut(item,budget,query);
     if(!fitted){context.coverage="partial";continue;}
     const {ref,...fields}=fitted;
     const fingerprint=sha(JSON.stringify([local.record,local.history,local.citation,fields]));
-    const previous=extras.prior?.get(fingerprint);
+    const previous=labeled?undefined:extras.prior?.get(fingerprint);
     const candidate=previous?{...fitted,previous,excerpt:"同一来源和版本，原文见先前的 ["+previous+"]。"}:fitted;
     if(!validContext({...context,items:[candidate]}) ||
       bytes({...context,items:[...context.items,candidate]})>MAX_CONTEXT-16) {context.coverage="partial";continue;}
