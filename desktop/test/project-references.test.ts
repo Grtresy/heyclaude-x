@@ -92,3 +92,12 @@ test("visible receipt states distinguish an external observation and unreference
   assert.match(conflict,/查看全部 3 条记录/);
   assert(!conflict.includes("确认采用"));
 });
+
+test("the aggregate replay requires real visible identifiers, with the same GFM and math rules",async()=>{
+  const {renderedEvidence}=await import("./fixtures/rendered-evidence");
+  const parse=(text:string)=>renderedEvidence(text,["R13","R17"]);
+  assert.deepEqual(parse("正文 [ R13 ] [R13] [  R17 ]"),{used:["R13","R17"],missing:0});
+  assert.deepEqual(parse("`[R13]` ~~[R17]~~\n\n```\n[R13]\n```\n\n$$[R17]$$"),{used:[],missing:0});
+  assert.deepEqual(parse("[R17](https://example.invalid) [R0] [R90] [R13]"),{used:["R13"],missing:3});
+  assert.deepEqual(parse("出发地 | 归宿\n---|---\n甲|乙 [ R13 ]"),{used:["R13"],missing:0});
+});

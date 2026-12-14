@@ -1,0 +1,94 @@
+{
+  "observationsSha": "9c1f499907306ac92ea50c7a5ff658f83f9c114e83cd813242c67bbe4905e73f",
+  "total": 1200,
+  "countsByAnswer": {
+    "textOnly": 0,
+    "desktopOnly": 113,
+    "invalidText": 0,
+    "invalidDesktop": 0,
+    "coverageChanged": 59,
+    "passLost": 0
+  },
+  "methods": {
+    "lexical": {
+      "visibleCited80": 48,
+      "invalid120": 0,
+      "supported80": 39,
+      "abstained20": 13,
+      "stable10": 4,
+      "obsolete120": 5
+    },
+    "basic": {
+      "visibleCited80": 43,
+      "invalid120": 0,
+      "supported80": 35,
+      "abstained20": 13,
+      "stable10": 4,
+      "obsolete120": 4
+    },
+    "vector": {
+      "visibleCited80": 60,
+      "invalid120": 0,
+      "supported80": 49,
+      "abstained20": 10,
+      "stable10": 6,
+      "obsolete120": 3
+    },
+    "fusion": {
+      "visibleCited80": 54,
+      "invalid120": 0,
+      "supported80": 47,
+      "abstained20": 15,
+      "stable10": 6,
+      "obsolete120": 6
+    },
+    "hybrid": {
+      "visibleCited80": 54,
+      "invalid120": 0,
+      "supported80": 50,
+      "abstained20": 15,
+      "stable10": 6,
+      "obsolete120": 6
+    },
+    "rerank": {
+      "visibleCited80": 54,
+      "invalid120": 0,
+      "supported80": 43,
+      "abstained20": 11,
+      "stable10": 4,
+      "obsolete120": 8
+    },
+    "bge": {
+      "visibleCited80": 61,
+      "invalid120": 0,
+      "supported80": 52,
+      "abstained20": 12,
+      "stable10": 5,
+      "obsolete120": 7
+    },
+    "basicTools": {
+      "visibleCited80": 56,
+      "invalid120": 0,
+      "supported80": 41,
+      "abstained20": 11,
+      "stable10": 3,
+      "obsolete120": 3
+    },
+    "hybridTools": {
+      "visibleCited80": 65,
+      "invalid120": 0,
+      "supported80": 47,
+      "abstained20": 13,
+      "stable10": 5,
+      "obsolete120": 4
+    },
+    "rerankTools": {
+      "visibleCited80": 61,
+      "invalid120": 0,
+      "supported80": 48,
+      "abstained20": 10,
+      "stable10": 6,
+      "obsolete120": 3
+    }
+  }
+}

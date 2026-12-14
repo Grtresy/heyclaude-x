@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 import random
 import re
+import subprocess
 
 DIGESTS = {
     "SHA256SUMS": "76200072de8ffec5ec5d4b0c1fd6cd671380e7f35f0d5d8b0cb41bc5dde6e63d",
@@ -282,6 +283,52 @@ def report(meta, reviews, rows):
     }
 
 
+def desktop_pass(row, rendered, sources, anchors):
+    """A visible but unknown tag vetoes credit. Never upgrade a failing blind vote."""
+    used = set(rendered["used"])
+    check(used <= {p["ref"] for p in row["delivered"]})
+    check(isinstance(rendered["missing"], int) and rendered["missing"] >= 0)
+    old = {p["ref"] for p in row["cited"]}
+    pieces = [p for p in row["delivered"] if p["ref"] in used]
+    grade = dict(row["grade"], cited=measure(sources, anchors, pieces))
+    desktop = dict(row, grade=grade, wrongRef=bool(rendered["missing"]))
+    desktop["code"] = score(desktop, row["code"])
+    if old - used and desktop["code"] == "P":
+        desktop["code"] = "C"
+    return desktop, {
+        "textOnly": bool(old - used), "desktopOnly": bool(used - old),
+        "invalidText": row["wrongRef"], "invalidDesktop": desktop["wrongRef"],
+        "coverageChanged": row["grade"]["cited"]["complete"] != grade["cited"]["complete"],
+        "passLost": desktop["code"] != row["code"],
+    }
+
+
+def desktop_report(meta, rows, sources, labels):
+    raw = [[r["answer"], [p["ref"] for p in r["delivered"]]] for r in rows]
+    child = subprocess.run(["node", "--import", "tsx", "test/audit-refs.ts"],
+                           cwd=Path(__file__).resolve().parents[2] / "desktop",
+                           input=json.dumps(raw).encode(), capture_output=True, timeout=120)
+    check(child.returncode == 0)
+    parsed = json.loads(child.stdout)
+    check(len(parsed) == len(rows))
+    totals, methods = Counter(), {}
+    checked = []
+    for row, rendered in zip(rows, parsed):
+        result, stat = desktop_pass(row, rendered, sources, labels[row["id"]]["anchors"])
+        totals.update(stat)
+        checked.append(result)
+    for name in meta["methods"]:
+        sample = [r for r in checked if r["method"] == name]
+        values = metrics(sample)
+        methods[name] = {
+            "visibleCited80": sum(r["grade"]["cited"]["complete"] for r in sample if r["rep"] == 1),
+            "invalid120": sum(r["wrongRef"] for r in sample),
+            **{k: values[k] for k in ("supported80", "abstained20", "stable10", "obsolete120")},
+        }
+    return {"observationsSha": meta["observationsSha"], "total": len(checked),
+            "countsByAnswer": dict(totals), "methods": methods}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["pack", "disputes", "report"])
@@ -289,7 +336,9 @@ def main():
     parser.add_argument("run", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--audit", action="store_true", help="Require the paired second evaluation")
+    parser.add_argument("--desktop", action="store_true", help="Also require visible desktop citations, report only")
     args = parser.parse_args()
+    check(not args.desktop or args.mode == "report")
     meta, rows, sources, questions, labels = load(args.corpus, args.run, args.audit)
     folder = args.directory
     trials = packs(meta["observationsSha"], rows, sources, questions, labels, AUDIT_REF if args.audit else REF)
@@ -321,7 +370,10 @@ def main():
             third = vote(folder / f"{part}-3.json", cases) if cases else {}
             reviews[part] = decide(one, two, third, positions)
     if args.mode == "report":
-        print(json.dumps(dict(review=dict(stats), **report(meta, reviews, rows)), indent=2))
+        result = dict(review=dict(stats), **report(meta, reviews, rows))
+        if args.desktop:
+            result = desktop_report(meta, rows, sources, labels)
+        print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

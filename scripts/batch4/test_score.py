@@ -2,7 +2,7 @@
 import random
 import unittest
 
-from score import AUDIT_REF, PAIRS, blinded, check_pairs, compare, decide, measure, score, validate
+from score import AUDIT_REF, PAIRS, blinded, check_pairs, compare, decide, desktop_pass, measure, score, validate
 
 
 class ReviewTest(unittest.TestCase):
@@ -65,6 +65,20 @@ class ReviewTest(unittest.TestCase):
         pack, positions = compare({"v": {"answers": list("abcde")}}, a, b)
         self.assertEqual(pack["v"]["answers"], list("bcde"))
         self.assertEqual(decide(a, b, {"v": "PFPF"}, positions)["v"], list("PSFPD"))
+
+    def test_desktop_never_upgrades_an_initial_vote(self):
+        row = dict(self.row(), code="P")
+        for missing, used in [(1, ["R1"]), (0, [])]:
+            vetted, stats = desktop_pass(row, dict(missing=missing, used=used), self.sources, self.anchors)
+            self.assertEqual(vetted["code"], "C")
+            self.assertTrue(stats["passLost"])
+            self.assertEqual(row["code"], "P")
+        for code in ("F", "P", "S", "C"):
+            vetted, stats = desktop_pass(dict(row, code=code), dict(missing=0, used=["R1"]), self.sources, self.anchors)
+            self.assertEqual(vetted["code"], code)
+            self.assertFalse(stats["passLost"])
+        with self.assertRaises(ValueError):
+            desktop_pass(row, dict(missing=0, used=["R2"]), self.sources, self.anchors)
 
     def test_veto(self):
         row = self.row()
