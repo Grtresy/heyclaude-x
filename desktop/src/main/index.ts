@@ -101,8 +101,16 @@ if (updateSelfCheck) {
   app.setPath("userData", scratch);
   process.stdout.write(selfCheckLine(compiledBuild()) + "\n", () => { rmSync(scratch, { recursive: true, force: true }); app.exit(0); });
 }
+const trial=app.isPackaged&&app.getName()==="heyClaude Trial";
 const testing = !!process.env.HEYCLAUDE_USER_DATA;
-if (testing && !updateSelfCheck) app.setPath("userData", process.env.HEYCLAUDE_USER_DATA!);
+if (trial && !updateSelfCheck) {
+  if(process.platform!=="darwin"||compiledBuild().release)throw Error("试用包信息不匹配，请重新构建。");
+  const home=path.join(os.homedir(),"Library","Application Support",app.getName());
+  mkdirSync(home,{recursive:true,mode:0o700});
+  app.setPath("userData",home);
+  app.setPath("sessionData",home);
+  process.env.HEYCLAUDE_PLUGINS="0";
+} else if (testing && !updateSelfCheck) app.setPath("userData", process.env.HEYCLAUDE_USER_DATA!);
 // Only the first launch proceeds; a second one raises the open window (see raiseMainWindow) and exits below.
 const primaryInstance = !updateSelfCheck && claimSingleInstance(app, raiseMainWindow, { testing });
 // File preview (images, PDF, HTML from the workspace): a private scheme, registered before the app is ready. Standard
@@ -195,7 +203,7 @@ const projectService = () => {
   return projects;
 };
 const chatSpaces = new Map<string, ChatWorkspaces>();
-const chatRoots = () => managedRoots(app.getPath("userData"), testing);
+const chatRoots = () => managedRoots(app.getPath("userData"), testing||trial);
 function recoverDrafts(owner:string, registry:ChatWorkspaces) {
   const drafts=space(owner).drafts;
   registry.recoverInterrupted((from,to,later) => {
@@ -464,7 +472,7 @@ function createWindow() {
     show: !testing, focusable: !testing, // automation must not activate the window, even after a click
     webPreferences: {
       preload: path.join(here, "../preload/index.cjs"),
-      ...pluginWindowPreferences(),
+      ...(trial?{additionalArguments:["--heyclaude-local-trial"]}:pluginWindowPreferences()),
       contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
       // File preview: Chromium's built-in PDF viewer (PDFium; PDF JavaScript stays off). No other plugin exists.
       plugins: true,

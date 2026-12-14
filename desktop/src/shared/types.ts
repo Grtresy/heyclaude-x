@@ -591,6 +591,7 @@ export interface FeedbackDraft {
 import type { ProjectApi } from "./projects";
 import type { KnowledgeApi,HistoryApi,ReviewApi } from "./knowledge";
 export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi, ReviewApi {
+  readonly localTrial?: boolean;
   mobileStatus(): Promise<MobileStatus>;
   setMobileEnabled(enabled: boolean): Promise<void>;
   /** One of MOBILE_IDLE_HOURS; anything else is refused. */

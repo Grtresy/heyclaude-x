@@ -6,6 +6,7 @@ import type { Bridge, MainEvent } from "../shared/types";
 const call = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
 
 const bridge: Bridge = {
+  localTrial:process.argv.includes("--heyclaude-local-trial"),
   setProjectRanking: (...args) => call("setProjectRanking", ...args),
   projectReview: (...args) => call("projectReview", ...args),
   reviewCandidate: (...args) => call("reviewCandidate", ...args),

@@ -193,6 +193,9 @@ export function SettingsDialog({ settings, compactChat = false, onCompactChat, o
           <div className="connection-heading"><h3>{categories.find(c => c.id === page)?.label}</h3>
             {page === "servers" && <button type="button" className="link" disabled={busy} onClick={add}>＋ 添加 SSH</button>}
           </div>
+          {page==="servers"&&api.localTrial&&<p className="trial-note" data-testid="trial-server-note">
+            试用版单独保存本机数据。请使用独立的 SSH 测试账号，连接原账号可能共用或更新远端服务。
+          </p>}
           {page === "memory" && <MemoryPreferences />}
           {page === "plugins" && <Suspense fallback={null}><PluginSettings /></Suspense>}
           {page === "servers" && <>

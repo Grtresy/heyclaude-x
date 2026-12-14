@@ -28,6 +28,8 @@ import { updateBuildFromEnv } from "./update-build-env.mjs";
 const require = createRequire(import.meta.url);
 const desktop = fileURLToPath(new URL("..", import.meta.url));
 export const APP_NAME = "heyClaude";
+export const TRIAL_NAME = "heyClaude Trial";
+export const TRIAL_ID = "local.heyclaude.trial";
 export const BUNDLE_ID = "com.aipipedream.heyclaude";
 
 function die(message) { console.error(`package-app: error: ${message}`); process.exit(1); }
@@ -89,13 +91,19 @@ export async function signApp(app, identity) {
   return designated;
 }
 
-export async function packageApp({ out = path.join(desktop, "dist-app"), force = false, skipBuild = false, platform = process.platform, arch = process.arch, env = process.env } = {}) {
+export async function packageApp({ out = path.join(desktop, "dist-app"), force = false, skipBuild = false, trial = false, platform = process.platform, arch = process.arch, env = process.env } = {}) {
   const windows = platform === "win32";
+  if (trial) {
+    if (windows || force || skipBuild) throw new Error("Trial requires a fresh Mac build in a new directory.");
+    // Only a local ad-hoc bundle. Do not read a configured identity, publish keys or a server release.
+    env = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("HEYCLAUDE_")));
+  }
+  const product = trial ? TRIAL_NAME : APP_NAME;
   if (windows ? !["x64", "arm64"].includes(arch) : platform !== "darwin" || arch !== "arm64" || process.platform !== "darwin") die("supported targets: darwin/arm64, win32/x64 and win32/arm64");
   const build = updateBuildFromEnv(env);
   const identity = env.HEYCLAUDE_CODESIGN_IDENTITY || "-";
   if (!/^(-|[0-9A-Fa-f]{40}|[^\n\r\0]{1,200})$/.test(identity)) die("HEYCLAUDE_CODESIGN_IDENTITY is not a codesign identity");
-  const target = path.join(out, `${APP_NAME}-${platform}-${arch}`);
+  const target = path.join(out, `${product}-${platform}-${arch}`);
   if (existsSync(target)) {
     if (!force) die(`${target} exists (pass --force to replace it)`);
     rmSync(target, { recursive: true, force: true });
@@ -116,7 +124,7 @@ export async function packageApp({ out = path.join(desktop, "dist-app"), force =
     HeyClaudeReleaseVersion: build?.version ?? "dev",
   };
   const platformOptions = windows ? { icon: path.join(desktop, "packaging/icon.ico") } : {
-    appBundleId: BUNDLE_ID, appCategoryType: "public.app-category.developer-tools",
+    appBundleId: trial ? TRIAL_ID : BUNDLE_ID, appCategoryType: "public.app-category.developer-tools",
     buildVersion: String(build?.release ?? 0), extendInfo, icon: path.join(desktop, "packaging/icon.icns"),
     osxSign: signOptions(identity),
   };
@@ -146,7 +154,7 @@ export async function packageApp({ out = path.join(desktop, "dist-app"), force =
     return !file.startsWith("/node_modules/node-pty") || ptyKeep.test(file);
   };
   const [dir] = await packager({
-    dir: desktop, out, name: APP_NAME, executableName: APP_NAME, platform, arch, appVersion: pkg.version,
+    dir: desktop, out, name: product, executableName: product, platform, arch, appVersion: pkg.version,
     electronVersion, ...(electronZipDir ? { electronZipDir } : { download: { checksums } }), ...platformOptions,
     // The native addon and spawn-helper cannot be loaded from inside the asar: node-pty stays unpacked next to it.
     // pdf.js is unpacked too: the document worker thread imports it and reads its character maps as plain files.
@@ -154,9 +162,9 @@ export async function packageApp({ out = path.join(desktop, "dist-app"), force =
     ignore: (file) => { if (!file) return false; const f = file.split(path.sep).join("/"); return !keep.test(f) || !included(f); },
     // A packaged app gets its own name, so its data folder (~/Library/Application Support/heyClaude) and its Keychain
     // item ("heyClaude Safe Storage") are not the ones `npm run dev` uses (heyclaude-desktop).
-    sanitizePackageJson: [defaultSanitizePackageJson, (p) => ({ ...p, productName: APP_NAME })],
+    sanitizePackageJson: [defaultSanitizePackageJson, (p) => ({ ...p, productName: product })],
   });
-  const app = path.join(dir, windows ? `${APP_NAME}.exe` : `${APP_NAME}.app`);
+  const app = path.join(dir, windows ? `${product}.exe` : `${product}.app`);
   if (!windows) execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", app], { stdio: "inherit" });
   const asar = windows ? path.join(dir, "resources/app.asar") : path.join(app, "Contents/Resources/app.asar");
   checkTerminalAddon(`${asar}.unpacked`, platform, arch);
@@ -225,13 +233,13 @@ if (process.argv[1] && realpathSync(path.resolve(process.argv[1])) === realpathS
     await signApp(path.resolve(args[1]), process.env.HEYCLAUDE_CODESIGN_IDENTITY ?? "");
     process.exit(0);
   }
-  const opt = { force: args.includes("--force"), skipBuild: args.includes("--skip-build") };
+  const opt = { force: args.includes("--force"), skipBuild: args.includes("--skip-build"), trial: args.includes("--trial") };
   for (const name of ["platform", "arch"]) {
     const index = args.indexOf("--" + name);
     if (index >= 0) { if (!args[index + 1] || args[index + 1].startsWith("--")) die("--" + name + " needs a value"); opt[name] = args[index + 1]; }
   }
   const outIndex = args.indexOf("--out");
   if (outIndex >= 0) { if (!args[outIndex + 1]) die("--out needs a directory"); opt.out = path.resolve(args[outIndex + 1]); }
-  for (const a of args) if (a.startsWith("--") && !["--force", "--skip-build", "--out", "--platform", "--arch"].includes(a)) die(`unknown option ${a}`);
+  for (const a of args) if (a.startsWith("--") && !["--force", "--skip-build", "--out", "--platform", "--arch", "--trial"].includes(a)) die(`unknown option ${a}`);
   await packageApp(opt);
 }

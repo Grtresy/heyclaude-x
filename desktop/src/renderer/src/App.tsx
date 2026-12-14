@@ -176,7 +176,7 @@ export function App() {
     return () => window.removeEventListener("blur", blur);
   }, []);
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t); } }, [toast]);
-  useEffect(() => { document.title = view.meta ? `${view.meta.title} · heyClaude` : "heyClaude"; }, [view.meta?.title]);
+  useEffect(() => { document.title = (view.meta ? view.meta.title+" · " : "")+(api.localTrial?"heyClaude Trial":"heyClaude"); }, [view.meta?.title]);
 
   const recent = [...new Set(sessions.filter(s => s.surface !== "chat").sort((a, b) => b.updatedAt - a.updatedAt).map(s => s.workspace))];
   const defaultWorkspace = surface === "code"
@@ -481,7 +481,10 @@ function Welcome({ reportMemory, boundId, project, openLibrary, surface, chat, l
         <span>{AUTH_MESSAGE[state.authStatus]}</span>
         <AuthAction state={state} onLogin={onLogin} onRetry={onRetry} />
       </div>}
-      {needsSetup && <button className="primary" onClick={onSettings}>{selected ? "配置服务器" : "添加服务器"}</button>}</div>
+      {needsSetup && <div className="welcome-setup">
+        {api.localTrial&&<p className="trial-note" data-testid="trial-note">本机试用版 · 在「项目」中可以离线查资料。聊天请连接独立的测试账号。</p>}
+        <button className="primary" onClick={onSettings}>{selected ? "配置服务器" : "添加服务器"}</button>
+      </div>}</div>
     <fieldset className="composer-wrap" disabled={starting||codeLoading||binding}>
       {missing && !chat && <div className="draft-files" role="alert">项目不可用。可从工作文件夹菜单取回已移除项目的草稿。</div>}
       {missing && chat && <div className="draft-files" role="alert">原项目已移除或登记暂不可用。草稿和文件仍保留。

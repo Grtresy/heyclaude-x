@@ -12,6 +12,7 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "package": "node scripts/package-app.mjs",
+    "package:trial": "node scripts/package-app.mjs --trial",
     "test": "tsx --import ./test/fixtures/host-path.mjs --test test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json"
   },

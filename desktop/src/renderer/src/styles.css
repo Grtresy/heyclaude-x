@@ -1006,6 +1006,8 @@ kbd { font: var(--text-micro) var(--sans); color: var(--ink-3); margin-left: aut
 .attention-count { color: var(--warn); font-variant-numeric: tabular-nums; }
 .welcome-auth { display: flex; align-items: center; gap: var(--space-10); color: var(--ink-2); font-size: var(--text-small); }
 .welcome-center { flex: 1; display: grid; place-items: center; }
+.welcome-setup { text-align: center; }
+.trial-note { color: var(--ink-2); line-height: 1.65; font-size: 13px; margin: 0 auto 14px; max-width: 34em; }
 .welcome fieldset { min-width: 0; border: 0; margin: 0; }
 .environment { margin-right: auto; min-width: 0; }
 .environment-trigger { max-width: 100%; overflow: hidden; white-space: nowrap; color: var(--ink-2); font-size: var(--text-control); }
