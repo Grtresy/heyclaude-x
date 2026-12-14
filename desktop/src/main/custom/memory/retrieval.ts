@@ -60,8 +60,8 @@ export async function retrieve(db:ProjectIndex,q:string,limit=10,{folder,method=
   const exact=exactKeys(query).length>0;
   const short=[...query].length<=2;
   if(!query || exact || short || method==="lexical") {
-    const result=db.lookup(query,amount,folder);
-    return {...result,method:exact?"编号精确匹配":"词法"};
+    const result=db.lookup(query,n,folder);
+    return {...result,matches:diverse(result.matches,amount),method:exact?"编号精确匹配":"词法"};
   }
   const hasVectors=!!db.coverage(folder).semantic?.done;
   let vector:Match[]=[],late=false;

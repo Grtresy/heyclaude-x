@@ -18,9 +18,9 @@ export class Projects {
   private starting=new Map<string,{epoch:string;ready:Promise<void>}>();
   private closed=false;
   private removing=false;
-  modelInfo(){
+  async modelInfo(){
     const present=!!lstatSync(modelHome(this.safety.userData),{throwIfNoEntry:false});
-    return {present,installed:installed(this.safety.userData)};
+    return {present,installed:await installed(this.safety.userData)};
   }
   async removeModel(){
     if(this.removing || this.changing.size)throw unavailable();
@@ -124,8 +124,10 @@ export class Projects {
   async configure(id:string,patch:ProjectChange|"remove"|"rebuild") {
     if(this.changing.has(id)) throw unavailable();
     const scope=this.catalog.get(id,true);
-    if(typeof patch==="object" && patch.semantic===true && (this.removing || !installed(this.safety.userData)))
-      throw new Error("请先导入校验通过的模型");
+    if(typeof patch==="object" && patch.semantic===true) {
+      if(this.removing || !await installed(this.safety.userData))throw new Error("请先导入校验通过的模型");
+      if(this.removing || this.changing.has(id) || scope.epoch!==this.catalog.get(id,true).epoch)throw unavailable();
+    }
     this.changing.add(id);
     this.cancel(id);
     this.starting.delete(id);
@@ -155,7 +157,7 @@ export class Projects {
   }
   /** Desktop-only local search. Outbound requests must go through a separate checked grant. */
   refresh(id:string) {return this.request(id,"refresh",{retry:true});}
-  list(id:string,offset?:number,limit?:number,folder?:string) {return this.request(id,"list",{offset,limit,folder});}
+  list(id:string,offset?:number,limit?:number,folder?:string,readable?:string) {return this.request(id,"list",{offset,limit,folder,readable});}
   search(id:string,q:string,limit?:number,folder?:string) {return this.request(id,"search",{q,limit,folder});}
   read(id:string,c:Citation,limit?:number,folder?:string) {return this.request(id,"read",{id:c.id,version:c.version,start:c.part,limit,folder});}
   validate(id:string,refs:Pick<Citation,"id"|"version">[],folder?:string) {return this.request(id,"validate",{refs,folder});}

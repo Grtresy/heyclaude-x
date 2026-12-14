@@ -141,3 +141,56 @@ test("a single shared index enforces per-connection directory identity on retrie
   assert(!A.valid && B.valid);
   assert.throws(()=>catalog.allow(scope.id,"A","full",folder));
 });
+
+test("no truncation or heading can invent a key, and duplicate discussion does not bury the decision",async t=>{
+  const {begin,index,file}=turnLab(t);
+  file("H-01.md","H-010 已完成");
+  file("B.md","# H-01\n\nH-010 已完成");
+  file("C.md","H-01 讨论\n\n".repeat(80));
+  file("D.md","H-01 审核待定");
+  await index.scan();
+  const a=await begin().prepare("H-01 状态");
+  assert(a.items.some(r=>r.excerpt==="H-01 审核待定"));
+  assert.equal(a.items.filter(r=>r.excerpt==="H-01 讨论").length,1);
+  assert(!a.items.some(r=>r.excerpt.includes("已完成")));
+  const b=await begin().prepare("问".repeat(508)+"H-010 状态");
+  assert(b.items.length&&b.items.every(r=>r.excerpt.includes("H-010")));
+});
+
+test("list filters before SQL paging and cursors survive unchanged scans, not changed contents",async t=>{
+  const {begin,index,file,scope,catalog,root}=turnLab(t);
+  for(let i=0;i<121;i++)file("队伍/a"+i+".md","讨论");
+  file("队伍/z1.txt","摘要一");
+  file("队伍/z2.txt","摘要二");
+  await index.scan();
+  const turn=begin({authorized:catalog.allow(scope.id,"A","full",grantFolder(scope,path.join(root,"队伍")))!});
+  const context=await turn.prepare("未知",{records:(["user","assistant","external","decision"] as const).map(kind=>({
+    item:{kind,excerpt:"无授权私有记录"},local:{kind,digest:"x",observedAt:1},
+  }))});
+  assert(!JSON.stringify(context).includes("无授权"));
+  const list=(id:string,cursor?:string)=>turn.call(turn.grant,id,"project_list_sources",{type:"txt",limit:1,cursor});
+  const first=JSON.parse((await list("first")).text);
+  assert.equal(first.items[0].name,"z1.txt");
+  file("别处/z.txt","其他材料");
+  await index.scan();
+  const next=JSON.parse((await list("next",first.next)).text);
+  assert.equal(next.items[0].name,"z2.txt");
+  assert(!next.next);
+  const cursor=JSON.parse((await list("again")).text).next;
+  file("队伍/z2.txt","新修订");
+  await index.scan();
+  assert((await list("stale",cursor)).isError);
+});
+
+test("abort ends outstanding budget request even without a response",async t=>{
+  const {begin,index,file}=turnLab(t);
+  file("x.md","例会");
+  await index.scan();
+  const gate=Promise.withResolvers<void>();
+  const turn=begin({extend:()=>{gate.resolve();return new Promise(()=>{});}});
+  await turn.prepare("例会");
+  const tasks=Array.from({length:7},(_,i)=>turn.call(turn.grant,"q"+i,"project_list_sources",{}));
+  await gate.promise;
+  turn.end();
+  assert((await tasks[6]).isError);
+});

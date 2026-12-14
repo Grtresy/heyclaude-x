@@ -77,3 +77,12 @@ test("skip formatted labels, ambiguous main parts, inherited defaults, table val
   assert.equal((await parseDocument(stream(left+" "+left.replace("Example","XXXXXXX")),"pdf")).passages.length,0);
   assert.equal((await parseDocument(stream("1 0 0 1 0 0 cm "+left),"pdf")).passages.length,1);
 });
+
+test("unverifiable Markdown HTML and extremely long identifiers remain manual-only",async()=>{
+  for(const markup of ['<span style="display:none">不应提取</span>',"<details>旧记录</details>","<!-- 批注 -->"])
+    assert.equal((await parseDocument(Buffer.from(markup),"md")).state,"skipped");
+  const start=Date.now();
+  const r=await parseDocument(Buffer.from("a".repeat(102400)),"md");
+  assert.match(r.reason!,/标识符/);
+  assert(Date.now()-start<1500);
+});

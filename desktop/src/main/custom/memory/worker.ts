@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import type { Encode } from "./encoder";
 import { modelHome } from "./model-files";
 import { EmbeddingQueue } from "./embedding-queue";
 import { retrieve } from "./retrieval";
@@ -10,9 +11,13 @@ import { allowed, projectRoot, type Safety, type Scope } from "./paths";
 import type { Request, Response } from "./rpc";
 
 let encoder:EmbeddingQueue|undefined;
-function encoding(safety:Safety){
-  encoder??=new EmbeddingQueue(fileURLToPath(new URL("./encoder-worker.js",import.meta.url)),modelHome(safety.userData));
-  return encoder.encode;
+function encoding(safety:Safety):Encode {
+  return async(text,query,signal)=>{
+    signal?.throwIfAborted();
+    if(!encoder || encoder.closed)
+      encoder=new EmbeddingQueue(fileURLToPath(new URL("./encoder-worker.js",import.meta.url)),modelHome(safety.userData));
+    return encoder.encode(text,query,signal);
+  };
 }
 const reply=(response:Response)=>process.parentPort.postMessage(response);
 class Active {
@@ -83,7 +88,7 @@ async function dispatch(m:Request) {
   const db=existing.index;
   switch(m.method) {
     case "refresh":return existing.scan(m.data.retry);
-    case "list":return db.list(m.data.offset,m.data.limit,m.data.folder);
+    case "list":return db.list(m.data.offset,m.data.limit,m.data.folder,m.data.readable);
     case "search":return retrieve(db,m.data.q,m.data.limit,{folder:m.data.folder});
     case "read":return db.read(m.data.id,m.data.version,m.data.start,m.data.limit,m.data.folder);
     case "validate":return db.validate(m.data.refs,m.data.folder);

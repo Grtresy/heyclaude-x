@@ -9,9 +9,9 @@ import { uuid } from "../chat-workspaces";
 import { privateFolder } from "./catalog";
 import { allowed, checkFile, inventory, readSource, sha, verifyRoot, type Entry, type Scope } from "./paths";
 import { parseDocument, parserVersion, type Extraction } from "./parse";
-import { exactAllowed, expression, lexicalFields, normalize } from "./lexical";
+import { bigrams,exactKeys,exactPassage, expression, lexicalFields, normalize } from "./lexical";
 
-const schema=1;
+const schema=2;
 const ddl=`
 CREATE TABLE meta (project TEXT PRIMARY KEY, epoch TEXT, parser TEXT);
 CREATE TABLE sources(
@@ -21,14 +21,16 @@ CREATE TABLE sources(
 );
 CREATE TABLE parts(
   id INTEGER PRIMARY KEY, source TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
-  part INTEGER NOT NULL, locator TEXT NOT NULL, heading TEXT, body TEXT NOT NULL,
+  part INTEGER NOT NULL, locator TEXT NOT NULL, heading TEXT, body TEXT NOT NULL, fingerprint TEXT NOT NULL,
   UNIQUE(source,part)
 );
 CREATE VIRTUAL TABLE ft USING fts5(words,pairs,codes,title,tokenize='unicode61');
 CREATE TRIGGER cleanup AFTER DELETE ON parts BEGIN DELETE FROM ft WHERE rowid=old.id; END;
-PRAGMA user_version=1;`;
+PRAGMA user_version=2;`;
 type Row=Entry & {id:string; version:string; state:Source["state"]; reason:string|null; observedAt:number; count:number;digest:string};
-type Hit=Row & { part:number; locator:string; heading:string|null; body:string };
+type Hit=Row & { part:number; locator:string; heading:string|null; body:string; fingerprint:string };
+const partDigest=(version:string,count:number,part:number,locator:string,heading:string|null,body:string)=>
+  sha(JSON.stringify([version,count,part,locator,heading,body]));
 export const dbFile=(home:string,id:string)=>{
   if(!uuid(id)) throw new Error("无效的项目编号");
   return path.join(home,id+".sqlite");
@@ -83,9 +85,12 @@ export class ProjectIndex {
       chmodSync(name,0o600);
       db.exec("PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA busy_timeout=2000; PRAGMA secure_delete=ON");
       const version=db.prepare("PRAGMA user_version").get()!.user_version;
-      if(version!==0 && version!==schema) throw new Error("schema");
+      if(version!==0 && version!==1 && version!==schema) throw new Error("schema");
       if(db.prepare("PRAGMA quick_check(1)").get()?.quick_check!=="ok") throw new Error("corrupt");
       db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
+      if(version===1)this.transaction(()=>{
+        db.exec("DELETE FROM sources; DELETE FROM ft; ALTER TABLE parts ADD COLUMN fingerprint TEXT; PRAGMA user_version=2;");
+      });
       if(!version) this.transaction(()=>{
         db.exec(ddl);
         db.prepare("INSERT INTO meta VALUES (?,?,?)").run(scope.id,scope.epoch,parserVersion);
@@ -130,13 +135,18 @@ export class ProjectIndex {
   /** A watcher is advisory. Do not return even a single stale candidate while the next scan is pending. */
   invalidate(rel?:string) {
     if(this.closed) return;
+    if(rel) {
+      const rows=this.db.prepare("SELECT * FROM sources WHERE rel=? OR instr(rel,?)=1").all(rel,rel+"/") as unknown as Row[];
+      if(!rows.length)return;
+      this.task?.abort();
+      this.vectors.cancel();
+      for(const r of rows)this.invalidateRow(r);
+      return;
+    }
     this.generation++;
     this.vectors.cancel();
     this.task?.abort();
-    if(!rel) { this.ready=false; return; }
-    const r=this.db.prepare("SELECT * FROM sources WHERE rel=?").get(rel) as unknown as Row|undefined;
-    if(r) this.invalidateRow(r);
-    else this.ready=false;
+    this.ready=false;
   }
   private invalidateRow(r:Row) {
     this.generation++;
@@ -150,8 +160,16 @@ export class ProjectIndex {
     try { checkFile(this.scope,r.rel,r.stamp); return true; }
     catch { this.invalidateRow(r); this.notify(); return false; }
   }
+  private confirmPart(row:Row,h:Hit|undefined) {
+    if(!h || h.part<0 || h.part>=row.count ||
+       h.fingerprint!==partDigest(row.version,row.count,h.part,h.locator,h.heading,h.body)) {
+      this.invalidateRow(row);
+      this.notify();
+      throw new Error("本机索引损坏，请刷新项目资料");
+    }
+  }
   coverage(folder?:string):Coverage {
-    const c:Coverage={semantic:this.vectors.progress(),total:0,complete:0,partial:0,skipped:0,failed:0,pending:0,
+    const c:Coverage={semantic:this.vectors.progress(folder),total:0,complete:0,partial:0,skipped:0,failed:0,pending:0,
       ignored:this.ignored,clipped:this.clipped,scanning:!!this.task,lastScan:this.lastScan,error:this.error};
     for(const row of this.db.prepare("SELECT state, count(*) AS n FROM sources WHERE instr(rel,?)=1 GROUP BY state").all(folder?folder+"/":"")) {
       const state=row.state as Source["state"];
@@ -160,9 +178,18 @@ export class ProjectIndex {
     }
     return c;
   }
-  list(offset=0,limit=50,folder?:string):SourcePage {
+  list(offset=0,limit=50,folder?:string,readable?:string):SourcePage {
     if(this.closed || !this.scope.enabled) throw new Error("项目没有启用");
     const coverage=this.coverage(folder);
+    if(readable && this.ready) {
+      this.assertUsable();
+      const where=" FROM sources WHERE instr(rel,?)=1 AND count>0 AND state IN ('ready','partial') AND (?='*' OR kind=?)";
+      const args=[folder?folder+"/":"",readable,readable];
+      const all=this.db.prepare("SELECT id,version"+where+" ORDER BY rel").all(...args);
+      const rows=this.db.prepare("SELECT *"+where+" ORDER BY rel LIMIT ? OFFSET ?")
+        .all(...args,bounded(limit,50,100,1),bounded(offset,0,100_000)) as unknown as Row[];
+      return {sources:rows.map(source),total:all.length,coverage,stamp:sha(JSON.stringify(all))};
+    }
     const rows=this.ready ? this.db.prepare("SELECT * FROM sources WHERE instr(rel,?)=1 ORDER BY rel LIMIT ? OFFSET ?")
       .all(folder?folder+"/":"",bounded(limit,50,100,1),bounded(offset,0,100_000)) as unknown as Row[] : [];
     return { sources:rows.map(source),total:this.ready?coverage.total:0,coverage };
@@ -205,11 +232,11 @@ export class ProjectIndex {
     const row=this.row(id);
     if(!row || row.state!=="pending" || row.stamp!==entry.stamp) return;
     checkFile(this.scope,entry.rel,entry.stamp);
-    const insert=this.db.prepare("INSERT INTO parts (source,part,locator,body,heading) VALUES (?,?,?,?,?)");
+    const insert=this.db.prepare("INSERT INTO parts (source,part,locator,heading,body,fingerprint) VALUES (?,?,?,?,?,?)");
     const fields=this.db.prepare("INSERT INTO ft (rowid,words,pairs,codes,title) VALUES (?,?,?,?,?)");
     this.transaction(()=>{
       for(const {p,fields:values} of entries) {
-        const key=insert.run(id,p.part,p.locator,p.text,p.heading??null).lastInsertRowid;
+        const key=insert.run(id,p.part,p.locator,p.heading??null,p.text,partDigest(version,entries.length,p.part,p.locator,p.heading??null,p.text)).lastInsertRowid;
         fields.run(key,...values);
       }
       this.db.prepare("UPDATE sources SET state=?,reason=?,count=?,version=?,digest=?,observedAt=? WHERE id=?")
@@ -283,6 +310,9 @@ export class ProjectIndex {
     const r=this.requireSource(id,version,folder);
     const rows=this.db.prepare("SELECT * FROM parts WHERE source=? AND part>=? ORDER BY part LIMIT ?")
       .all(r.id,bounded(start,0,Math.max(0,r.count-1)),bounded(limit,16,64,1)) as unknown as Hit[];
+    for(let i=0;i<Math.min(limit,r.count-start);i++) {
+      this.confirmPart(r,rows[i]?.part===start+i?rows[i]:undefined);
+    }
     const next=start+rows.length;
     return {source:source(r),passages:rows.map(passage),next:next<r.count ? next : undefined};
   }
@@ -294,12 +324,14 @@ export class ProjectIndex {
     signal?.throwIfAborted();
     this.assertUsable();
     if(generation!==this.generation)throw new Error("来源已改变");
-    const read=this.db.prepare("SELECT s.*,p.part,p.locator,p.heading,p.body FROM parts p JOIN sources s ON s.id=p.source WHERE p.id=?");
+    const read=this.db.prepare("SELECT s.*,p.part,p.locator,p.heading,p.body,p.fingerprint FROM parts p JOIN sources s ON s.id=p.source WHERE p.id=?");
     const matches:Match[]=[];
     for(const key of rows) {
       const row=read.get(key) as unknown as Hit|undefined;
-      if(row && (!folder || row.rel.startsWith(folder+"/")) && this.current(row) && exactAllowed(q,row.rel+"\n"+(row.heading??"")+"\n"+row.body))
+      if(row && (!folder || row.rel.startsWith(folder+"/")) && this.current(row) && exactPassage(q,row.body,row.heading,row.rel)) {
+        this.confirmPart(row,row);
         matches.push({...passage(row),source:source(row)});
+      }
     }
     return matches;
   }
@@ -309,10 +341,21 @@ export class ProjectIndex {
     limit=bounded(limit,10,80,1);
     const query=expression(q);
     const prefix=folder?folder+"/":"";
-    const fields="SELECT s.*,p.part,p.locator,p.heading,p.body FROM parts p JOIN sources s ON s.id=p.source ";
-    const hits=(query ? this.db.prepare(fields+"JOIN ft ON ft.rowid=p.id WHERE ft MATCH ? AND instr(s.rel,?)=1 ORDER BY bm25(ft,2,1,12,3),s.rel,p.part LIMIT ?")
-      .all(query,prefix,Math.max(48,limit*2)) : []) as unknown as Hit[];
+    const fields="SELECT s.*,p.part,p.locator,p.heading,p.body,p.fingerprint FROM parts p JOIN sources s ON s.id=p.source ";
     const needle=normalize(q.trim());
+    const join="JOIN ft ON ft.rowid=p.id WHERE ft MATCH ? AND instr(s.rel,?)=1 ";
+    const cap=Math.max(48,limit*2);
+    let hits:Hit[]=[];
+    if(query && (folder || exactKeys(q).length || [...needle].length<=2)) {
+      // Only the authorized subset contributes to ranking. Round-robin sources BEFORE truncating.
+      const terms=[...new Set([needle,...bigrams(q),...(needle.match(/[a-z0-9_-]{2,}/g)??[])])].slice(0,12);
+      const rank=terms.map(()=>"CAST(instr(lower(p.body),?)>0 AS INTEGER)").join("+");
+      const sql="WITH scoped AS MATERIALIZED ("+fields.replace(" FROM parts",",("+rank+") AS score FROM parts")+join+
+        ") SELECT * FROM (SELECT *,row_number() OVER(PARTITION BY id ORDER BY score DESC,part) AS pos FROM scoped) "+
+        "ORDER BY pos,score DESC,rel,part LIMIT ?";
+      hits=this.db.prepare(sql).all(...terms,query,prefix,cap) as unknown as Hit[];
+    } else if(query) hits=this.db.prepare(fields+join+"ORDER BY bm25(ft,2,1,12,3),s.rel,p.part LIMIT ?")
+      .all(query,prefix,cap) as unknown as Hit[];
     if(needle && needle.length<=2) hits.push(...this.db.prepare(fields+"WHERE instr(s.rel,?)=1 AND (instr(lower(p.body),?)>0 OR instr(lower(s.rel),?)>0) ORDER BY s.rel,p.part LIMIT ?")
       .all(prefix,needle,needle,limit) as unknown as Hit[]);
     const seen=new Set<string>();
@@ -323,13 +366,15 @@ export class ProjectIndex {
       if(seen.has(key)) continue;
       seen.add(key);
       if(!live.has(row.id)) live.set(row.id,this.current(row));
-      if(!live.get(row.id) || !exactAllowed(q,row.rel+"\n"+(row.heading??"")+"\n"+row.body)) continue;
+      if(!live.get(row.id) || !exactPassage(q,row.body,row.heading,row.rel)) continue;
+      this.confirmPart(row,row);
       const hit=passage(row);
       if(row.part+1<row.count && !normalize(row.body).includes(needle)) {
         // Only a pair crossing a split within one page/paragraph needs the adjoining span.
-        const next=this.db.prepare("SELECT body FROM parts WHERE source=? AND part=? AND locator=?").get(row.id,row.part+1,row.locator);
-        if(next) {
-          const right=String(next.body).slice(0,96).replace(/[\uD800-\uDBFF]$/u,"");
+        const next=this.db.prepare("SELECT * FROM parts WHERE source=? AND part=?").get(row.id,row.part+1) as unknown as Hit|undefined;
+        this.confirmPart(row,next);
+        if(next!.locator===row.locator) {
+          const right=String(next!.body).slice(0,96).replace(/[\uD800-\uDBFF]$/u,"");
           const pair=normalize(row.body.slice(-1)+right.slice(0,1));
           if(pair.length===2 && needle.includes(pair)) {hit.text+=right;hit.through=row.part+1;}
         }

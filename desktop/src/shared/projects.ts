@@ -31,7 +31,7 @@ export interface Coverage {
   total: number; complete: number; partial: number; skipped: number; failed: number; pending: number;
   ignored: number; clipped: boolean; scanning: boolean; lastScan?:number; error?:string;
 }
-export interface SourcePage { sources: Source[]; total:number; coverage:Coverage }
+export interface SourcePage { stamp?:string; sources: Source[]; total:number; coverage:Coverage }
 export interface Reading { source:Source; passages:Passage[]; next?:number }
 export interface SearchResult { matches:Match[]; coverage:Coverage; method:string }
 

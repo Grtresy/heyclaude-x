@@ -8,6 +8,7 @@ import type { Citation,Coverage,LocalEvidence,Passage,Source } from "../../../sh
 import type { ToolResult } from "../../../../../src/protocol";
 import type { Authorization } from "./catalog";
 import type { Projects } from "./service";
+import { retrievalQuery } from "./lexical";
 import { sha } from "./paths";
 import { unsafeText } from "./parse";
 
@@ -50,7 +51,8 @@ function cut(item:EvidenceItem):EvidenceItem|undefined {
     else lo=n;
   }
   if(!lo)return;
-  return {...item,excerpt:chars.slice(0,lo).join("")};
+  while(lo>0&&/[a-z0-9_\-‐‑‒–—−]/i.test(chars[lo-1].normalize("NFKC"))&&/[a-z0-9_\-‐‑‒–—−]/i.test(chars[lo]?.normalize("NFKC")??""))lo--;
+  return lo?{...item,excerpt:chars.slice(0,lo).join("")}:undefined;
 }
 
 /** One desktop message and one connection grant. All text stays transient. */
@@ -63,6 +65,7 @@ export class ProjectTurn {
   private total=0;
   private blocks=1;
   private expired=false;
+  private abort=new AbortController();
   private prepared=false;
   private approvalRequested=false;
   private cursors=new Map<string,Cursor>();
@@ -85,6 +88,7 @@ export class ProjectTurn {
   }
   end(){
     this.expired=true;
+    this.abort.abort();
     this.cursors.clear();
     this.ids.clear();
     this.refs.clear();
@@ -116,7 +120,7 @@ export class ProjectTurn {
     if(this.extras)throw stop();
     this.extras=extras;
     this.check();
-    const data=await this.db.search(this.p,question.slice(0,512),16,this.folder);
+    const data=await this.db.search(this.p,retrievalQuery(question),16,this.folder);
     this.check();
     const result:ProjectContext={items:[],coverage:status(data.coverage),
       ...(extras.preferences?{preferences:extras.preferences}:{}),...(extras.changed?{changed:true}:{})};
@@ -131,6 +135,7 @@ export class ProjectTurn {
       local.push({...entry,digest:sha(candidate.excerpt),limited:candidate.limited});
     };
     for(const {item,local:entry} of extras.records??[]) {
+      if(item.kind!==entry.kind || this.folder && (item.kind!=="decision" || !entry.citation))continue;
       const ref=this.ref();
       append({...item,ref},{...entry,ref});
     }
@@ -158,7 +163,14 @@ export class ProjectTurn {
   private async more(signal?:AbortSignal) {
     if(this.approvalRequested || this.blocks>=maxCount || !this.turn.extend)return false;
     this.approvalRequested=true;
-    const yes=await this.turn.extend(this.calls,this.total);
+    const cancel=AbortSignal.any([this.abort.signal,AbortSignal.timeout(Math.max(1,this.deadline-Date.now())),...(signal?[signal]:[])]);
+    cancel.throwIfAborted();
+    const yes=await new Promise<boolean>((resolve,reject)=>{
+      const onCancel=()=>reject(stop());
+      cancel.addEventListener("abort",onCancel,{once:true});
+      Promise.resolve().then(()=>this.turn.extend!(this.calls,this.total))
+        .then(resolve,reject).finally(()=>cancel.removeEventListener("abort",onCancel));
+    });
     this.check();
     signal?.throwIfAborted();
     if(yes)this.blocks++;
@@ -187,10 +199,11 @@ export class ProjectTurn {
       return true;
     };
     if(tool==="project_list_sources") {
-      const page=await this.db.list(this.p,start,100,this.folder);
+      const page=await this.db.list(this.p,start,100,this.folder,fields.type??"*");
       this.check();
       body.coverage=status(page.coverage);
-      stamp=JSON.stringify([page.coverage.lastScan,page.total,page.coverage.pending]);
+      stamp=page.stamp;
+      if(page.total && !stamp)throw stop();
       const count=fields.limit??20;
       let i=0;
       for(const s of page.sources){

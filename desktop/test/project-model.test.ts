@@ -12,7 +12,7 @@ test("do not load unverified files or run before opt-out",async t=>{
   writeFileSync(path.join(root,"tokenizer.json"),"{}");
   writeFileSync(path.join(root,"model_quantized.onnx"),"test");
   await assert.rejects(importModel(userData,root));
-  assert(!installed(userData));
+  assert(!await installed(userData));
   if(process.env.ORT_DISABLE_TELEMETRY!=="1") await assert.rejects(Encoder.create(root),/隐私/);
   assert.throws(()=>unit(new Float32Array(384)));
   assert.throws(()=>unit(new Float32Array([1])));
@@ -28,7 +28,7 @@ test("real pinned E5 model and packaged CPU worker, cancelled job, removal, inva
   const {userData}=projectLab(t);
   await importModel(userData,local!);
   const dir=modelHome(userData);
-  assert(installed(userData));
+  assert(await installed(userData));
   await assert.rejects(importModel(userData,local!));
   const queue=new EmbeddingQueue(path.resolve("out/main/encoder-worker.js"),dir);
   t.after(()=>queue.stop());
@@ -48,6 +48,8 @@ test("real pinned E5 model and packaged CPU worker, cancelled job, removal, inva
   queue.stop();
   writeFileSync(path.join(dir,"tokenizer.json"),"{}");
   await assert.rejects(modelFiles(dir));
+  assert(!await installed(userData));
+  writeFileSync(path.join(dir,".DS_Store"),"test");
   await removeModel(userData);
   assert(!existsSync(dir));
   await removeModel(userData);

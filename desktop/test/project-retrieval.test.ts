@@ -81,7 +81,7 @@ test("directory filtering happens before lexical, short word and semantic candid
   const {scope,catalog,file}=projectLab(t);
   for(let i=1;i<=85;i++)file("A%_x/"+i+".md","H-01 住宿方案");
   file("A%_/行程.md","H-01 住宿方案是次日归队");
-  const db=new ProjectIndex(scope,catalog.home,undefined,undefined,async(s,q)=>vector(q||s.length<10?0:1));
+  const db=new ProjectIndex(scope,catalog.home,undefined,undefined,async(s,q)=>{const a=vector(q||s.length<10?0:1);if(a[1])a[0]=0.2;return a;});
   t.after(()=>db.close());
   await db.scan();
   await db.encoded();
@@ -94,4 +94,21 @@ test("directory filtering happens before lexical, short word and semantic candid
       assert.deepEqual(r.matches.map(m=>m.source.name),["A%_/行程.md"]);
     }
   }
+});
+
+test("failures of the query engine surface separately and a retry can recover",async t=>{
+  const {file,scope,catalog}=projectLab(t);
+  file("报销.txt","报销凭证");
+  let fail=true;
+  const db=new ProjectIndex(scope,catalog.home,undefined,undefined,async(text,q)=>{
+    if(q&&fail)throw new Error("unavailable");
+    return vector(0).map(n=>q&&text.includes("绝句")?-n:n);
+  });
+  t.after(()=>db.close());
+  await db.scan();await db.encoded();
+  await retrieve(db,"报销凭证核验");
+  assert.equal(db.coverage().semantic?.state,"failed");
+  fail=false;
+  assert.equal((await retrieve(db,"写首七言绝句")).matches.length,0);
+  assert.equal(db.coverage().semantic?.state,"ready");
 });

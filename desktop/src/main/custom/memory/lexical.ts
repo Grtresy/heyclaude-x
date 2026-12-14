@@ -18,7 +18,7 @@ export function bigrams(s:string) {
 }
 export function lexicalFields(text:string,title:string,adjacent="") {
   const edge=adjacent ? bigrams(text.slice(-1)+adjacent.slice(0,1)) : [];
-  return [tokens(text).join(" "),[...bigrams(text),...edge].join(" "),codes(title+"\n"+text).join(" "),
+  return [tokens(text).join(" "),[...bigrams(text),...edge].join(" "),codes(exactKeys(text).length?text:title).join(" "),
     [...tokens(title),...bigrams(title)].join(" ")];
 }
 const clause=(key:string,terms:string[])=>key+" : ("+[...new Set(terms)].slice(0,48)
@@ -39,3 +39,24 @@ export const exactAllowed=(q:string,source:string)=>{
   const ids=exactKeys(source);
   return !keys.length || keys.some(k=>ids.includes(k));
 };
+
+/** Prefer identifiers in the actual passage. A heading can supply missing context but never override a different key. */
+export function exactPassage(q:string,body:string,heading:string|null,rel:string) {
+  if(!exactKeys(q).length)return true;
+  const strongest=[body,heading??"",rel.split("/").at(-1)!].find(s=>exactKeys(s).length);
+  return !!strongest&&exactAllowed(q,strongest);
+}
+export function retrievalQuery(raw:string) {
+  if(raw.length<=512)return raw;
+  const keys=exactKeys(raw);
+  if(keys.length) {
+    let result="";
+    for(const id of keys) {
+      if(result.length+id.length+1>512)break;
+      result+=(result?" ":"")+id;
+    }
+    return result;
+  }
+  // Cutting through a longer ASCII word must never invent an exact key.
+  return raw.slice(0,512).replace(/[\uD800-\uDBFF]$/u,"").replace(/[a-z0-9_\-‐‑‒–—−]+$/i,"");
+}

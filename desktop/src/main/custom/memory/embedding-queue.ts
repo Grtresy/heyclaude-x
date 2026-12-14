@@ -8,6 +8,7 @@ export class EmbeddingQueue {
   private active?:Job;
   private timer?:NodeJS.Timeout;
   private stopped=false;
+  get closed(){return this.stopped;}
   private ready=false;
   private worker:Worker;
   constructor(script:string,directory:string) {

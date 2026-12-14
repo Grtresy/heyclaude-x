@@ -15,7 +15,8 @@ export type LibraryPage={project?:string;citation?:Citation;tab?:"sources"|"sett
 export function useProjects(scope:string) {
   const [records,setRecords]=useState<Project[]>([]);
   const [error,setError]=useState("");
-  const [tick,setTick]=useState(0);
+  const [ticks,setTicks]=useState<Record<string,number>>({});
+  const tick=(id="")=>(ticks[""]??0)+(id?ticks[id]??0:0);
   const [page,open]=useState<LibraryPage>();
   const pending=useRef(0);
   const load=useCallback(async()=>{
@@ -32,9 +33,22 @@ export function useProjects(scope:string) {
     void load();
     let timer:ReturnType<typeof setTimeout>|undefined;
     if(!api.projects) return;
+    const ids=new Set<string>();
     const off=api.onEvent(event=>{
-      if(event.type!=="project_changed" || timer) return;
-      timer=setTimeout(()=>{timer=undefined; setTick(n=>n+1); void load();},220);
+      if(event.type!=="project_changed")return;
+      ids.add(event.projectId);
+      if(timer)return;
+      timer=setTimeout(()=>{
+        timer=undefined;
+        const batch=[...ids];
+        ids.clear();
+        setTicks(previous=>{
+          const next={...previous};
+          for(const id of batch)next[id]=(next[id]??0)+1;
+          return next;
+        });
+        void load();
+      },220);
     });
     return ()=>{++pending.current;clearTimeout(timer);off?.();};
   },[scope,load]);
@@ -55,7 +69,7 @@ export function ProjectLibrary({library,owner,start,canQuote,currentProject}:{cu
   const {page,records,open,error:registrationError}=library;
   const [model,setModel]=useState<{installed:boolean;present:boolean}>();
   const loadModel=()=>void api.projectModelInfo?.().then(setModel).catch(()=>setModel(undefined));
-  useEffect(()=>{loadModel();},[library.tick]);
+  useEffect(()=>{loadModel();},[library.tick()]);
   const [selection,setSelection]=useState(page?.project);
   const [newFolder,setNewFolder]=useState<{root:string;ticket:string}>();
   const [name,setName]=useState("");
@@ -131,6 +145,26 @@ export function ProjectLibrary({library,owner,start,canQuote,currentProject}:{cu
   </dialog>;
 }
 
+/** Keep the in-flight result. Coalesce repeated background progress while waiting for it. */
+export function useProjectRead(deps:unknown[],tick:number,delay:number,doRead:(active:()=>boolean)=>Promise<void>) {
+  const update=useRef<()=>void>(undefined);
+  useEffect(()=>{
+    let active=true,running=false,again=false;
+    async function read() {
+      if(running){again=true;return;}
+      running=true;
+      do {
+        again=false;
+        await doRead(()=>active);
+      } while(active && again);
+      running=false;
+    }
+    const timer=setTimeout(()=>{update.current=()=>void read();void read();},delay);
+    return ()=>{active=false;clearTimeout(timer);update.current=undefined;};
+  },deps);
+  useEffect(()=>{update.current?.();},[tick]);
+}
+
 function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuote}:{
   installed:boolean;p:Project;library:Library;start:StartProject;owner?:Connection;busy:boolean;canQuote:boolean;
   act:(fn:()=>Promise<unknown>)=>Promise<void>;removed:()=>void;
@@ -153,27 +187,27 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
   const canRead=p.enabled && !p.unavailable;
   const n=20;
   const trimmed=query.trim();
-  useEffect(()=>{
-    let active=true;
+  const tick=library.tick(p.id);
+  useEffect(()=>{setReading(undefined);},[focus,p.id,canRead]);
+  useProjectRead([canRead,p.id,offset,trimmed,refresh],tick,trimmed?130:0,async active=>{
     if(!canRead) {setListing(undefined);setResult(undefined);setReading(undefined);return;}
-    const timer=setTimeout(()=>{
-      void Promise.all([api.projectSources(p.id,offset,n),
-        trimmed ? api.projectSearch(p.id,trimmed,30) : undefined]).then(([list, matches])=>{
-        if(!active) return;
-        if(offset>0&&offset>=list.total) setOffset(Math.max(0,Math.ceil(list.total/n)-1)*n);
-        setListing(list);setResult(matches);setError("");
-      }).catch(e=>{if(active){setError(friendly(e));setResult(undefined);setListing(undefined);}});
-    },trimmed ? 130:0);
-    return ()=>{active=false;clearTimeout(timer);};
-  },[canRead,p.id,offset,trimmed,library.tick,refresh]);
-  useEffect(()=>{
-    setReading(undefined);
+    try {
+      const [list,matches]=await Promise.all([api.projectSources(p.id,offset,n),
+        trimmed ? api.projectSearch(p.id,trimmed,30) : undefined]);
+      if(!active()) return;
+      if(offset>0&&offset>=list.total) setOffset(Math.max(0,Math.ceil(list.total/n)-1)*n);
+      setListing(list);setResult(matches);setError("");
+    } catch(e){if(active()){setError(friendly(e));setResult(undefined);setListing(undefined);}}
+  });
+  useProjectRead([focus,p.id,canRead,refresh],tick,0,async active=>{
     if(!focus || !canRead)return;
-    let active=true;
-    void api.projectRead(p.id,focus,12).then(value=>{ if(active){setReading(value);setNotice("");} })
-      .catch(()=>{ if(active) setNotice("原文已变化或不可访问。请重新搜索，旧引用不会跳到新版本。"); });
-    return ()=>{active=false;};
-  },[focus,p.id,canRead,library.tick,refresh]);
+    try {
+      const value=await api.projectRead(p.id,focus,12);
+      if(active()){setReading(value);setNotice("");}
+    } catch {
+      if(active()){setReading(undefined);setNotice("原文已变化或不可访问。请重新搜索，旧引用不会跳到新版本。");}
+    }
+  });
   const coverage=listing?.coverage;
   const progress=coverage?.semantic;
   const semantics=p.semantic&&canRead?(progress?.state==="failed"?"语义不可用 · 已回退词法":

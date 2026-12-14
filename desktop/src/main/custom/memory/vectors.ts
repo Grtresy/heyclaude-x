@@ -10,6 +10,7 @@ type Chunk={key:number;version:string;source:string;part:number;heading:string|n
 const missing=" FROM parts p JOIN sources s ON p.source=s.id LEFT JOIN vectors v ON v.chunk=p.id WHERE v.chunk IS NULL";
 export class Vectors {
   private task?:AbortController;
+  private failedQuery=false;
   private state:SemanticProgress["state"];
   private active:Promise<void>=Promise.resolve();
   constructor(private db:DatabaseSync,private encode?:Encode,private notify=()=>{}) {
@@ -18,10 +19,15 @@ export class Vectors {
     if(!encode) db.exec("DELETE FROM vectors");
     else db.prepare("DELETE FROM vectors WHERE model<>? OR length(value)<>?").run(model,4*dimension);
   }
-  progress():SemanticProgress {
+  progress(folder?:string):SemanticProgress {
     if(!this.encode)return {state:"off",done:0,total:0};
+    if(folder) {
+      const row=this.db.prepare("SELECT count(v.chunk) AS done,count(p.id) AS total FROM parts p JOIN sources s ON p.source=s.id LEFT JOIN vectors v ON v.chunk=p.id WHERE instr(s.rel,?)=1").get(folder+"/")!;
+      const total=Number(row.total),done=Number(row.done);
+      return {total,done,state:this.failedQuery||this.state==="failed"?"failed":done===total?"ready":this.state==="limited"?"limited":"pending"};
+    }
     const {done,total}=this.db.prepare("SELECT (SELECT count(*) FROM vectors) AS done,(SELECT count(*) FROM parts) AS total").get()!;
-    return {state:this.state,done:Number(done),total:Number(total)};
+    return {state:this.failedQuery?"failed":this.state,done:Number(done),total:Number(total)};
   }
   settled(){return this.active;}
   cancel(){
@@ -65,7 +71,11 @@ export class Vectors {
   }
   async nearest(query:string,limit:number,signal?:AbortSignal,folder?:string) {
     if(!this.encode || this.state==="failed" || !this.progress().done)return [];
-    const q=await this.encode(query,true,signal);
+    const q=await this.encode(query,true,signal).catch(e=>{
+      if(!signal?.aborted){this.failedQuery=true;this.notify();}
+      throw e;
+    });
+    if(this.failedQuery){this.failedQuery=false;this.notify();}
     signal?.throwIfAborted();
     const best:{key:number;score:number}[]=[];
     // Per-project table only. Bound candidate memory and fetch full source text just for the top hits.
@@ -76,7 +86,7 @@ export class Vectors {
       if(!(value instanceof Uint8Array) || value.byteLength!==dimension*4) continue;
       const bytes=value.byteOffset%4 ? value.slice() : value;
       const score=cosine(q,new Float32Array(bytes.buffer,bytes.byteOffset,dimension));
-      if(!Number.isFinite(score) || best.length>=limit && best.at(-1)!.score>=score) continue;
+      if(!Number.isFinite(score) || score<=0 || best.length>=limit && best.at(-1)!.score>=score) continue;
       const at=best.findIndex(b=>score>b.score);
       best.splice(at<0?best.length:at,0,{key:Number(chunk),score});
       if(best.length>limit)best.pop();

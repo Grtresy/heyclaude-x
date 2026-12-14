@@ -2,12 +2,12 @@ import { documentSignature, extractDocument } from "../../../../../src/client/do
 import type { Passage, SourceState } from "../../../shared/projects";
 import { MAX_TEXT } from "./paths";
 
-export const parserVersion = "visible-2";
+export const parserVersion = "visible-3";
 export type Extraction = { state:Exclude<SourceState,"pending">; passages:Passage[]; reason?:string };
 export const unsafeText = (s:string) => {
   const plain=s.normalize("NFKC").replace(/[\x60*~\u200b-\u200f\ufeff]/g,"").replace(/__+/g,"");
   return /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufffd]/u.test(plain) ||
-  /[a-z]+:\/\/[^\s\/:@]+:[^\s\/@]+@/i.test(plain) ||
+  /[a-z]{1,24}:\/\/[^\s\/:@]+:[^\s\/@]+@/i.test(plain) ||
   /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|sk-(?:ant-)?|AKIA|xox[baprs]-)[\w-]{12,}|(?:password|api[_ -]?key|access[_ -]?token|secret|authorization|口令|密码|私钥|密钥)[ \t]*["']?\s*(?:[:=|]|\n)\s*["']?\S{4,}/i.test(plain);
 };
 
@@ -39,7 +39,7 @@ function splitText(text:string, emit:(body:string)=>void) {
 }
 export function extractPlain(content:string,markdown:boolean):Extraction {
   if(unsafeText(content) || content.startsWith("%PDF-")) return refusal("非普通文本或存在敏感内容");
-  if(markdown && /<!--|<\s*(?:script|style|template)\b|\shidden[\s=>]/i.test(content)) return refusal("含隐藏标记，请手动核对");
+  if(markdown && /<!--|<\s*\/?[a-z][\w:-]*(?:\s|\/?>)|\shidden[\s=>]/i.test(content)) return refusal("含隐藏标记，请手动核对");
   let fence="";
   const passages:Passage[]=[];
   const headings:string[]=[];
@@ -75,8 +75,11 @@ export async function parseDocument(bytes:Uint8Array,kind:string,signal?:AbortSi
   signal?.throwIfAborted();
   if(kind==="md" || kind==="txt"){
     if(bytes.length>MAX_TEXT) return refusal("文本超过大小上限");
-    try { return extractPlain(new TextDecoder("utf-8",{fatal:true}).decode(bytes),kind==="md"); }
+    let text:string;
+    try { text=new TextDecoder("utf-8",{fatal:true}).decode(bytes); }
     catch { return refusal("仅支持 UTF-8 文本"); }
+    try {return extractPlain(text,kind==="md");}
+    catch {return refusal("存在超长连续标识符，需手动核对");}
   }
   if(kind!=="docx" && kind!=="pdf") return refusal("此格式仅支持手动打开");
   if(documentSignature(kind,bytes)!=="document") return refusal("加密或文件类型不符");

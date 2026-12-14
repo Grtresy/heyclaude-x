@@ -198,3 +198,42 @@ test("refresh after parser upgrade discards stale postings and preserves only ma
   assert.equal(fresh.lookup("旧版残留").matches.length,0);
   assert.equal(fresh.lookup("正常材料").matches[0].source.id,old.id);
 });
+
+test("a damaged excerpt, gap or locator invalidates the source before rendering or sending",async t=>{
+  const {scope,catalog,file}=projectLab(t);
+  file("1.md","H-01 待审\n\n第二段");
+  const db=new ProjectIndex(scope,catalog.home);
+  const raw=new DatabaseSync(dbFile(catalog.home,scope.id));
+  t.after(()=>{raw.close();db.close();});
+  for(const sql of ["UPDATE parts SET body='H-01 已完成'","UPDATE parts SET locator='第 2 页'","DELETE FROM parts WHERE part=0"]) {
+    await db.scan();
+    const s=db.list().sources[0];
+    assert.equal(db.lookup("H-01").matches[0].text,"H-01 待审");
+    raw.exec(sql);
+    if(sql.includes("body"))assert.throws(()=>db.lookup("H-01"),/损坏/);
+    else assert.throws(()=>db.read(s.id,s.version),/损坏/);
+    assert.equal(db.list().coverage.pending,1);
+    await assert.rejects(db.validate([s]));
+  }
+});
+
+test("an ordinary code edit cannot blank the project, scoped ranking and counters ignore a sibling",async t=>{
+  const {scope,catalog,file}=projectLab(t);
+  file("public/a.txt","alpha");
+  file("public/b.txt","omega");
+  const db=new ProjectIndex(scope,catalog.home,undefined,undefined,async()=>new Float32Array(384).fill(0.25));
+  t.after(()=>db.close());
+  await db.scan();
+  await db.encoded();
+  const before=db.lookup("alpha omega",5,"public");
+  db.invalidate("helper.ts");
+  assert.equal(db.list().total,2);
+  for(let i=0;i<6;i++)file("other/"+i+".txt","alpha");
+  await db.scan();
+  await db.encoded();
+  const after=db.lookup("alpha omega",5,"public");
+  assert.deepEqual(before.matches,after.matches);
+  assert.deepEqual(after.coverage.semantic,{total:2,done:2,state:"ready"});
+  db.invalidate("public");
+  assert(!db.lookup("alpha omega",5,"public").matches.length);
+});
