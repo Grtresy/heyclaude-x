@@ -53,8 +53,11 @@ export class SshTargets {
   private legacyKey(p:SshConnection,s:SavedSession) {
     return digest(JSON.stringify([p.id,s.meta.id,s.resume?.sessionId,s.resume?.secret]));
   }
+  private standaloneLegacy(s:SavedSession) {
+    return !s.meta.sshTarget&&!s.meta.memoryIdentity&&!s.meta.workspaceId&&!s.meta.projectId&&!!s.resume;
+  }
   needsReview(p:Connection,s:SavedSession) {
-    return p.kind==="ssh"&&!s.meta.sshTarget&&!s.meta.memoryIdentity&&!s.meta.workspaceId&&!!s.resume&&
+    return p.kind==="ssh"&&this.standaloneLegacy(s)&&
       this.legacy.get(this.legacyKey(p,s))!==p.sshTarget;
   }
   approveLegacy(p:SshConnection,s:SavedSession) {
@@ -66,7 +69,7 @@ export class SshTargets {
     if(p.kind!=="ssh")return;
     this.verify(p);
     if(s.meta.sshTarget===p.sshTarget)return;
-    if(!s.meta.sshTarget&&!s.meta.memoryIdentity&&!s.meta.workspaceId&&
+    if(this.standaloneLegacy(s)&&
         this.legacy.get(this.legacyKey(p,s))===p.sshTarget)return;
     throw changed();
   }

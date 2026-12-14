@@ -277,3 +277,13 @@ test("recovery after an endpoint round trip binds both parked editors to the ori
   change();
   assert.equal(reopened.info(other.draftId).options,undefined);
 });
+
+test("a captured target may finish saving its own transcript without granting access to the new target",async t=>{
+  const {registry,change}=setup(t);
+  const {scope}=await started(registry);
+  change();
+  assert.throws(()=>registry.retain(scope));
+  assert.throws(()=>registry.retain(scope,"other"));
+  assert.doesNotThrow(()=>registry.retain(scope,"first"));
+  assert.throws(()=>registry.retain({...scope,conversationKey:randomUUID()},"first"));
+});

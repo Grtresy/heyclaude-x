@@ -125,9 +125,13 @@ export class PeerDirectory implements SessionPeers {
     return this.send(source, owner, input);
   }
 
+  private sameServer(source:PeerSession,target:SessionMeta) {
+    return source.meta.connectionId===target.connectionId&&source.meta.sshTarget===target.sshTarget;
+  }
+
   private list(source: PeerSession, owner: string) {
-    const live = this.host.live(owner).filter(s => s.meta.connectionId === owner);
-    const records = this.host.records(owner).filter(m => m.connectionId === owner && m.id !== source.meta.id && !m.taskId);
+    const live = this.host.live(owner).filter(s => this.sameServer(source,s.meta));
+    const records = this.host.records(owner).filter(m => this.sameServer(source,m) && m.id !== source.meta.id && !m.taskId);
     const recent = records.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 30);
     return JSON.stringify(recent.map(m => {
       const target = live.find(s => s.meta.id === m.id);
@@ -151,7 +155,7 @@ export class PeerDirectory implements SessionPeers {
       try {
         child = await this.host.open(owner, approval.workspace, options, signal, source);
         signal.throwIfAborted();
-        if (!online(source) || !online(child) || this.host.quitting()) throw new Error("会话已断开");
+        if (!online(source) || !online(child) || !this.sameServer(source,child.meta) || this.host.quitting()) throw new Error("会话已断开");
         if (child.peerMode !== approval.mode || source.peerStartOptions.mode !== approval.mode)
           throw new Error("启动期间审批模式已改变，请重新发起并确认");
         const from = identity(source);
@@ -172,10 +176,10 @@ export class PeerDirectory implements SessionPeers {
     const message = peerText(input.message);
     const id = input.session_id;
     if (typeof id !== "string" || !id) throw new Error("请提供目标对话 ID");
-    const target = this.host.live(owner).find(s => s.meta.connectionId === owner && (s.meta.localId === id || s.meta.id === id));
+    const target = this.host.live(owner).find(s => this.sameServer(source,s.meta) && (s.meta.localId === id || s.meta.id === id));
     if (target === source) throw new Error("不能给本对话发送消息");
     if (target?.meta.taskId) throw new Error("无人值守运行不能接收跨对话消息");
-    if (!target && !this.host.records(owner).some(m => m.connectionId === owner && (m.id === id || m.localId === id))) throw new Error("在这台服务器上找不到目标对话");
+    if (!target && !this.host.records(owner).some(m => this.sameServer(source,m) && (m.id === id || m.localId === id))) throw new Error("在这台服务器上找不到目标对话");
     if (!target || !online(target)) throw new Error("目标对话不在线，请在窗口中继续它，或用 start_session 启动新对话");
     this.recentSends(source);
     return { approval: { action: "send", targetId: target.meta.localId, title: peerTitle(target.meta.title), mode: target.peerMode,
@@ -185,7 +189,7 @@ export class PeerDirectory implements SessionPeers {
       execute: () => {
         const recent = this.recentSends(source);
         const state = status(target);
-        if (!online(source) || !online(target)) throw new Error("会话已断开");
+        if (!online(source) || !online(target) || !this.sameServer(source,target.meta)) throw new Error("会话已断开");
         const bypass = isBypassPeer(target);
         // Only messages into the Bypass class from another class wait for the user (owner's decision 2026-11-30).
         const hold = bypass && !isBypassPeer(source);

@@ -144,3 +144,20 @@ test("delivery samples both permission classes at execution, including the plan 
   d.peers.closed(a, true); d.peers.declined(b, a.meta.localId!);
   assert.equal(d.events.length, before);
 });
+
+test("the same profile cannot list or address peers across a changed SSH destination",async()=>{
+  const d=directory(),source=d.add("source"),current=d.add("current"),old=d.add("old"),offline=d.add("archived");
+  source.meta.sshTarget=current.meta.sshTarget="B";
+  old.meta.sshTarget=offline.meta.sshTarget="A";
+  await offline.close();
+  d.add("legacy");
+  const rows=JSON.parse(String(d.peers.prepare(source,"list_sessions",{}).execute(signal)));
+  assert.deepEqual(rows.map((r:{title:string})=>r.title),["current"]);
+  for(const id of ["old","old-local","archived","legacy"])
+    assert.throws(()=>d.peers.prepare(source,"send_to_session",{session_id:id,message:"test"}),/找不到/);
+  const prepared=d.peers.prepare(source,"send_to_session",{session_id:"current",message:"test"});
+  current.meta.sshTarget="C";
+  assert.throws(()=>prepared.execute(signal),/目标|断开/);
+  await assert.rejects(async()=>d.peers.prepare(source,"start_session",{prompt:"test"}).execute(signal),/目标|断开/);
+  assert(!d.events.length);
+});

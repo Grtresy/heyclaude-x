@@ -947,6 +947,7 @@ export class LiveSession {
    * turn goes on. The answer arrives as `side_answer` and fills this session's card.
    */
   askSide(question: string) {
+    this.cfg.verifyWorkspace?.();
     if (!this.sideQuestions) throw new Error("这个服务器不支持旁路问题（/btw），请升级服务器。");
     if (!this.connected || (this.status !== "ready" && this.status !== "busy")) throw new Error("还没连上服务器，旁路问题没有发出");
     const message = this.side.begin(question);
@@ -1556,6 +1557,7 @@ export class LiveSession {
   private nextPaused = false;
 
   queueNext(text: string, images: UserImageBlock[] = []) {
+    this.cfg.verifyWorkspace?.();
     this.requireImageSupport(images);
     if (this.status === "closed") throw new Error("会话已关闭");
     if (this.status === "ready" && !this.nextQueue.length && !this.nextPaused) { this.sendPrompt(text, { images,desktop:true }); return; } // nothing to wait for

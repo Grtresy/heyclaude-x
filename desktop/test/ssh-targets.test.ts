@@ -133,10 +133,14 @@ test("older SSH credentials cannot be used before explicit confirmation, by anot
   const p=targets.bind(a);
   const legacy:SavedSession={meta:{id:"one",title:"旧记录",model:"test",createdAt:1,updatedAt:1,workspace:"sample"},items:[],
     resume:{sessionId:"one",serverUrl:"ssh:A:work:config",secret:"fake"}};
+  const projectFork={...legacy,meta:{...legacy.meta,projectId:randomUUID()}};
+  assert(!targets.needsReview(p,projectFork));
+  assert.throws(()=>targets.approveLegacy(p,projectFork));
   assert(targets.needsReview(p,legacy));
   assert.throws(()=>targets.verifySaved(p,legacy));
   targets.approveLegacy(p,legacy);
   targets.verifySaved(p,legacy);
+  assert.throws(()=>targets.verifySaved(p,projectFork));
   assert.throws(()=>targets.verifySaved(p,{...legacy,resume:{...legacy.resume!,secret:"changed"}}));
   assert.throws(()=>targets.verifySaved(p,{...legacy,meta:{...legacy.meta,sshTarget:"old"}}));
   host="new.invalid";

@@ -284,9 +284,15 @@ export class ChatWorkspaces {
   }
 
   /** A derived conversation holds its own reference even if the list index is later lost. */
-  retain(scope: ConversationScope) {
+  retain(scope: ConversationScope,captured?:string) {
     const r = this.rows.find(row => row.workspaceId === scope.workspaceId);
-    if (!r || !uuid(scope.conversationKey) || !this.current(r) || !["sent","starting"].includes(r.state)) throw new Error(invalid);
+    if (!r || !uuid(scope.conversationKey) || !["sent","starting"].includes(r.state)) throw new Error(invalid);
+    if(captured!==undefined) {
+      // An existing holder may finish its local transcript even if the SSH alias now points elsewhere.
+      if(digest(captured)!==r.endpoint)throw new Error(invalid);
+      if(r.holders.includes(scope.conversationKey))return;
+    }
+    if(!this.current(r))throw new Error(invalid);
     if (!r.holders.includes(scope.conversationKey)) this.update(r, { holders:[...r.holders,scope.conversationKey] });
   }
   release(scope: ConversationScope) {

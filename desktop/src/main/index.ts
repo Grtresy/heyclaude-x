@@ -813,7 +813,9 @@ const peers = new PeerDirectory({
     } : source.meta.projectId && source.meta.workspace===workspace ? {
       surface:"code",projectId:source.meta.projectId,conversationKey:randomUUID(),memoryOff:true,
     } : undefined;
-    return openInteractive(workspace, connectionById(owner), { scope, peerOptions, signal });
+    const profile=connectionById(owner);
+    if((profile.kind==="ssh"?profile.sshTarget:undefined)!==source.meta.sshTarget)throw Error("服务器目标已变化");
+    return openInteractive(workspace, profile, { scope, peerOptions, signal });
   },
   quitting: () => quitting,
 });
@@ -1088,7 +1090,7 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
         // Claude Code's generated title (session.ts onAiTitle) also reaches the open conversation's header.
         if (current === session && view.meta && view.meta.title !== snapshot.meta.title) { view.meta = { ...view.meta, title: snapshot.meta.title }; pushView(); }
         try {
-          if (snapshot.meta.surface === "chat") chats(profile.id).retain(snapshot.meta);
+          if (snapshot.meta.surface === "chat") chats(profile.id).retain(snapshot.meta,connectionScope(profile));
           local.transcripts.save(snapshot);
         }
         finally {

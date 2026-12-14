@@ -933,3 +933,17 @@ test("ordinary desktop replies and the ready queue shortcut retain one durable c
   assert.equal(events.at(-1),"kept preflight");
   assert.equal(prompts(b.socket).length,1);
 });
+
+test("a changed destination denies side questions and new queued drafts before either is accepted",async t=>{
+  let moved=false;
+  const {make}=await setup(t);
+  const a=make({...caps,sideQuestion:true},{verifyWorkspace(){if(moved)throw Error("目标已变化");}});
+  a.send();await settle(()=>!!last(a.socket));a.received();
+  moved=true;
+  const frames=a.socket.sent.length;
+  assert.throws(()=>a.s.askSide("旁路"),/目标/);
+  assert.throws(()=>a.s.queueNext("新草稿"),/目标/);
+  assert(!a.s.hasQueuedDrafts);
+  assert.equal(a.socket.sent.length,frames);
+  a.done();
+});
