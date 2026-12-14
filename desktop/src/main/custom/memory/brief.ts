@@ -5,6 +5,13 @@ import { projectLabel } from "../../../../../src/project-label";
 import { plain, type Knowledge, type BriefRecord, type BriefScope } from "./knowledge";
 import type { Projects } from "./service";
 import { sha } from "./paths";
+import { normalize } from "./lexical";
+
+// Compare a complete task, including its identifiers, dates and qualifiers. Never use fuzzy similarity.
+const task=(r:BriefRecord)=>normalize(r.item.excerpt)
+  .replace(/^(?:[-*+]\s*)?(?:\[[ x]\]\s*)?/,"")
+  .replace(/^(?:已完成|已交付|已办|完成项|下一步|后续安排|接下来|待办|done|completed|next steps?|to do|todo)\s*:\s*/,"")
+  .replace(/[。.]\s*$/,"").replace(/\s+/g," ").trim();
 
 type Store=Pick<Projects,"outline"|"authorize"|"validate">;
 
@@ -36,17 +43,22 @@ export async function projectBrief(db:Store,book:Knowledge,scope:BriefScope,rece
     const other:BriefRecord[]=[];
     for(const section of BRIEF_SECTIONS) {
       const choices=known.records.filter(r=>r.section===section);
-      if(!choices.length)choices.push(...automatic.filter(r=>r.section===section));
+      if(!choices.some(r=>r.item.status==="confirmed"))choices.push(...automatic.filter(r=>r.section===section));
       if(!choices.length)continue;
       const [first,...rest]=choices;
       records.push(first);
-      const opposing=first.item.conflict?rest.find(r=>r.item.conflict&&r.item.excerpt!==first.item.excerpt):undefined;
+      const opposing=first.item.conflict?rest.find(r=>r.item.conflict&&r.dispute===first.dispute&&r.item.excerpt!==first.item.excerpt):undefined;
       if(opposing)records.push(opposing);
       other.push(...rest.filter(r=>r!==opposing));
     }
     records.push(...other);
   }
-  return {records,partial,changed:known.changed,dependencies:known.dependencies,verify:known.verify};
+  const done=records.filter(r=>r.section==="done"&&!r.item.conflict&&r.item.status!=="proposal");
+  const current=records.filter(r=>r.section!=="next"||r.item.conflict||!done.some(d=>
+    task(d)===task(r)&&(d.item.status==="confirmed"&&
+      (r.item.status!=="confirmed"||d.local.observedAt>=r.local.observedAt)||
+      d.item.kind==="file"&&r.item.kind==="file"&&d.local.citation?.id===r.local.citation?.id)));
+  return {records:current,partial,changed:known.changed,dependencies:known.dependencies,verify:known.verify};
 }
 
 /** A local inspection never grants access. With an active connection, never fall back to a broader scope. */

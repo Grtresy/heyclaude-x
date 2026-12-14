@@ -139,7 +139,7 @@ export class EvidenceJob {
       this.history?.selected(scope,this.stop.signal),
     ]);
     this.verify();
-    const confirmed=decisions?.records.filter(r=>r.item.status==="confirmed"&&!r.item.conflict).map(r=>r.item.excerpt);
+    const confirmed=decisions?.records.filter(r=>r.item.status==="confirmed"&&!r.item.conflict&&!r.viaAlias).map(r=>r.item.excerpt);
     const history=selected?this.history?.rank(scope,text,selected,confirmed):undefined;
     this.verifyHistory=history?.verify;
     this.verify();

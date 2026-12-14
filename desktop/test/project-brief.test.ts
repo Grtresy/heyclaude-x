@@ -294,3 +294,54 @@ test("B2 revoked source check never releases a pending packet and leaving an emp
   await assert.rejects(changed.revalidate());
   assert(changed.checkingSource);
 });
+
+test("B4 explicit aliases retrieve one approved contact only, never stand in for an exact ID or authorize another folder",async t=>{
+  const {index,addRecord,book,full,catalog,root,scope,project,file}=active(t);
+  file("公开/清单.md","核对信息");
+  await index.scan();
+  const record={section:"people" as const,status:"confirmed" as const,statement:"阿榆负责版权联络，材料见校样附录。"};
+  for(const aliases of [["A"],["PR-109"],[".."],["阿榆","阿榆"],["/home/private"]])
+    await assert.rejects(addRecord({...record,aliases}));
+  await addRecord({...record,aliases:["版权同学","榆树","art lead"]});
+  const match=async(q:string)=>JSON.stringify((await book.select(full,q)).records.map(r=>r.item));
+  const contact=await match("请问榆树是谁");
+  assert(contact.includes("阿榆")&&contact.includes("榆树")&&!contact.includes("art lead"));
+  assert((await match("ART LEAD")).includes("阿榆"));
+  assert(!(await match("part lead")).includes("阿榆"));
+  assert.equal(await match("PR-109 榆树"),"[]");
+  const only=catalog.allow(project,"A","full",grantFolder(scope,path.join(root,"公开")))!;
+  assert.equal((await book.select(only,"榆树")).records.length,0);
+  const again=catalog.allow(project,"A","full")!;
+  const id=(await book.list(project)).records[0].id;
+  await book.update({revision:book.revision,request:randomUUID(),project,action:{op:"forget",id}});
+  assert.equal((await book.select(again,"榆树")).records.length,0);
+});
+
+test("B4 direct progress statements, no guesses from a question or hypothetical, and no repeat of a completed task",async t=>{
+  const {file,book,db,full,index,addRecord}=active(t);
+  file("要点.md",[
+    "本项目旨在编写口述史。",
+    "目前正在校对图注。",
+    "我们已完成了报告答辩。",
+    "下一步将整理照片。",
+    "团队尚未完成翻译。",
+    "我们已经完成设备检查了吗？",
+    "如果已完成授权，请联系团队。",
+    "Our goal is to document the journey.",
+    "We have completed the map.",
+    "## 任务清单\n- [ ] 交付 ZB-09 清单\n- [x] 交付 ZB-09 清单\n- [ ] 交付 ZB-08 清单",
+  ].join("\n\n"));
+  await index.scan();
+  const {records}=await projectBrief(db,book,full);
+  for(const [section,label] of [["goal","口述史"],["stage","图注"],["done","答辩"],["next","照片"],["goal","document"],["done","the map"],["done","ZB-09"],["next","ZB-08"]])
+    assert(records.some(r=>r.section===section&&r.item.excerpt.includes(label)),label+JSON.stringify(records.map(r=>r.item.excerpt)));
+  assert(!records.some(r=>/翻译|设备|授权/.test(r.item.excerpt)||r.section==="next"&&r.item.excerpt.includes("ZB-09")));
+  await addRecord({statement:"等待回复",section:"stage",status:"proposal"});
+  const suggested=await projectBrief(db,book,full);
+  assert.equal(suggested.records.filter(r=>r.section==="stage").length,2);
+  await addRecord({statement:"排版",section:"stage",status:"confirmed"});
+  await addRecord({statement:"终审",section:"stage",status:"confirmed"});
+  const both=(await projectBrief(db,book,full)).records;
+  assert.equal(both.filter(r=>r.section==="stage"&&r.item.conflict).length,2);
+  assert(both.filter(r=>r.item.status==="proposal").every(r=>!r.item.conflict));
+});

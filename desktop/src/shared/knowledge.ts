@@ -19,6 +19,7 @@ export type Decision={
   kind:"decision"|"external";
   topic?:string;
   section?:BriefSection;
+  aliases?:string[];
   statement:string;
   asOf?:string;
   recordedAt:number;
@@ -34,6 +35,7 @@ export type DecisionView=Decision & {stale?:boolean;conflict?:boolean};
 export type Decisions={revision:number;records:DecisionView[]};
 export type DecisionInput={
   section?:BriefSection;
+  aliases?:string[];
   statement:string;
   topic?:string;
   asOf?:string;

@@ -71,7 +71,7 @@ export function MemoryPreferences({project}:{project?:string}) {
   </div>;
 }
 
-export type DecisionDraft=DecisionInput&{basis?:string;checkedRevision?:number};
+export type DecisionDraft=DecisionInput&{aliasText?:string;basis?:string;checkedRevision?:number};
 export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
   p:Project;draft?:DecisionDraft;edit:(draft?:DecisionDraft)=>void;view:(c:Citation)=>void;
   act:(action:()=>Promise<unknown>)=>Promise<void>;busy:boolean;tick:number;focus?:string;
@@ -102,24 +102,33 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
   };
   const replaces=items.find(r=>r.id===draft?.supersedes);
   const external=draft?.kind==="external";
+  const aliasText=draft?.aliasText??draft?.aliases?.join("、")??"";
+  const aliases=aliasText.split(/[,，、]/).map(v=>v.trim()).filter(Boolean);
+  const invalidAliases=aliases.length>5||aliases.some(a=>[...a].length<2||[...a].length>24);
   const expired=draft?.checkedRevision!==undefined&&value&&draft.checkedRevision!==value.revision;
   if(draft)return <form className="decision-form" onSubmit={e=>{
     e.preventDefault();
-    const {basis,checkedRevision,...data}=draft;
-    mutate({op:"add",data},checkedRevision);
+    const {basis,checkedRevision,aliasText,...data}=draft;
+    if(invalidAliases)return;
+    mutate({op:"add",data:{...data,aliases:aliases.length?aliases:undefined}},checkedRevision);
   }}>
     <h3>{external?"登记外部资料指引":replaces?"更正并替代决定":draft.citation?"从原文保存决定":"添加项目声明"}</h3>
     <p>「{p.name}」的获准连接可以使用以下文字。{draft.citation?"原文变化时会暂停引用。":"原对话和私有链接不会随声明共享。"}</p>
     {replaces&&<p className="replaces">将替代　{replaces.statement}</p>}
     {expired?<p role="alert">记录已变化。请取消后重新核对依据，或保留文字作为未绑定的提议。
       <button type="button" className="link" disabled={busy} onClick={()=>edit({statement:draft.statement,
-        section:draft.section,topic:draft.topic,asOf:draft.asOf,status:"proposal",basis:"未绑定原文，请重新核实。"})}>改为提议</button>
+        section:draft.section,aliasText,topic:draft.topic,asOf:draft.asOf,status:"proposal",basis:"未绑定原文，请重新核实。"})}>改为提议</button>
     </p>:draft.basis&&<p className="replaces">{draft.basis}</p>}
     {!external&&<label>概览用途 <select data-testid="decision-section" value={draft.section??"decision"}
       onChange={e=>edit({...draft,section:e.target.value as DecisionInput["section"]})}>
       {Object.entries(briefLabels).map(([k,name])=><option key={k} value={k}>{name}</option>)}
     </select></label>}
     <label>主题 <input data-testid="decision-topic" value={draft.topic??""} placeholder="例如　第三站住宿" maxLength={64} onChange={e=>edit({...draft,topic:e.target.value})}/></label>
+    {!external&&<label>别名（可选）
+      <input data-testid="decision-aliases" placeholder="例如　主编、小榆" value={aliasText} maxLength={155}
+        onChange={e=>edit({...draft,aliasText:e.target.value})}/>
+      <small>{invalidAliases?"请检查长度和数量。":""}用顿号分隔，最多 5 个，每个 2–24 字。命中时会带上该别名，请勿填写编号。</small>
+    </label>}
     <label>{external?"资料位置与核验范围":"保存到项目的内容"}
       <textarea autoFocus value={draft.statement} rows={4} data-testid="decision-text" required onChange={e=>edit({...draft,statement:e.target.value})}/>
       <small>{[...draft.statement].length} / 500</small>
@@ -132,7 +141,7 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
     {external&&<p>只用于提醒核验。应用不会访问外部台账，也无法确认实时进展。</p>}
     {error&&<p role="alert">{error}</p>}
     <div className="library-buttons"><button className="secondary" type="button" disabled={busy} onClick={()=>edit(undefined)}>取消</button>
-      <button className="primary" data-testid="save-decision" disabled={busy||!!expired||!ready||!value||!draft.statement.trim()||[...draft.statement].length>500}>
+      <button className="primary" data-testid="save-decision" disabled={busy||invalidAliases||!!expired||!ready||!value||!draft.statement.trim()||[...draft.statement].length>500}>
         {draft.supersedes?"确认替代":external?"保存指引":draft.status==="confirmed"?"确认并保存到项目":"保存提议"}
       </button></div>
   </form>;
@@ -146,7 +155,7 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
     <div className="decision-list" data-testid="decisions">
       {!items.length&&<p>{value?"暂无决定。查阅资料时可以从原文确认采用，也可以在这里保存提议。":"正在核对依据…"}</p>}
       {focus&&value&&!items.some(r=>r.id===focus)&&<p role="alert">这条引用已不可用。</p>}
-      {order.filter(d=>((d.topic??"")+d.statement).toLowerCase().includes(query.trim().toLowerCase())).map(d=>{
+      {order.filter(d=>((d.topic??"")+d.statement+(d.aliases??[]).join(" ")).toLowerCase().includes(query.trim().toLowerCase())).map(d=>{
         const old=items.find(r=>r.id===d.supersedes);
         const available=ready&&!busy;
         return <article key={d.id} data-testid="decision" className={focus===d.id?"marked":""}>
@@ -154,6 +163,7 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
             {d.topic&&<strong>{d.topic}</strong>}
             {!d.enabled&&<span>已停用</span>}{d.stale&&<span>依据已变化 · 待核验</span>}{d.conflict&&<span>同主题多条确认 · 请核对</span>}</header>
           <div>{d.statement}</div>
+          {d.aliases?.length&&<p>别名　{d.aliases.join("、")}</p>}
           {d.historyIncomplete&&<p>更早的决定记录不完整。</p>}
           {old&&<details><summary>查看被替代的决定</summary><p>{old.statement}</p></details>}
           <p>{d.asOf?d.asOf+(d.kind==="external"?" 核验":" 原文")+" · ":""}{new Date(d.recordedAt).toLocaleString("zh-CN")} 登记</p>
@@ -168,7 +178,7 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
             {d.kind==="decision"&&d.enabled&&d.status==="proposal"&&<button className="link" disabled={!available||!!d.stale}
               onClick={()=>mutate({op:"confirm",id:d.id})}>确认采用</button>}
             {d.enabled&&d.status==="confirmed"&&<button className="link" disabled={!available}
-              onClick={()=>edit({status:"confirmed",section:d.section,topic:d.topic,statement:d.statement,supersedes:d.id})}>更正并替代</button>}
+              onClick={()=>edit({status:"confirmed",section:d.section,aliases:d.aliases,topic:d.topic,statement:d.statement,supersedes:d.id})}>更正并替代</button>}
             <button className="link" disabled={busy||!d.enabled&&(!ready||!!d.stale)} onClick={()=>mutate({op:"toggle",id:d.id,enabled:!d.enabled})}>{d.enabled?"停用":"启用"}</button>
             <button className="link danger" disabled={busy} onClick={()=>{deleting(d);alsoExclude(false);}}>删除…</button>
           </div>}

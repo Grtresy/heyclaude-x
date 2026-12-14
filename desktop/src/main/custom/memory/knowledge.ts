@@ -37,6 +37,21 @@ const dayValid=(s:string)=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
 const topicKey=(s:string)=>normalize(s.trim()).replace(/\s+/g," ");
 export const plain=(s:string,max:number)=>typeof s==="string" && !!s.trim() && [...s].length<=max &&
   !unsafeText(s) && !/(?:\/(?:Users|home|private|var|root|Volumes|mnt|media|tmp|opt|srv|data|etc)\/|~[\\/]|file:\/\/|(?<![a-z])[a-z]:[\\/]|\\{2}[^\\]+\\)|\p{Surrogate}/iu.test(s);
+const validAliases=(v:unknown):v is string[]=>Array.isArray(v)&&v.length>0&&v.length<=5&&
+  v.every(a=>plain(a,24)&&[...a.trim()].length>=2&&a===a.trim()&&!exactKeys(a).length&&
+    /^[\p{L}\p{N}][\p{L}\p{N} ·.'’_-]*[\p{L}\p{N}]$/u.test(a))&&new Set(v.map(topicKey)).size===v.length;
+function aliasFor(r:Decision,question:string) {
+  if(!r.aliases?.length||exactKeys(question).length)return;
+  const q=topicKey(question);
+  return r.aliases.find(a=>{
+    const alias=topicKey(a);
+    const at=q.indexOf(alias);
+    if(at<0)return false;
+    if(/^[a-z0-9]/.test(alias)&&/[a-z0-9_-]/.test(q[at-1]??""))return false;
+    if(/[a-z0-9]$/.test(alias)&&/[a-z0-9_-]/.test(q[at+alias.length]??""))return false;
+    return true;
+  });
+}
 const optionsValid=(p:MemoryOptions)=>!!p && [p.enabled,p.history,p.extract,p.background].every(v=>typeof v==="boolean")
   && validPreferences(p.preferences) && Object.keys(p).every(k=>["enabled","history","preferences","extract","background"].includes(k));
 function validate(d:LibraryData) {
@@ -46,6 +61,7 @@ function validate(d:LibraryData) {
   for(const {entry:e,project} of d.data) {
     if(!uuid(project) || !uuid(e.id) || ids.has(e.id) || typeof e.enabled!=="boolean" ||
       !plain(e.statement,500) || e.topic!==undefined && !plain(e.topic,64) || e.asOf!==undefined&&!dayValid(e.asOf) ||
+      e.aliases!==undefined&&(!validAliases(e.aliases)||e.kind!=="decision") ||
       e.section!==undefined&&(!isBriefSection(e.section)||e.kind!=="decision") ||
       !["decision","external"].includes(e.kind) || !["proposal","confirmed","superseded"].includes(e.status) ||
       e.historyIncomplete!==undefined && (e.historyIncomplete!==true || !!e.supersedes || e.kind!=="decision" || e.status==="proposal") ||
@@ -74,25 +90,27 @@ export function relevance(query:string,body:string) {
   return score;
 }
 
+const hasTopic=(r:Decision)=>!!r.topic||r.section==="stage";
 const topicOf=(r:Decision)=>{
+  if(!r.topic&&r.section==="stage")return "project-stage";
   const ids=exactKeys(r.statement);
   return JSON.stringify([topicKey(r.topic??""),(ids.length?ids:exactKeys(r.topic??"")).sort()]);
 };
 const sameAdoption=(a:Decision,b:Decision)=>a.enabled&&a.status===b.status&&a.kind===b.kind&&
-  (a.section??"decision")===(b.section??"decision")&&a.statement===b.statement&&a.topic===b.topic&&a.asOf===b.asOf&&isDeepStrictEqual(a.support,b.support);
+  (a.section??"decision")===(b.section??"decision")&&a.statement===b.statement&&a.topic===b.topic&&isDeepStrictEqual(a.aliases,b.aliases)&&a.asOf===b.asOf&&isDeepStrictEqual(a.support,b.support);
 function conflicts(records:DecisionView[]) {
   const keys=new Map<string,Set<string>>();
-  for(const r of records) if(r.enabled && !r.stale && r.status==="confirmed" && r.topic) {
+  for(const r of records) if(r.enabled && !r.stale && r.status==="confirmed" && hasTopic(r)) {
     const k=topicOf(r);
     const statements=keys.get(k)??new Set<string>();
     statements.add(r.statement);
     keys.set(k,statements);
   }
-  return records.map(r=>({...r,conflict:!!(r.enabled&&!r.stale&&r.status==="confirmed"&&r.topic&&(keys.get(topicOf(r))?.size??0)>1)}));
+  return records.map(r=>({...r,conflict:!!(r.enabled&&!r.stale&&r.status==="confirmed"&&hasTopic(r)&&(keys.get(topicOf(r))?.size??0)>1)}));
 }
 
-function supplement(d:DecisionView):Supplement {
-  const excerpt=(d.topic?"【"+d.topic+"】":"")+d.statement;
+function supplement(d:DecisionView,alias?:string):Supplement {
+  const excerpt=(d.topic?"【"+d.topic+"】":"")+(alias?"〔别名 "+alias+"〕":"")+d.statement;
   return {
     item:{kind:d.kind,excerpt,asOf:d.asOf,status:d.kind==="decision"?d.status:undefined,
       conflict:d.conflict||undefined,locator:d.support?.locator,
@@ -102,7 +120,7 @@ function supplement(d:DecisionView):Supplement {
   };
 }
 
-export type BriefRecord=Supplement & {section:BriefSection;supersedes?:string};
+export type BriefRecord=Supplement & {section:BriefSection;supersedes?:string;viaAlias?:boolean;dispute?:string};
 export type BriefScope=Authorization|{local:string};
 const sectionOf=(d:Decision):BriefSection=>d.section??(d.kind==="external"?"resource":"decision");
 
@@ -190,12 +208,13 @@ export class Knowledge {
   }
 
   private async create(project:string,data:DecisionInput):Promise<Decision> {
-    if(!data || data.section!==undefined&&(!isBriefSection(data.section)||data.kind==="external") || !plain(data.statement,500) || !["proposal","confirmed"].includes(data.status) ||
+    if(!data || data.aliases!==undefined&&(!validAliases(data.aliases)||data.kind==="external") ||
+        data.section!==undefined&&(!isBriefSection(data.section)||data.kind==="external") || !plain(data.statement,500) || !["proposal","confirmed"].includes(data.status) ||
         data.supersedes!==undefined && (!uuid(data.supersedes) || data.status!=="confirmed"))throw invalid();
     const now=Date.now();
     return {
       id:randomUUID(),kind:data.kind??"decision",status:data.status,enabled:true,statement:data.statement.trim(),
-      section:data.section,topic:data.topic?.trim()||undefined,asOf:data.asOf||undefined,recordedAt:now,
+      section:data.section,aliases:data.aliases&&[...data.aliases],topic:data.topic?.trim()||undefined,asOf:data.asOf||undefined,recordedAt:now,
       confirmedAt:data.status==="confirmed"?now:undefined,supersedes:data.supersedes,
       support:data.citation!==undefined?await this.support(project,data.citation):undefined,
     };
@@ -324,8 +343,8 @@ export class Knowledge {
     const sorted=current.reverse().sort((a,b)=>
       (!recent&&Number(b.status==="confirmed")-Number(a.status==="confirmed"))||when(b)-when(a));
     const priority=recent?sorted:BRIEF_SECTIONS.flatMap(key=>sorted.filter(d=>sectionOf(d)===key).slice(0,1));
-    const related=new Set(priority.slice(0,10).map(d=>d.topic&&topicOf(d)).filter(Boolean));
-    const peers=sorted.filter(d=>d.status==="confirmed"&&d.topic&&related.has(topicOf(d)));
+    const related=new Set(priority.slice(0,10).map(d=>hasTopic(d)&&topicOf(d)).filter(Boolean));
+    const peers=sorted.filter(d=>d.status==="confirmed"&&hasTopic(d)&&related.has(topicOf(d)));
     const candidates=[...new Set([...priority.slice(0,10),...peers,...sorted])];
     const rows:DecisionView[]=[],dependencies:Citation[]=[];
     let stale=false;
@@ -339,10 +358,10 @@ export class Knowledge {
       rows.push(d);
     }
     verify();
-    const unverified=new Set(candidates.slice(20).filter(d=>d.status==="confirmed"&&d.topic).map(topicOf));
+    const unverified=new Set(candidates.slice(20).filter(d=>d.status==="confirmed"&&hasTopic(d)).map(topicOf));
     const records=conflicts(rows).map((d):BriefRecord=>{
-      if(d.topic&&unverified.has(topicOf(d)))d.conflict=true;
-      return {...supplement(d),section:sectionOf(d),supersedes:d.supersedes};
+      if(hasTopic(d)&&unverified.has(topicOf(d)))d.conflict=true;
+      return {...supplement(d),section:sectionOf(d),supersedes:d.supersedes,dispute:d.conflict?topicOf(d):undefined};
     });
     return {records,dependencies,hidden,verify,changed:stale,partial:stale||candidates.length>20};
   }
@@ -359,7 +378,7 @@ export class Knowledge {
     const visible=data.filter(row=>row.project===project && row.entry.enabled).map(r=>r.entry)
       .filter(r=>!folder || r.support?.name.startsWith(folder+"/"))
       .filter(r=>exactPassage(question,r.statement,r.topic??null,""));
-    const ordered=visible.map(r=>({r,value:relevance(question,(r.topic??"")+" "+r.statement)}))
+    const ordered=visible.map(r=>({r,value:aliasFor(r,question)?18:relevance(question,(r.topic??"")+" "+r.statement)}))
       .filter(h=>h.value>0).sort((a,b)=>b.value-a.value || b.r.recordedAt-a.r.recordedAt);
     const verify=()=>{
       if(this.readRevision(project)!==revision)throw changed();
@@ -372,7 +391,10 @@ export class Knowledge {
     verify();
     return {
       changed:stale,partial,dependencies,
-      records:rows.slice(0,trace?10:3).map(d=>({...supplement(d),section:sectionOf(d),supersedes:d.supersedes})),
+      records:rows.slice(0,trace?10:3).map(d=>{
+        const alias=aliasFor(d,question);
+        return {...supplement(d,alias),section:sectionOf(d),supersedes:d.supersedes,viaAlias:!!alias};
+      }),
     };
   }
 }
@@ -425,15 +447,15 @@ async function relatedDecisions(visible:Decision[],hits:Decision[],history:boole
   // Expand every matched topic after following direct hits. Verify competing claims before
   // spending the remaining budget on duplicate corroboration or unrelated proposals.
   const topics=new Map<string,Decision>();
-  for(const row of found)if(row.topic&&!topics.has(topicOf(row)))topics.set(topicOf(row),row);
-  const peers=visible.filter(r=>r.topic&&r.status!=="superseded"&&!found.has(r)&&topics.has(topicOf(r)));
+  for(const row of found)if(hasTopic(row)&&!topics.has(topicOf(row)))topics.set(topicOf(row),row);
+  const peers=visible.filter(r=>hasTopic(r)&&r.status!=="superseded"&&!found.has(r)&&topics.has(topicOf(r)));
   const rank=(r:Decision)=>r.status!=="confirmed"?0:topics.get(topicOf(r))?.statement===r.statement?1:2;
   for(const peer of peers.sort((a,b)=>rank(b)-rank(a))) {
     if(checked.size>=12&&!checked.has(peer)){partial=true;break;}
     if(await valid(peer))found.add(peer);
   }
   const priority=(d:DecisionView)=>d.id===primary?.id&&d.status==="confirmed"?8:d.conflict?7:
-    primary?.topic&&d.topic&&topicOf(d)===topicOf(primary)&&d.status==="confirmed"?6:
+    primary&&hasTopic(primary)&&hasTopic(d)&&topicOf(d)===topicOf(primary)&&d.status==="confirmed"?6:
     d.id===anchor?.id?5:history&&anchor&&(d.id===anchor.supersedes||d.supersedes===anchor.id)?4:
     d.status==="confirmed"?2:d.status==="proposal"?1:0;
   const rows=conflicts([...found]).sort((a,b)=>priority(b)-priority(a));

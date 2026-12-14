@@ -72,6 +72,7 @@ try {
   await t("decision-section").selectOption("decision");
   await t("decision-text").fill("先交校内印样");
   await t("decision-topic").fill("交付顺序");
+  await t("decision-aliases").fill("送审版、样刊");
   await t("decision-state").selectOption("confirmed");
   await t("save-decision").click();await t("decision").waitFor();
   await grant();
@@ -93,6 +94,7 @@ try {
   for(const [,value] of materials)assert(first.response.includes(value),first.response);
   assert(first.response.includes("先交校内印样"));
   assert.equal(first.tags.length,10);
+  assert(!/送审版|样刊/.test(first.response));
   await t("brief-count").waitFor();
   assert.equal(await t("citation").count(),10);
   await lab.shot("brief-first-answer");
@@ -105,6 +107,7 @@ try {
   await t("brief-record").click();
   await t("decision").first().getByText("更正并替代").click();
   assert.equal(await t("decision-section").inputValue(),"decision");
+  assert.equal(await t("decision-aliases").inputValue(),"送审版、样刊");
   await t("decision-text").fill("先交编辑样张");
   await t("save-decision").click();
   await lab.page.getByText("已被替代",{exact:true}).waitFor();
