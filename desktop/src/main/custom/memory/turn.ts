@@ -1,3 +1,4 @@
+import {projectLabel} from "../../../../../src/project-label";
 import { randomUUID,randomInt } from "node:crypto";
 import path from "node:path";
 import {
@@ -8,7 +9,7 @@ import type { Citation,Coverage,LocalEvidence,Passage,Source } from "../../../sh
 import type { ToolResult } from "../../../../../src/protocol";
 import type { Authorization } from "./catalog";
 import type { Projects } from "./service";
-import { intactPrefix,retrievalQuery } from "./lexical";
+import { exactKeys,exactAllowed,intactPrefix,retrievalQuery } from "./lexical";
 import { sha } from "./paths";
 import { unsafeText } from "./parse";
 
@@ -17,8 +18,7 @@ const error=(code="unavailable",message="本轮项目资料不可用，请重新
   ({text:JSON.stringify({code,message}),isError:true});
 const stop=()=>new Error("轮次、授权或来源已失效");
 const status=(c:Coverage)=>c.scanning||c.clipped||c.pending||c.partial||c.skipped||c.failed||c.error||!c.lastScan?"partial":"complete";
-const excerpt=(s:string,n:number)=>Array.from(s).slice(0,n).join("");
-const baseName=(s:Source)=>excerpt(path.posix.basename(s.name),80);
+const baseName=(s:Source)=>projectLabel(path.posix.basename(s.name),80);
 const MAX_REQUESTS=6,MAX_BYTES=32*1024,MAX_TIME=20*60_000;
 type Reader=Pick<Projects,"authorize"|"list"|"search"|"read"|"validate">;
 export type Supplement={item:Omit<EvidenceItem,"ref">;local:Omit<LocalEvidence,"ref">};
@@ -127,14 +127,18 @@ export class ProjectTurn {
     this.check();
   }
   async revalidate(){await this.verify([...this.refs.values()]);}
-  private file(source:Source,part:Passage,excerptOnly:boolean):Prepared|undefined {
+  private file(source:Source,part:Passage,excerptOnly:boolean,question=""):Prepared|undefined {
     const name=baseName(source),ref=this.ref(),locator=part.locator;
     if(!source.version || !part.text.trim() || unsafeText([name,locator,part.text].join("\n")))return;
-    let item:EvidenceItem={ref,name,locator,version:source.version.slice(0,12),kind:"file",excerpt:part.text,
+    const keys=exactKeys(question);
+    const heading=exactKeys(part.heading??"").filter(k=>keys.includes(k)).join(", ");
+    const place=heading&&!exactAllowed(question,part.text)?locator+" · 标题 "+heading:locator;
+    if(place.length>192)return;
+    let item:EvidenceItem={ref,name,locator:place,version:source.version.slice(0,12),kind:"file",excerpt:part.text,
       ...(part.limited||source.state==="partial"?{limited:true}:{})};
     if(excerptOnly) {
       const result=cut(item);
-      if(!result)return;
+      if(!result || (keys.length&&!exactAllowed(question,[result.excerpt,heading,name].join(" "))))return;
       item=result;
     }
     const local:LocalEvidence={ref,kind:"file",name,locator,observedAt:source.observedAt,digest:sha(item.excerpt),citation:reference(source,part),
@@ -156,7 +160,7 @@ export class ProjectTurn {
     }
     const files:{item:EvidenceItem;local:LocalEvidence}[]=[];
     for(const m of data.matches) {
-      const record=this.file(m.source,m,true);
+      const record=this.file(m.source,m,true,question);
       if(!record){coverage="partial";continue;}
       files.push({item:record.row as EvidenceItem,local:record.local});
     }
@@ -241,7 +245,7 @@ export class ProjectTurn {
       stamp=sha(JSON.stringify(data.matches.map(m=>[m.source.id,m.source.version,m.part])));
       for(let i=start;i<data.matches.length;i++){
         const hit=data.matches[i];
-        const entry=this.file(hit.source,hit,true);
+        const entry=this.file(hit.source,hit,true,fields.query);
         if(!entry){body.coverage="partial";continue;}
         if(body.items.length>=(fields.limit??10) || !add(entry)){next=i;break;}
       }

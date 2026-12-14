@@ -4,6 +4,7 @@ import type {ChatItem,SavedSession,SessionMeta,UserItem} from "../../../shared/t
 import type {HistoryLink,HistoryEntry} from "../../../shared/knowledge";
 import {uuid} from "../chat-workspaces";
 import {Ledger} from "./ledger";
+import {exactKeys} from "./lexical";
 import {plain,relevance} from "./knowledge";
 import {sha,stamp} from "./paths";
 import type {Supplement} from "./turn";
@@ -11,24 +12,28 @@ import type {Supplement} from "./turn";
 function excerpt(text:string,question:string) {
   if(Buffer.byteLength(text)<=1720)return {excerpt:text};
   const chars=Array.from(text),width=410;
-  let score=-1,begin=0;
-  for(let start=0;start<chars.length;start+=200){
-    const i=Math.min(start,Math.max(0,chars.length-width));
-    const value=relevance(question,chars.slice(i,i+width).join(""));
-    if(value>score){score=value;begin=i;}
-    if(i+width>=chars.length)break;
-  }
-  const until=begin+width;
+  let score=0,selected="",extra=Infinity;
+  const keys=new Set(exactKeys(question));
   const endMark=/[。！？!?\n]/;
   const word=(c?:string)=>/[a-z0-9_\-‐‑‒–—−]/i.test((c??"").normalize("NFKC"));
-  let left=begin,right=until;
-  while(left>0&&left>begin-36&&!endMark.test(chars[left-1]))left--;
-  while(right<chars.length&&right<until+36&&!endMark.test(chars[right-1]))right++;
-  while(left>0&&word(chars[left])&&word(chars[left-1]))left--;
-  while(right<chars.length&&word(chars[right])&&word(chars[right-1]))right++;
-  const selected=(left?"…":"")+chars.slice(left,right).join("")+(right<chars.length?"…":"");
-  if(Buffer.byteLength(selected)>1880||score<=0)return;
-  return {excerpt:selected,limited:true};
+  for(let start=0;start<chars.length;start+=200){
+    const begin=Math.min(start,Math.max(0,chars.length-width));
+    const until=Math.min(chars.length,begin+width);
+    let left=begin,right=until;
+    while(left>0&&left>begin-36&&!endMark.test(chars[left-1]))left--;
+    while(right<chars.length&&right<until+36&&!endMark.test(chars[right-1]))right++;
+    while(left>0&&word(chars[left])&&word(chars[left-1]))left--;
+    while(right<chars.length&&word(chars[right])&&word(chars[right-1]))right++;
+    const candidate=(left?"…":"")+chars.slice(left,right).join("")+(right<chars.length?"…":"");
+    // The same intact text must win the ranking and reach the model.
+    if(Buffer.byteLength(candidate)<=1880){
+      const value=relevance(question,candidate);
+      const other=keys.size?exactKeys(candidate).filter(k=>!keys.has(k)).length:0;
+      if(value>score||value>0&&value===score&&other<extra){score=value;selected=candidate;extra=other;}
+    }
+    if(until===chars.length)break;
+  }
+  if(selected&&relevance(question,selected)>0)return {excerpt:selected,limited:true};
 }
 
 const maxBytes=2*1024*1024;

@@ -12,6 +12,7 @@ import { createTextTools } from "./documents/text.js";
 import { createXmlTools } from "./documents/xml.js";
 import { createZipReader } from "./documents/zip.js";
 import { createOfficeExtractors } from "./documents/office.js";
+import {projectLabel} from "../project-label.js";
 import { visibleWord } from "./documents/visible.js";
 import { createPdfExtractor } from "./documents/pdf.js";
 import { documentWorkerMain, type DocumentKind, type DocumentReply, type DocumentRequest, type DocumentResult } from "./documents/worker.js";
@@ -27,7 +28,7 @@ export type { DocumentKind, DocumentResult } from "./documents/worker.js";
 const WORKER_SOURCE = [
   "const __name = (value) => value;",
   "const __import = (url) => import(url);",
-  `(${documentWorkerMain.toString()})(${createTextTools.toString()},${createXmlTools.toString()},${createZipReader.toString()},${createOfficeExtractors.toString()},${createPdfExtractor.toString()},${visibleWord.toString()},require,__import);`,
+  `(${documentWorkerMain.toString()})(${createTextTools.toString()},${createXmlTools.toString()},${createZipReader.toString()},${createOfficeExtractors.toString()},${createPdfExtractor.toString()},${visibleWord.toString()},${projectLabel.toString()},require,__import);`,
 ].join("\n");
 
 const KINDS: Record<string, DocumentKind> = { ".pdf": "pdf", ".docx": "docx", ".xlsx": "xlsx", ".pptx": "pptx" };

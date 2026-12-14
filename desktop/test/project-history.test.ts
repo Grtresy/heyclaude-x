@@ -144,3 +144,14 @@ test("common private paths in CJK sentences are not sent as history",()=>{
     assert(!JSON.stringify(historyRows(makeTurn("材料放在"+location,Date.now()))).includes(location));
   }
 });
+
+test("a window boundary cannot make H-010 win over the complete H-01 key",async t=>{
+  const {s,bank,data,include,save}=lab(t);
+  const long="甲".repeat(406)+"H-010 已表决通过。"+"乙".repeat(420)+"H-01 待审";
+  data.items=makeTurn(long,Date.now());
+  save();await include();
+  const picked=await bank.select(s,"H-01");
+  assert(picked.records[0]?.item.excerpt.includes("H-01 待审"));
+  assert(!picked.records[0]?.item.excerpt.includes("已表决通过"));
+  assert((await bank.select(s,"H-010")).records[0]?.item.excerpt.includes("H-010 已表决通过"));
+});

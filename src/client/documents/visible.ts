@@ -4,7 +4,7 @@ import type { ZipArchive } from "./zip.js";
 
 export interface VisibleBlock { number:number; text:string; heading?:string }
 export interface VisibleDocument { blocks:VisibleBlock[]; omitted:number; count:number }
-export async function visibleWord(zip:ZipArchive, xml:XmlTools, budget:number):Promise<VisibleDocument> {
+export async function visibleWord(zip:ZipArchive, xml:XmlTools, budget:number,label:(s:string,n:number)=>string):Promise<VisibleDocument> {
   const { scan,attr,decode,unescape } = xml;
   const reject=():never=>{throw new Error("unsupported Word structure");};
   async function part(name:string) {
@@ -96,7 +96,7 @@ export async function visibleWord(zip:ZipArchive, xml:XmlTools, budget:number):P
       else if(text) {
         if ((budget-=text.length)<0 || blocks.length>=30_000) reject();
         if(level!==undefined && Number.isInteger(level) && level>=0 && level<=8) {
-          titles.length=level; titles[level]=text.slice(0,140);
+          titles.length=level; titles[level]=label(text,140);
         }
         blocks.push({number:count,text,heading:titles.filter(Boolean).join(" / ")||undefined});
       }

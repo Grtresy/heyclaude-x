@@ -194,3 +194,24 @@ test("abort ends outstanding budget request even without a response",async t=>{
   turn.end();
   assert((await tasks[6]).isError);
 });
+
+test("a long name, Markdown or Word heading can never shorten an exact identifier",async t=>{
+  const {begin,index,file}=turnLab(t);
+  const {makeDocx,wordParagraph}=await import("../../test/fixtures/documents");
+  file("路线.md","# "+"甲".repeat(124)+"H-010\n\n方案已通过。");
+  file("图表.docx",makeDocx(wordParagraph("乙".repeat(136)+"H-010",{style:"Heading1"})+wordParagraph("预算已通过。")));
+  file("丙".repeat(76)+"H-010.txt","日程已通过。");
+  await index.scan();
+  assert.equal(index.lookup("H-01").matches.length,0);
+  const turn=begin();
+  const result=await turn.prepare("H-010");
+  for(const key of ["方案","预算","日程"]){
+    const hit=result.items.find(r=>r.excerpt.includes(key));
+    assert(hit?.kind==="file",key);
+    assert.match([hit.excerpt,hit.locator,hit.name].join(" "),/H-010/i);
+  }
+  const list=await turn.call(turn.grant,"l","project_list_sources",{});
+  assert.match(list.text,/丙.*H-010\.txt/);
+  const search=await turn.call(turn.grant,"s","project_search",{query:"H-01"});
+  assert.deepEqual(JSON.parse(search.text).items,[]);
+});

@@ -1,3 +1,4 @@
+import {projectLabel} from "../../../../../src/project-label";
 import { randomUUID } from "node:crypto";
 import { validPreferences, type DisplayPreferences } from "../../../../../src/project-context";
 import type {
@@ -283,7 +284,7 @@ export class Knowledge {
         return {
           item:{kind:d.kind,excerpt,asOf:d.asOf,status:d.kind==="decision"?d.status:undefined,
             conflict:d.conflict||undefined,locator:d.support?.locator,
-            name:d.support?.name.split("/").at(-1),version:d.support?.citation.version.slice(0,12)},
+            name:d.support?projectLabel(d.support.name.split("/").at(-1)!,80):undefined,version:d.support?.citation.version.slice(0,12)},
           local:{kind:d.kind,record:d.id,citation:d.support?.citation,locator:d.support?.locator,
             observedAt:d.confirmedAt??d.recordedAt,digest:sha(excerpt)},
         };

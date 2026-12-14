@@ -40,6 +40,7 @@ export function documentWorkerMain(
   makeOffice: typeof createOfficeExtractors,
   makePdf: typeof createPdfExtractor,
   extractWord:typeof visibleWord,
+  label:Parameters<typeof visibleWord>[3],
   nodeRequire: NodeJS.Require,
   importModule: (url: string) => Promise<any>,
 ) {
@@ -69,7 +70,7 @@ export function documentWorkerMain(
       });
       if (request.indexing) {
         if (request.kind !== "docx") throw new Error("unsupported format");
-        const result=await extractWord(zip,makeXml(),limits.maxTextChars);
+        const result=await extractWord(zip,makeXml(),limits.maxTextChars,label);
         return {text:"",count:result.count,truncated:false,visible:result};
       }
       const office = makeOffice(makeXml(), text, {

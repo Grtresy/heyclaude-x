@@ -1,8 +1,9 @@
+import {projectLabel} from "../../../../../src/project-label";
 import { documentSignature, extractDocument } from "../../../../../src/client/documents";
 import type { Passage, SourceState } from "../../../shared/projects";
 import { MAX_TEXT } from "./paths";
 
-export const parserVersion = "visible-3";
+export const parserVersion = "visible-4";
 export type Extraction = { state:Exclude<SourceState,"pending">; passages:Passage[]; reason?:string };
 export const unsafeText = (s:string) => {
   const plain=s.normalize("NFKC").replace(/[\x60*~\u200b-\u200f\ufeff]/g,"").replace(/__+/g,"");
@@ -61,7 +62,7 @@ export function extractPlain(content:string,markdown:boolean):Extraction {
     const title=markdown && !fence && /^(#{1,6})\s+(.+)/.exec(line);
     if (!line.trim() || title || (block && block.length+line.length>560)) flush();
     if (!line.trim()) continue;
-    if (title) { headings.length=title[1].length-1; headings.push(title[2].trim().slice(0,128)); }
+    if (title) { headings.length=title[1].length-1; headings.push(projectLabel(title[2].trim(),128)); }
     if (!block) first=i+1;
     last=i+1;
     block+=(block ? "\n":"")+line;
