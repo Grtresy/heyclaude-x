@@ -662,7 +662,7 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
           {blocks.map((block, b) => { replyEnd = busy && b === blocks.length - 1 ? undefined : (block.entries.findLast((e) => e.kind === "item" && e.item.kind === "assistant") as Extract<PresentationEntry, { kind: "item" }> | undefined)?.item.id; return <div key={block.key} className={`turn-block${block.settled ? " settled" : ""}`} data-testid="turn-block">{block.entries.map(renderEntry)}</div>; })}
           {!!view.aux?.todos?.length && <TodoPanel todos={view.aux.todos} />}
           {view.aux?.queueAhead !== undefined ? <div className="queued-turn">
-            <QueueClock ahead={view.aux.queueAhead} />
+            {view.aux.retrieving?<span role="status">正在核对资料…</span>:<QueueClock ahead={view.aux.queueAhead} />}
             <button className="link" onClick={() => {
               flushDraft();
               void api.cancelQueued(view.meta!.localId!, view.aux!.queueTicket!).then(result => {

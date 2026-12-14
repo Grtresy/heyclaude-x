@@ -16,6 +16,7 @@ import { importModel } from "./custom/memory/model-files";
 import { mobileItem,mobileMeta } from "./custom/memory/mobile";
 import { PrivateHistory, type HistoryScope } from "./custom/memory/history";
 import type { HistoryLink } from "../shared/knowledge";
+import { ConversationEvidence } from "./custom/memory/delivery";
 import { Knowledge } from "./custom/memory/knowledge";
 import type { DecisionRequest, MemoryOptions } from "../shared/knowledge";
 import { Projects, type ProjectChange } from "./custom/memory/service";
@@ -794,6 +795,23 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
       scope:scope && !resume && !task && !fork && !peerOptions ?
         {...scope,memoryIdentity:sha(connectionScope(profile))}:scope,
       memoryEnabled,
+      activeOwner:()=>selectedId===profile.id,
+      evidence:projects&&knowledge&&!task&&!fork&&!peerOptions?new ConversationEvidence({
+        db:projects,book:knowledge,bank:()=>historyBank(profile.id),
+        current:()=>!quitting&&profile.id===selectedId&&
+          session.meta.memoryIdentity===sha(connectionScope(connectionById(profile.id))),
+        extend:async(calls,bytes)=>{
+          if(current!==session||profile.id!==selectedId||!win||win.isDestroyed())return false;
+          const response=await dialog.showMessageBox(win,{
+            type:"question",message:"允许这一轮再查阅一批项目资料？",
+            detail:["当前对话「"+session.meta.title+"」已经查阅 "+calls+" 次，共 "+bytes+" 字节。",
+              "追加最多 6 次、32 KiB，仍限原有授权范围。资料会经「"+profile.name+"」送达模型，可能增加费用。",
+              "拒绝后可根据已经读到的内容作答。"].join("\n"),
+            buttons:["不追加","允许本轮追加"],defaultId:0,cancelId:0,
+          });
+          return response.response===1&&current===session&&profile.id===selectedId;
+        },
+      }):undefined,
       keepUnsent:(text,images)=>{
         const key=projectDraftPrefix(draftScope(profile))+randomUUID();
         local.drafts.set(key,text);
@@ -1541,6 +1559,7 @@ function applySettings(patch: SettingsPatch) {
     const next = settings.connections?.find(c => c.id === old.id);
     if (!next || connectionIdentity(old) !== connectionIdentity(next) || old.authMode !== next.authMode || old.apiBaseUrl !== next.apiBaseUrl || serverPlace(old) !== serverPlace(next)) {
       projects?.catalog.revoke(undefined,old.id);
+      for(const session of inSpace(old.id))session.invalidateMemory();
       try { historyBank(old.id).forget({all:true}); }
       catch { reportStateWarning("history-"+old.id,"连接原有的历史记忆清单不可用，已停止自动读取。"); }
       if (old.id === selectedId && view.memoryLow) {
@@ -1563,7 +1582,9 @@ function applySettings(patch: SettingsPatch) {
     || [edited?.apiKey, edited?.token, patch.apiKey, patch.token].some(v => typeof v === "string"));
   if (cancelForSettings) cancelAutoResume();
   const changed = selectedId !== (settings.selectedConnectionId ?? "");
+  const leaving=changed?inSpace():[];
   selectedId = settings.selectedConnectionId ?? "";
+  for(const session of leaving)session.invalidateMemory(true);
   if (patch.connections) syncSpaceSchedulers(schedulers, settings.connections!, makeScheduler, testing ? 2_000 : 20_000);
   if (changed) { fileBrowsers.clear(); resetView(); }
   else if (!view.meta && patch.connections) { view.aux = startPageAux(); pushView(); }
@@ -1635,7 +1656,10 @@ if (primaryInstance) app.whenReady().then(async () => {
       owner=>connectionScope(connectionById(owner)),projectId=>emit({type:"project_changed",projectId}));
     projects.startAll();
     try {
-      knowledge=new Knowledge(projects,projectId=>emit({type:"project_changed",projectId}));
+      knowledge=new Knowledge(projects,projectId=>{
+        for(const s of live)if(!projectId||s.meta.projectId===projectId)s.invalidateMemory();
+        emit({type:"project_changed",projectId});
+      });
     } catch {reportStateWarning("knowledge","项目记忆记录不完整，已停止自动召回。普通聊天和手动查阅仍可用。");}
   } catch { reportStateWarning("projects","项目登记损坏或不可写。自动读取已停用，仍可使用普通聊天。"); }
   await reapSpaces(root, id => space(id).processes);
@@ -1793,6 +1817,7 @@ if (primaryInstance) app.whenReady().then(async () => {
         return reply.response===1 && scope.identity===historyScope(owner,project).identity && knowledgeService().valid(revision);
       });
     }
+    for(const s of inSpace(owner))if(s.meta.projectId===project)s.invalidateMemory();
     emit({type:"project_changed",projectId:project??""});
   });
   handle("memoryQuote",async(owner:string,ref:HistoryLink,project?:string)=>{
@@ -1845,18 +1870,21 @@ if (primaryInstance) app.whenReady().then(async () => {
     return projectService().pick(selected.filePaths[0]);
   });
   handle("createProject",(ticket:string,name:string,formats:Format[])=>projectService().add(ticket,name,formats));
-  handle("configureProject",(id:string,patch:ProjectChange|"remove"|"rebuild")=>
-    projectService().configure(id,patch,()=>{
+  handle("configureProject",(id:string,patch:ProjectChange|"remove"|"rebuild")=>{
+    for(const s of live)if(s.meta.projectId===id)s.invalidateMemory();
+    return projectService().configure(id,patch,()=>{
       for(const owner of spaces.keys())historyBank(owner).forget({project:id});
       knowledgeService().remove(id);
-    }));
+    });
+  });
   const grantRequests=new Map<string,symbol>();
   handle("allowProject",async (id:string,owner:string,level:AccessLevel,pickFolder=false)=>{
     checkOrigin(owner);
     const service=projectService();
     const key=JSON.stringify([id,owner]),ticket=Symbol();
     grantRequests.set(key,ticket);
-    if(level==="local") return service.allow(id,owner,level);
+    const clear=()=>{for(const s of inSpace(owner))if(s.meta.projectId===id)s.invalidateMemory();};
+    if(level==="local"){clear();return service.allow(id,owner,level);}
     const p=service.catalog.get(id);
     const c=connectionById(owner);
     const destination=connectionScope(c);
@@ -1876,6 +1904,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     if(answer.response!==1) return;
     checkOrigin(owner);
     if(grantRequests.get(key)!==ticket || destination!==connectionScope(connectionById(owner)) || p.epoch!==service.catalog.get(id).epoch) throw new Error("授权范围已变化");
+    clear();
     service.allow(id,owner,level,folder);
   });
   handle("refreshProject",(id:string)=>projectService().refresh(id));

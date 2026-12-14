@@ -8,6 +8,8 @@ import path from "node:path";
 import WebSocket from "ws";
 import { createPatch } from "diff";
 import { isLocalUiTool, isSessionPeerTool, cleanCommands, cleanSessionTitle, type SlashCommandInfo, send, eventsForServer, toolResultForServer, sessionLimitText, transcriptWarningText, forkFailedText, EFFORT_LEVELS, FORK_FAILED_CLOSE_CODE, MODEL_ID, PROTOCOL_VERSION, SESSION_LIMIT_CLOSE_CODE, type ErrorFrame, type EffortLevel, type ToolResult, type ClientEvent, type ClientMsg, type ServerMsg, type ToolName, type UserImageBlock } from "../../../src/protocol";
+import { MemoryTransport } from "./custom/memory/transport";
+import type { ConversationEvidence, EvidenceJob, EvidencePayload } from "./custom/memory/delivery";
 import { errorFrameText, legacyRefusalText, parseServerMsg, serverProtocolProblem } from "../../../src/wire";
 import type { ConnectionLogRecord } from "./remote/connection-log";
 import { MAX_EVENTS_PER_MESSAGE, WAKE_MIN_SECONDS as WAKE_MIN_S, WAKE_MAX_SECONDS as WAKE_MAX_S, WEBSOCKET_MAX_PAYLOAD_BYTES } from "../../../src/limits";
@@ -54,6 +56,8 @@ interface FirstDispatch {
 }
 export interface SessionConfig {
   memoryEnabled?:()=>boolean;
+  evidence?:ConversationEvidence;
+  activeOwner?:()=>boolean;
   scope?: import("../shared/types").ConversationScope;
   verifyWorkspace?:()=>void;
   keepUnsent?:(text:string,images:Uint8Array[])=>void;
@@ -309,7 +313,15 @@ function turnUsage(value: unknown): TurnUsage | undefined {
 const MAX_UI_RESULT = 6000;
 const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n) + `\n…（共 ${s.length} 字符，已截断）`);
 
+type PendingPrompt={
+  managed?:boolean; item?: UserItem; images?:UserImageBlock[]; original?:UserItem;
+  display?:()=>void;cancel?:(closing:boolean)=>Uint8Array[]|void;
+};
+type Preflight={job:EvidenceJob;pending:PendingPrompt;timer:NodeJS.Timeout};
+
 export class LiveSession {
+  private memoryChannel:MemoryTransport;
+  private retrieving?:Preflight;
   readonly meta: SessionMeta;
   readonly serverIdentity: string;
   readonly items: ChatItem[] = [];
@@ -491,6 +503,7 @@ export class LiveSession {
     this.rawEmit = emit;
     this.emit = Object.fromEntries(Object.entries(emit).map(([key, fn]) => [key, typeof fn === "function"
       ? (...args: unknown[]) => { this.flushLater(); return (fn as (...a: unknown[]) => unknown).apply(emit, args); } : fn])) as Emit;
+    this.memoryChannel=new MemoryTransport(cfg.evidence,item=>{this.emit.item(item);this.saveSoon();});
     if (cfg.task && cfg.mode === "plan") throw new Error("定时任务不能使用计划模式");
     this.serverIdentity = cfg.serverIdentity ?? this.serverUrl();
     this.mode = cfg.mode;
@@ -670,12 +683,14 @@ export class LiveSession {
       const ui = this.preview ? this.cfg.localUi?.() ?? { enabled: false, autoVerify: false } : { enabled: false, autoVerify: false };
       this.localUiDeclared = ui.enabled;
       const liveReattach = !!this.resume && !this.transcriptResume;
+      const offer=this.memoryChannel.offer(this.meta,liveReattach);
       if (!liveReattach) this.sentSkills = skillsOn ? this.cfg.localSkills!.list(true) : [];
       send(socket, {
         type: "hello", token: this.cfg.token, apiKey: this.cfg.authMode === "claude-login" ? "" : this.cfg.apiKey, model: this.chosenModel || undefined,
         ...(this.chosenEffort ? { effort: this.chosenEffort } : {}), mode: wireMode(this.mode), protocol: PROTOCOL_VERSION,
         ...(this.cfg.installId ? { installId: this.cfg.installId } : {}),
-        capabilities: { ...(this.services.peers ? { sessionMessaging: true } : {}), ...(ui.enabled ? { localUi: true, ...(ui.autoVerify ? { localUiAutoVerify: true } : {}) } : {}), cancel: true, transcriptWarnings: true, userMessageStatus: true, subscriptionUsage: this.cfg.authMode === "claude-login", contextUsage: true, compaction: true, toolProgress: true, thinking: true, modelState: true, commands: true, sessionTitle: true, nextStep: true, backgroundAgents: true, bypassPermissions: true,
+        ...(offer?{surface:offer.surface}:{}),
+        capabilities: { ...offer?.capabilities, ...(this.services.peers ? { sessionMessaging: true } : {}), ...(ui.enabled ? { localUi: true, ...(ui.autoVerify ? { localUiAutoVerify: true } : {}) } : {}), cancel: true, transcriptWarnings: true, userMessageStatus: true, subscriptionUsage: this.cfg.authMode === "claude-login", contextUsage: true, compaction: true, toolProgress: true, thinking: true, modelState: true, commands: true, sessionTitle: true, nextStep: true, backgroundAgents: true, bypassPermissions: true,
           ...(skillsOn ? { localSkills: true } : {}),
           ...(this.suggestionsEnabled ? { promptSuggestions: true } : {}),
           ...(this.cfg.task ? {} : { sideQuestion: true }) }, // `/btw`: not for a scheduled task's run
@@ -706,6 +721,11 @@ export class LiveSession {
       clearInterval(this.heartbeat);
       clearTimeout(this.handshake);
       this.connected = false;
+      this.memoryChannel.disconnect();
+      if(this.retrieving){
+        this.abortPreparation("连接已断开，本轮没有发送。");
+        if(this.forgotten)return;
+      }
       this.side.disconnected();
       if (link.retrying) return; // issue #62: the next attempt is already scheduled
       // A server before protocol 2 says nothing but the close code (issue #22: newer ones send an error frame first).
@@ -777,6 +797,11 @@ export class LiveSession {
 
   reconnectNow() {
     if (this.status === "ready" || this.status === "busy") {
+      this.memoryChannel.disconnect();
+      if(this.retrieving) {
+        this.abortPreparation("连接正在重建，本轮没有发送。");
+        if(this.forgotten)return;
+      }
       // After sleep an OPEN socket may be stale before the first heartbeat detects it.
       this.detachedStatus = this.status;
       this.offlineSince ??= Date.now();
@@ -829,7 +854,7 @@ export class LiveSession {
 
   /** Issue #21: what a fork of this conversation needs. Only between turns, when Claude Code's transcript is complete. */
   forkSource(): ForkSource {
-    if (this.turnActive) throw new Error("这一轮结束后才能分叉");
+    if (this.retrieving || this.turnActive) throw new Error("这一轮结束后才能分叉");
     if (!this.resume) throw new Error("这个会话还没有连上服务器，不能分叉");
     return { meta: { ...this.meta }, items: this.transcriptItems(), resume: { ...this.resume } };
   }
@@ -867,6 +892,7 @@ export class LiveSession {
 
   disableMemory() {
     this.meta.memoryOff=true;
+    this.invalidateMemory();
     const saved=this.save();
     this.emit.status(this.status);
     return saved===true;
@@ -970,15 +996,35 @@ export class LiveSession {
       if (firstTitle && this.meta.title === "新会话" && !this.meta.titleByUser) this.meta.title = firstTitle;
       this.push(item);
     };
-    this.admit(append, () => {
+    let parked=false;
+    const pending:PendingPrompt={item,images,managed:!!options.dispatch,
+      display:()=>{if(!parked){options.dispatch?.waiting();parked=true;}display();},
+      cancel:closing=>{
+        if (firstTitle && this.meta.title === firstTitle && !this.meta.titleByUser) this.meta.title = "新会话";
+        return options.dispatch?.cancelled(closing);
+      }};
+    const transmit=(job?:EvidenceJob,payload?:EvidencePayload,reason?:string)=>{
+      this.cfg.verifyWorkspace?.();
+      if(job&&!job.valid)throw new Error("资料范围已变化");
+      if(this.events.length&&job){job.end();job=undefined;payload=undefined;}
+      // Even an already displayed peer event travels with the next message.
+      if(append||this.events.length)delete item.memorySource;
+      const withImages=images.length && this.serverCaps.userImages;
+      const check={type:"user_message",id,text,plan:this.mode==="plan",...(withImages?{content:images}:{}),...payload};
+      // Leave room for session notices or compatibility notes. Never reduce user text to fit context.
+      if(payload && Buffer.byteLength(JSON.stringify(check))>WEBSOCKET_MAX_PAYLOAD_BYTES-64*1024){
+        reason="消息较大，已保留正文和图片，本轮未附资料。";
+        payload=undefined;
+      }
+      if(payload&&job)this.memoryChannel.sent(item,job);
+      else {job?.end();delete item.memoryReceipt;}
+      if(reason)item.memoryReceipt={id,phase:"limited",reason,refs:[],calls:0,bytes:0};
       options.dispatch?.commit();
       if (append) this.replyInChat();
       const sendImages = images.length > 0 && this.serverCaps.userImages === true;
       const unsent = images.length > 0 && !sendImages;
       if (unsent) item.imagesUnsent = true;
       if (this.serverMessageIds) item.delivery = "sending";
-      // A previously displayed peer event still travels with the next message.
-      if (append || this.events.length) delete item.memorySource;
       display();
       if (unsent) this.push({ kind: "notice", id: randomUUID(), message: `图片没有发送：这个服务器不支持随消息发送图片，只发送了文字。升级服务器后才能发送图片。` });
       const prefix = this.notes.length ? `[${this.notes.join("；")}]\n\n` : "";
@@ -994,21 +1040,104 @@ export class LiveSession {
         events = this.takeEvents();
       } else if (this.interrupted) this.afterInterrupt.add(id);
       const note = unsent ? `${text ? "\n\n" : ""}(The user attached ${images.length} image(s), but this server cannot receive images, so they were not sent.)` : "";
-      const message: UserMessage = { type: "user_message", id, text: prefix + text + note, events: events.length ? eventsForServer(events) : undefined, plan: this.mode === "plan",
+      const message: UserMessage = { type: "user_message", id, ...payload,text: prefix + text + note, events: events.length ? eventsForServer(events) : undefined, plan: this.mode === "plan",
         ...(sendImages ? { content: images } : {}) };
-      if (this.serverMessageIds) this.sentMessages.set(id, message);
+      if (this.serverMessageIds) {
+        const {contextV1,projectReadGrant,...base}=message;
+        this.sentMessages.set(id,base);
+      }
       if (this.transmit(message) && !append) this.setStatus("busy");
       this.save(true);
-    }, { item, images, managed:!!options.dispatch, display: () => { options.dispatch?.waiting(); display(); }, cancel: closing => {
-      if (firstTitle && this.meta.title === firstTitle && !this.meta.titleByUser) this.meta.title = "新会话";
-      return options.dispatch?.cancelled(closing);
-    } });
+    };
+    this.admit(append,()=>{
+      if(options.desktop&&this.cfg.activeOwner?.()===false)throw new Error("连接已切换，本轮没有发送");
+      this.memoryChannel.finish();
+      let job:EvidenceJob|undefined;
+      if(item.memorySource && !append && !this.events.length && !options.continued && !this.notes.length) {
+        try {
+          job=this.memoryChannel.begin(this.meta,id,text,()=>this.connected && this.status!=="closed");
+        } catch {
+          // Unavailable local stores must not prevent plain chat.
+          transmit(undefined,undefined,"记忆不可用，本轮只发送你的消息。");
+          return;
+        }
+      }
+      if(!job){transmit();return;}
+      this.prepareMessage(job,pending,transmit);
+    },pending);
+  }
+
+
+  /** A local reservation. It blocks another admission before the first async read. */
+  private prepareMessage(job:EvidenceJob,pending:PendingPrompt,commit:(job:EvidenceJob,payload?:EvidencePayload,reason?:string)=>void) {
+    const item=pending.item!;
+    const ticket=randomUUID();
+    this.waiting={ticket,...pending};
+    const settle=(payload?:EvidencePayload,reason?:string)=>{
+      if(this.retrieving?.job!==job)return;
+      if(!job.valid||!this.connected||this.status!=="ready"||(pending.original&&!payload)) {
+        this.abortPreparation("记忆、连接或原文已变化。请核对后再发送。");
+        return;
+      }
+      try {
+        clearTimeout(this.retrieving.timer);
+        this.waiting=undefined;
+        commit(job,payload,reason);
+      } catch {
+        this.abortPreparation("资料或草稿已变化，本轮没有发送。");
+        return;
+      }
+      this.retrieving=undefined;
+      this.queuePositionChanged(undefined);
+      this.services.runQueue?.drain();
+    };
+    this.retrieving={job,pending,timer:setTimeout(()=>settle(undefined,"本机检索超过 800 毫秒，本轮未附资料。"),800)};
+    item.memoryReceipt={id:item.id,phase:"preparing",refs:[],calls:0,bytes:0};
+    try {pending.display?.();this.queuePositionChanged(0);}
+    catch(e){this.releasePreparation();throw e;}
+    const work=pending.original?job.revalidate():job.prepare();
+    void work.then(payload=>settle(payload),()=>settle(undefined,"资料核对失败，本轮未附资料。"));
+  }
+
+  private releasePreparation(){
+    if(!this.retrieving)return;
+    clearTimeout(this.retrieving.timer);
+    this.retrieving.job.end();
+    this.waiting=undefined;
+    this.retrieving=undefined;
+    this.queuePositionChanged(undefined);
+  }
+
+  private abortPreparation(message:string) {
+    if(!this.retrieving)return;
+    const {pending}=this.retrieving;
+    const item=pending.item!;
+    this.releasePreparation();
+    this.memoryChannel.finish(true);
+    if(pending.managed)this.rollbackFirst(item,pending.cancel,false);
+    else {
+      if(pending.original)this.push(pending.original);
+      else {
+        item.delivery="cancelled";
+        item.memoryReceipt={id:item.id,phase:"cancelled",refs:[],calls:0,bytes:0};
+        if(pending.images?.length)this.sentMessages.set(item.id,{type:"user_message",id:item.id,text:item.text,content:pending.images});
+        this.push(item);
+      }
+      this.push({kind:"notice",id:randomUUID(),message});
+      if(this.nextQueue.length)this.nextPaused=true;
+      this.save(true);
+    }
+    this.services.runQueue?.drain();
+  }
+  invalidateMemory(leaving=false) {
+    this.memoryChannel.finish(true,true);
+    if(leaving && this.waiting?.item?.memorySource && !this.retrieving)this.cancelQueued(undefined,true);
+    this.abortPreparation("记忆范围或连接有变化，本轮没有发送。");
   }
 
   /** 所有本机发起的新一轮在这里准入；追加沿用本轮。等候期间只保留本机回调。 */
-  private admit(append: boolean, start: () => void, pending: {
-    managed?:boolean; item?: UserItem; images?:UserImageBlock[]; original?: UserItem; display?: () => void; cancel?: (closing: boolean) => Uint8Array[] | void;
-  } = {}) {
+  private admit(append: boolean, start: () => void, pending:PendingPrompt = {}) {
+    if(this.retrieving)throw new Error("正在核对资料，请先等待或取消");
     const queue = this.services.runQueue;
     if (!queue) { start(); return; }
     queue.request(this, append, deferred => {
@@ -1064,14 +1193,16 @@ export class LiveSession {
 
   cancelQueued(ticket = this.waiting?.ticket, closing = false) {
     const entry = this.waiting;
-    if (!entry || ticket !== entry.ticket || !this.services.runQueue?.remove(this)) return;
+    const preparing=this.retrieving?.pending;
+    if (!entry || ticket !== entry.ticket || (!preparing&&!this.services.runQueue?.remove(this))) return;
+    if(preparing)this.releasePreparation();
     this.waiting = undefined;
     if (entry.managed && entry.item) {
       this.rollbackFirst(entry.item,entry.cancel,closing);
-      this.services.runQueue.drain();
+      this.services.runQueue?.drain();
       return;
     }
-    const restored = entry.cancel?.(closing);
+    const restored = entry.cancel?.(closing)??preparing?.images?.map(image=>new Uint8Array(Buffer.from(image.data,"base64")));
     const item = entry.item;
     if (item) {
       if (closing && entry.original) this.push(entry.original);
@@ -1082,7 +1213,7 @@ export class LiveSession {
     }
     this.emit.queueCancelled?.(closing ? { text: item && !entry.original ? item.text : undefined } : undefined);
     this.save(false, !!item);
-    this.services.runQueue.drain();
+    this.services.runQueue?.drain();
     if (!closing) this.flush(); // 等待用户消息时也可能来了后台事件。
     return { text: item?.text ?? "", droppedImages: !restored && !!item?.images?.length, ...(restored && { images:restored }) };
   }
@@ -1112,6 +1243,7 @@ export class LiveSession {
   private setDelivery(item: UserItem, delivery: UserDelivery) {
     if (item.delivery === delivery) return;
     item.delivery = delivery;
+    this.memoryChannel.status(item);
     if (delivery === "delivered" || delivery === "cancelled") this.sentMessages.delete(item.id);
     this.emit.item(item);
   }
@@ -1133,12 +1265,22 @@ export class LiveSession {
     // Issue #21: image bytes are kept only in the wire copy of a message still waiting for confirmation.
     const lostImages = !!item.images?.length && !item.imagesUnsent && !this.sentMessages.has(id);
     if (lostImages && (item.delivery === "cancelled" || item.delivery === "unconfirmed")) throw new Error("这条消息的图片没有保存在本机，请重新粘贴图片后再发送");
-    if (item.delivery === "cancelled") { this.sendPrompt(item.continued ? CONTINUE_PROMPT : item.text, { continued: item.continued }); return; }
+    if (item.delivery === "cancelled") {
+      const images=this.sentMessages.get(id)?.content;
+      this.sendPrompt(item.continued ? CONTINUE_PROMPT : item.text, { continued: item.continued,images,desktop:!!item.memorySource });
+      this.sentMessages.delete(id);
+      return;
+    }
     if (item.delivery !== "unconfirmed") return;
     const append = this.canAppend;
     if (this.status !== "ready" && !append) throw new Error(this.status === "busy" ? "上一轮还没结束" : "还没连上服务器");
     const preview: UserItem = { ...item, appended: undefined, delivery: undefined };
-    this.admit(append, () => {
+    const pending:PendingPrompt={item:preview,original:item,display:()=>this.push(preview)};
+    const needsEvidence=item.memoryReceipt && item.memoryReceipt.phase!=="limited";
+    if(needsEvidence&&append)throw new Error("请等待当前轮次结束后再核对送达状态");
+    const again=(job?:EvidenceJob,payload?:EvidencePayload)=>{
+      this.cfg.verifyWorkspace?.();
+      if(job)this.memoryChannel.sent(item,job);
       const message = this.sentMessages.get(id) ?? { type: "user_message" as const, id, text: item.continued ? CONTINUE_PROMPT : item.text, plan: this.mode === "plan" };
       this.sentMessages.set(id, message);
       item.appended = append || undefined;
@@ -1147,9 +1289,16 @@ export class LiveSession {
       else { this.interrupted = false; this.assistantId = null; }
       item.delivery = this.serverMessageIds ? "sending" : "delivered";
       this.push(item);
-      if (this.transmit(message) && !append) this.setStatus("busy");
+      if (this.transmit(payload?{...message,...payload}:message) && !append) this.setStatus("busy");
       this.save(true);
-    }, { item: preview, original: item, display: () => this.push(preview) });
+    };
+    this.admit(append,()=>{
+      if(needsEvidence){
+        if(!this.sentMessages.has(id))throw new Error("请先核对上一条的送达状态，再新发一条消息。");
+        const job=this.memoryChannel.retry(item);
+        this.prepareMessage(job,pending,again);
+      }else{this.memoryChannel.finish();again();}
+    },pending);
   }
 
   /**
@@ -1171,8 +1320,10 @@ export class LiveSession {
     // 重发还在本机等候时，重放可能已经确认了原消息。撤销重复发送，保留真实回执。
     const original = this.waiting?.original;
     if (!original && this.waiting?.item?.id === m.id) return;
-    if (original?.id === m.id && this.services.runQueue?.remove(this)) {
-      this.waiting = undefined;
+    if (original?.id === m.id) {
+      if(this.retrieving)this.releasePreparation();
+      else this.services.runQueue?.remove(this);
+      this.waiting=undefined;
       this.push(original);
     }
     const item = this.userItem(String(m.id));
@@ -1473,6 +1624,8 @@ export class LiveSession {
 
   aux(): SessionAux {
     return { ...(this.mode === "plan" && this.previousMode === "bypass" ? { planReturnsToBypass: true } : {}), tasks: this.taskList(), queueAhead: this.queueAhead, queueTicket: this.waiting?.ticket, offlineSince: this.offlineSince, turnStartedAt: this.turnStartedAt, wakeup: this.wakeup && { at: this.wakeup.at, reason: this.wakeup.reason }, todos: this.todos, mode: this.mode, nativeAuto: this.nativeAuto, worktree: this.workspace.worktree,
+      ...(this.retrieving?{retrieving:true}:{}),
+      ...(this.memoryChannel.enabled?{projectContext:this.memoryChannel.allowRead(this.meta)?"full" as const:"excerpts" as const}:{}),
       ...(this.activeNextStep ? { activeNextStep: this.activeNextStep } : {}),
       ...(this.warm ? { keepWarm: this.warm.view(this.sideQuestions) } : {}),
       ...(this.preview?.state() ? { preview: this.preview.state() } : {}),
@@ -1539,11 +1692,13 @@ export class LiveSession {
   /** Past MAX_PEER_TURNS, with only messages from other conversations left: they wait for the user's next message. */
   private get peersPaused() { return this.peerTurns >= MAX_PEER_TURNS && this.events.length > 0 && this.events.every((e) => e.source === "session"); }
   /** Issue #72 B: a turn the server is still running, also while this client reconnects (it still uses a run slot). */
-  get turnRunning() { return this.turnActive; }
+  get turnRunning() { return !!this.retrieving || this.turnActive; }
   /** When the connection was lost, while reconnecting. */
   get offlineAt() { return this.offlineSince; }
 
   interrupt() {
+    if(this.retrieving){this.abortPreparation("已停止核对，本轮没有发送。");return;}
+    this.memoryChannel.finish();
     // Background workers: stop also covers them (the server's interrupt stops every worker), between turns too.
     if (!this.turnActive && !this.backgroundAgents.size) return;
     this.stopEpoch++;
@@ -1585,6 +1740,7 @@ export class LiveSession {
    * the built-in list lacks).
    */
   switchModel(choice: { model?: string; effort?: EffortLevel | null }, rememberDefault = true) {
+    if(this.retrieving)throw new Error("正在核对资料，请先等待或取消");
     if (!this.serverCaps.setModel) throw new Error("这个服务器不支持在会话中切换模型");
     if (this.status !== "ready" || !this.connected) throw new Error(this.status === "busy" ? "这一轮结束后才能切换" : "还没连上服务器");
     const model = typeof choice?.model === "string" ? choice.model.trim() : undefined;
@@ -1626,6 +1782,7 @@ export class LiveSession {
 
   /** Issue #18: the compaction divider. Started, then finished with the token counts, or failed. */
   private onCompaction(m: Extract<ServerMsg, { type: "compaction" }>) {
+    this.invalidateMemory();
     this.assistantId = null;
     this.thinkingId = null;
     const running = this.compactionId ? this.items.find((i): i is Extract<ChatItem, { kind: "compaction" }> => i.kind === "compaction" && i.id === this.compactionId) : undefined;
@@ -1666,6 +1823,7 @@ export class LiveSession {
   get cwd() { return this.workspace.cwd; }
 
   setMode(mode: Mode) {
+    if(this.retrieving)throw new Error("正在核对资料，请先等待或取消");
     if (!MODES.includes(mode)) throw new Error("审批模式无效");
     if (this.cfg.task && mode === "plan") throw new Error("定时任务不能使用计划模式");
     if (this.mode === mode) return;
@@ -1763,6 +1921,7 @@ export class LiveSession {
     // Idle with nothing pending (an idle disconnect, or the user closing a finished conversation): peers are not woken.
     const quietForPeers = this.status === "ready" && !this.awaitingUser && !this.hasPendingWork;
     this.cancelQueued(undefined, true);
+    this.memoryChannel.finish(true);
     if (this.link && !this.link.logged) this.link.closeBy ??= "closed";
     clearTimeout(this.retryTimer);
     clearInterval(this.heartbeat);
@@ -1900,6 +2059,7 @@ export class LiveSession {
         for (const reply of this.outbox.values()) this.sendCompatibleReply(reply);
         this.outbox.clear();
         this.markUnconfirmed(m);
+        this.memoryChannel.ready(m,this.meta);
         this.recoverEvents(m);
         // Issue #67: only a live reattach can find the server already working (on what this client sent before). A new
         // session or a new CLI from the transcript cannot be busy yet: messages waiting here are sent after ready, so a
@@ -1995,12 +2155,23 @@ export class LiveSession {
         await this.onPermissionRequest(m);
         break;
       case "tool_call":
-        if ("projectReadGrant" in m) break; // only after the desktop negotiated the project transport
+        if ("projectReadGrant" in m) {
+          this.clearPreparing(m.id);
+          const socket=this.ws;
+          if(!this.connected || !this.memoryChannel.enabled || !this.turnActive || this.interrupted)break;
+          await this.memoryChannel.read(m,reply=>{
+            if(this.connected && this.ws===socket){
+              try{send(socket,reply);}catch{this.dropConnection();}
+            }
+          });
+          break;
+        }
         if (!m.parentId) { this.assistantId = null; this.thinkingId = null; }
         this.clearPreparing(m.id);
         await this.onToolCall(m.id, m.name, m.input, m.parentId, m.autoModeVerdict);
         break;
       case "turn_end": {
+        this.memoryChannel.finish();
         this.dropCaptures();
         this.interruptUnconfirmed = false;
         this.assistantId = null;
@@ -2072,6 +2243,7 @@ export class LiveSession {
         break;
       }
       case "turn_started": {
+        if(this.retrieving)this.abortPreparation("有后台轮次开始，本轮没有发送。");
         // Claude Code took up a background worker's result by itself: a turn nobody sent a message for.
         if (this.turnActive) break;
         this.assistantId = null;
@@ -2158,7 +2330,7 @@ export class LiveSession {
         this.onModelState(m);
         break;
       case "session_title":
-        this.onAiTitle(m.title);
+        if(!this.memoryChannel.enabled)this.onAiTitle(m.title);
         break;
       case "commands":
         // Display data for the composer's / menu: names and short texts only, re-checked here.
@@ -2175,6 +2347,7 @@ export class LiveSession {
 
   /** The server gave up on a call or request: withdraw its card, stop its command, and never answer it. */
   private onCancel(m: Extract<ServerMsg, { type: "cancel" }>) {
+    if(m.target==="tool_call"&&this.memoryChannel.cancel(m.id))return;
     const tools = this.items.filter((i): i is ToolItem => i.kind === "tool");
     const item = m.target === "tool_call" ? tools.find((i) => i.id === m.id)
       : m.target === "permission_request" ? tools.find((i) => i.permission?.id === m.id) : undefined;

@@ -486,7 +486,7 @@ const server = http.createServer((req, res) => {
         const refs=take(prompt.split("<desktop_reference>")[1]?.split("</desktop_reference>")[0]);
         // The CLI may append a token reminder after the single-line JSON tool result.
         const payload=take(last.split("\n")[0]);
-        const tag=payload.items?.[0]?.ref;
+        const tag=(payload.items?.find(i=>i.excerpt?.includes("返回乙城"))??payload.items?.[0])?.ref;
         const grantLeak=JSON.stringify(msgs).includes("projectReadGrant") || prompt.includes("cabba9e0-afe0-4d0a-8aa1-dc68bcec3111");
         const names=b.tools.map(t=>t.name).filter(n=>n.includes("project_"));
         const head="scope="+(flat(b.system).includes("The user is in Chat")?"chat":flat(b.system).includes("The user is in Code")?"code":"none")+

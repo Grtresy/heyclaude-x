@@ -1,6 +1,7 @@
 // What clients do with what the server sends (issue #22): a structural check of each message before it is used, and
 // the Chinese text for each error frame code. Shared by the desktop app and the terminal client.
-import { cleanNextStep, cleanPromptSuggestion, forkFailedText, MIN_SERVER_PROTOCOL, peerProtocol, serverErrorText, sessionLimitText, type ServerMemory, type MemoryRequirement, type ErrorFrame, type ServerMsg } from "./protocol.js";
+import { isProjectTool,grantValid,validReadParams } from "./project-context.js";
+import { USER_MESSAGE_ID,cleanNextStep, cleanPromptSuggestion, forkFailedText, MIN_SERVER_PROTOCOL, peerProtocol, serverErrorText, sessionLimitText, type ServerMemory, type MemoryRequirement, type ErrorFrame, type ServerMsg } from "./protocol.js";
 
 type Check = (value: unknown) => boolean;
 const str: Check = (value) => typeof value === "string";
@@ -86,6 +87,12 @@ export function parseServerMsg(raw: string): ParsedServerMsg {
   if (!shape) return { ok: false, problem: "unknown_type", ...(type && /^[a-z_]{1,40}$/.test(type) ? { type } : {}) };
   if (message.seq !== undefined && !(Number.isSafeInteger(message.seq) && (message.seq as number) >= 0)) return { ok: false, problem: "bad_shape", type };
   for (const [field, check] of Object.entries(shape)) if (!check(message[field])) return { ok: false, problem: "bad_shape", type };
+  if(type==="tool_call" && (isProjectTool(message.name) || "projectReadGrant" in message || "messageId" in message)) {
+    if(!isProjectTool(message.name)||!grantValid(message.projectReadGrant)||typeof message.messageId!=="string"||
+       !USER_MESSAGE_ID.test(message.messageId)||typeof message.id!=="string"||!message.id||message.id.length>160||
+       message.seq!==undefined||message.parentId!==undefined||message.autoModeVerdict!==undefined||
+       !validReadParams(message.name,message.input))return {ok:false,problem:"bad_shape",type};
+  }
   if (type === "next_step") {
     try { Object.assign(message, cleanNextStep(message, "truncate")); }
     catch { return { ok: false, problem: "bad_shape", type }; }

@@ -302,6 +302,8 @@ export interface SessionAux {
   activeNextStep?: string;
   queueAhead?: number;
   queueTicket?: string;
+  retrieving?: boolean;
+  projectContext?: "excerpts"|"full";
   memory?: ServerMemory;
   subscription?: import("../../../src/protocol").SubscriptionUsage;
   turnStartedAt?: number;

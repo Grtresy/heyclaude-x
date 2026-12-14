@@ -1,0 +1,247 @@
+import {test,type TestContext} from "node:test";
+import assert from "node:assert/strict";
+import {randomUUID} from "node:crypto";
+import {setTimeout as delay} from "node:timers/promises";
+import {Socket} from "./session-socket";
+import {turnLab} from "./fixtures/turn-lab";
+import {LiveSession,type SessionSocket,type SessionConfig} from "../src/main/session";
+import {RunQueue,occupiesRunSlot} from "../src/main/run-queue";
+import {ConversationEvidence} from "../src/main/custom/memory/delivery";
+import {Knowledge} from "../src/main/custom/memory/knowledge";
+import type {ServerCapabilities} from "../../src/protocol";
+import type {SavedSession} from "../src/shared/types";
+
+const line="第三站为丙城，当日返回乙城过夜。";
+const q="第三站晚上住哪？";
+const caps:ServerCapabilities={contextV1:true,projectReadV1:true,assistantSurfaceV1:true,userMessageIds:true,cancel:true,queuedMessages:true,
+  compaction:true,userImages:true,setModel:true,sessionTitle:true};
+const prompts=(socket:Socket)=>socket.sent.filter(m=>m.type==="user_message");
+const last=(socket:Socket)=>prompts(socket).at(-1)!;
+const settle=async(ok:()=>boolean)=>{
+  for(let i=0;i<400&&!ok();i++)await delay(5);
+  assert(ok(),"session did not settle");
+};
+async function setup(t:TestContext) {
+  const x=turnLab(t),list:LiveSession[]=[];
+  x.file("纪要.txt",line);await x.index.scan();
+  const db={...x.db,catalog:x.catalog},book=new Knowledge(db);
+  const queue=new RunQueue(()=>list.filter(occupiesRunSlot).length);
+  queue.setLimit(1);
+  t.after(async()=>{queue.stop();await Promise.all(list.map(s=>s.close()));});
+  function make(capabilities=caps,options:Partial<SessionConfig>={}) {
+    const sockets:Socket[]=[],saved:SavedSession[]=[];
+    const config:SessionConfig={connectionId:"A",serverUrl:"ws://unused.invalid",token:"test",apiKey:"test",model:"test",mode:"ask",
+      scope:{surface:"chat",conversationKey:randomUUID(),projectId:x.scope.id,memoryIdentity:x.full.destination},
+      memoryEnabled:()=>true,evidence:new ConversationEvidence({book,db,current:()=>true,bank:()=>{throw Error("no history");}}),...options};
+    const s=new LiveSession(config,x.b,{item(){},status(){},saved:v=>saved.push(structuredClone(v))},()=>{
+      const socket=new Socket();sockets.push(socket);return socket as unknown as SessionSocket;
+    },{runQueue:queue});
+    list.push(s);
+    const socket=sockets[0],sessionId=randomUUID();
+    const open=(ws:Socket,resumed:"live"|"transcript"|false=false,busy=false)=>{
+      ws.emit("open");
+      ws.receive({type:"ready",model:"mock",sessionId,nativeAuto:false,secret:"fixture",capabilities,resumed,busy});
+      return ws;
+    };
+    open(socket);
+    const reconnect=(resumed:"live"|"transcript"="live")=>{s.reconnectNow();return open(sockets.at(-1)!,resumed);};
+    const send=(text=q)=>s.sendUser(text,[],undefined,undefined,true);
+    const user=()=>s.items.findLast(i=>i.kind==="user")!;
+    const received=(ws=socket)=>ws.receive({type:"user_message_status",id:last(ws).id!,state:"delivered"});
+    const done=(ws=socket)=>ws.receive({type:"turn_end",subtype:"success",costUsd:0});
+    return {s,send,received,done,user,saved,socket,sockets,reconnect};
+  }
+  return {...x,db,book,make};
+}
+
+test("the real session reserves synchronously, forwards only a live desktop grant, and keeps original text/metadata separate",async t=>{
+  const {make}=await setup(t);
+  const {s,send,socket,received,done,user,saved}=make();
+  const hello=socket.sent[0];
+  assert(hello.type==="hello"&&hello.surface==="chat"&&hello.capabilities?.projectReadV1);
+  send();
+  assert(s.aux().retrieving&&occupiesRunSlot(s)&&s.hasPendingWork);
+  assert(!last(socket));
+  for(const run of [send,()=>s.compact(),()=>s.setMode("auto"),()=>s.switchModel({model:"other"}),()=>s.forkSource()])assert.throws(run);
+  await settle(()=>!!last(socket));
+  const msg=last(socket);
+  assert.equal(msg.text,q);
+  assert(msg.projectReadGrant&&msg.contextV1?.items.some(i=>i.excerpt===line));
+  assert.equal(user().memoryReceipt?.phase,"sent");
+  const request={type:"tool_call" as const,id:"read",messageId:msg.id!,name:"project_read_source" as const,
+    projectReadGrant:msg.projectReadGrant,input:{ref:msg.contextV1!.items[0].ref}};
+  socket.receive({...request,id:"early"});
+  received();
+  socket.receive({type:"session_title",title:"HC_MUST_NOT_APPEAR"});
+  socket.receive({...request,id:"other",messageId:randomUUID()});
+  socket.receive(request);
+  await settle(()=>socket.sent.some(m=>m.type==="tool_result"&&m.id==="read"));
+  assert.equal(user().memoryReceipt?.calls,1);
+  assert.equal(user().memoryReceipt?.phase,"received");
+  socket.receive(request);
+  await delay(5);
+  const replies=socket.sent.filter(m=>m.type==="tool_result");
+  assert.equal(replies.filter(m=>m.id==="read").length,1);
+  assert(replies.filter(m=>m.id!=="read").every(m=>m.isError));
+  assert(replies.some(m=>m.id==="read"&&m.text.includes(line)));
+  assert(!JSON.stringify(s.items).includes(line));
+  assert(!JSON.stringify(saved).includes(line));
+  assert(!JSON.stringify(saved).includes(msg.projectReadGrant));
+  assert.equal(s.meta.title,q);
+  done();
+  assert(!s.turnRunning);
+  send();await settle(()=>prompts(socket).length===2);
+  const second=last(socket);
+  assert(second.contextV1?.items[0].previous);
+  socket.receive({...request,id:"late"});
+  assert(!socket.sent.some(m=>m.type==="tool_result"&&m.id==="late"&&!m.isError));
+  received();done();
+  socket.receive({type:"compaction",state:"finished",trigger:"auto"});
+  send();await settle(()=>prompts(socket).length===3);
+  assert.equal(last(socket).contextV1?.items[0].excerpt,line);
+});
+
+test("a local preflight occupies the only slot until cancellation. A queued first draft parks and rolls back just once",async t=>{
+  const {make,db}=await setup(t);
+  const a=make(),b=make(),c=make();
+  const original=db.search;
+  let release!:()=>void;
+  const gate=new Promise<void>(r=>release=r);
+  db.search=async(...args)=>{await gate;return original(...args);};
+  a.send();
+  const phases:string[]=[];
+  b.s.sendUser(q,[],undefined,{waiting:()=>phases.push("park"),commit:()=>phases.push("commit"),cancelled:()=>phases.push("cancel")},true);
+  c.send();
+  assert.equal(b.s.queueAhead,0);
+  assert.equal(c.s.queueAhead,1);
+  assert.deepEqual(phases,["park"]);
+  assert.equal(a.s.cancelQueued(a.s.aux().queueTicket)?.text,q);
+  assert(b.s.aux().retrieving);
+  assert.equal(c.s.queueAhead,0);
+  b.s.cancelQueued(b.s.aux().queueTicket);
+  assert.deepEqual(phases,["park","cancel"]);
+  assert.equal(b.s.status,"closed");
+  assert(c.s.aux().retrieving);
+  release();
+  await settle(()=>!!last(c.socket));
+  assert(!last(a.socket)&&!last(b.socket));
+  assert.equal(c.s.status,"busy");
+  assert(last(c.socket).contextV1);
+  assert.equal(c.s.queueAhead,undefined);
+});
+
+test("a slow query times out to plain text, a revoked grant or interrupt cancels the entire prompt",async t=>{
+  const {make,db,catalog,scope}=await setup(t);
+  db.search=async()=>new Promise(()=>{});
+  const a=make();
+  a.send();await settle(()=>!!last(a.socket));
+  assert.equal(last(a.socket).text,q);
+  assert(!last(a.socket).contextV1&&!last(a.socket).projectReadGrant);
+  assert.equal(a.user().memoryReceipt?.phase,"limited");
+  a.received();a.done();
+  a.send();a.s.interrupt();
+  assert(!a.s.turnRunning&&a.user().delivery==="cancelled");
+  a.send();catalog.revoke(scope.id);
+  await settle(()=>!a.s.turnRunning);
+  assert.equal(prompts(a.socket).length,1);
+  assert.equal(a.user().delivery,"cancelled");
+});
+
+test("legacy, mobile, appended, event, slash command, per-chat off and scheduled turns stay on their original paths",async t=>{
+  const {make,scope}=await setup(t);
+  const old=make({userMessageIds:true});
+  old.send();assert(!last(old.socket).contextV1);
+  old.received();old.done();
+  const a=make();
+  a.s.sendUser(q);a.received();
+  a.send();a.received();
+  a.s.queueNext(q);a.s.receivePeer("already displayed");a.done();
+  assert.equal(last(a.socket).events?.[0].text,"already displayed");
+  a.received();a.done();
+  a.send("/help");a.received();a.done();
+  a.s.disableMemory();
+  a.send();a.received();a.done();
+  assert.equal(prompts(a.socket).length,5);
+  assert(prompts(a.socket).every(m=>!m.contextV1&&!m.projectReadGrant));
+  const task=make(caps,{task:{id:"test",title:"run",prompt:q,awayTimeoutMs:1000}});
+  assert(!last(task.socket).contextV1);
+  assert(!JSON.stringify(task.socket.sent).includes(scope.id));
+});
+
+test("the same live run can retry the untouched snapshot only after reconciliation and a source check",async t=>{
+  const {make,file}=await setup(t);
+  const a=make();
+  a.send();await settle(()=>!!last(a.socket));
+  const sent=last(a.socket);
+  a.socket.terminate();
+  const next=a.reconnect();
+  assert.equal(a.user().delivery,"unconfirmed");
+  assert(!last(next));
+  a.s.resend(sent.id!);
+  await settle(()=>!!last(next));
+  assert.deepEqual(last(next),sent);
+  a.received(next);a.done(next);
+  a.send();await settle(()=>prompts(next).length===2);
+  const id=last(next).id!;
+  next.terminate();
+  const after=a.reconnect();
+  file("纪要.txt","已变化");
+  a.s.resend(id);
+  await settle(()=>!a.s.aux().retrieving);
+  assert(!last(after));
+  assert.equal(a.user().delivery,"unconfirmed");
+  assert.throws(()=>a.s.resend(id));
+});
+
+test("a new CLI, a switch of connection or loss during preflight never silently resend evidence",async t=>{
+  const {make,db}=await setup(t);
+  const a=make();
+  a.send();await settle(()=>!!last(a.socket));
+  a.socket.terminate();
+  const after=a.reconnect("transcript");
+  assert.throws(()=>a.s.resend(a.user().id));
+  assert(!prompts(after).some(m=>m.contextV1));
+  await a.s.close();
+  db.search=async()=>new Promise(()=>{});
+  for(const stop of ["selection","disable","connection"]){
+    const b=make();
+    b.send();
+    if(stop==="connection")b.socket.terminate();
+    else if(stop==="disable")b.s.disableMemory();
+    else b.s.invalidateMemory(true);
+    assert(!b.s.aux().retrieving&&!last(b.socket));
+    assert.equal(b.user().delivery,"cancelled");
+    await b.s.close();
+  }
+});
+
+test("a late original receipt during retry validation wins over resending",async t=>{
+  const {make,db}=await setup(t);
+  const a=make();
+  a.send();await settle(()=>!!last(a.socket));
+  const id=last(a.socket).id!;
+  a.socket.terminate();
+  const s=a.reconnect();
+  let release!:()=>void;
+  db.validate=()=>new Promise(r=>release=()=>r(undefined));
+  a.s.resend(id);
+  assert(a.s.aux().retrieving);
+  s.receive({type:"user_message_status",id,state:"delivered"});
+  release();
+  await delay(15);
+  assert(!last(s));
+  assert(!a.s.aux().retrieving);
+  assert.equal(a.user().delivery,"delivered");
+  assert.equal(a.user().memoryReceipt?.phase,"received");
+});
+
+test("a new event during preparation goes with the prompt without project context, and never enters history",async t=>{
+  const {make}=await setup(t);
+  const a=make();
+  a.send();
+  a.s.receivePeer("other");
+  await settle(()=>!!last(a.socket));
+  assert.equal(last(a.socket).events?.[0].text,"other");
+  assert(!last(a.socket).contextV1&&!a.user().memorySource&&!a.user().memoryReceipt);
+  assert(!JSON.stringify(a.saved).includes(line));
+});

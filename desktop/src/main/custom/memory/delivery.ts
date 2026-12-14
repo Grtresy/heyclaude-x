@@ -146,6 +146,13 @@ export class EvidenceJob {
     this.verify();
     return {contextV1:this.context,...this.grant?{projectReadGrant:this.grant}:{}};
   }
+  async revalidate(){
+    this.verify();
+    if(!this.context||this.delivered)throw obsolete();
+    await this.turn?.revalidate();
+    this.verify();
+    return {contextV1:this.context,...this.grant?{projectReadGrant:this.grant}:{}};
+  }
   received(){
     if(!this.delivered&&this.context&&this.valid) {
       this.save(this.initial,this.replace);

@@ -8,15 +8,17 @@ import os from "node:os";
 import path from "node:path";
 import type { ClientMsg } from "../../../src/protocol";
 
-export async function desktopLab() {
+export async function desktopLab(stack?:Pick<import("./e2e-stack").E2EStack,"serverUrl"|"mockUrl"|"token">) {
+  if(stack&&(!/^ws:\/\/127\.0\.0\.1:\d+$/.test(stack.serverUrl)||!/^http:\/\/127\.0\.0\.1:\d+$/.test(stack.mockUrl)))throw Error("loopback only");
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "hc-desktop-lab-")));
   const home = path.join(root, "home"), userData = path.join(root, "userData"), code = path.join(root, "code");
   for (const dir of [home, userData, code]) mkdirSync(dir, { mode: 0o700 });
   const server = new WebSocketServer({ host:"127.0.0.1", port:0 });
   await once(server, "listening");
-  const url = "ws://127.0.0.1:" + (server.address() as {port:number}).port;
+  const url = stack?.serverUrl??("ws://127.0.0.1:" + (server.address() as {port:number}).port);
+  const token=stack?.token??"lab";
   const profile = { id:"local", name:"本机演示", testLoopback:true, kind:"direct", authMode:"api-key",
-    serverUrl:url, apiBaseUrl:url.replace("ws:", "http:") };
+    serverUrl:url, apiBaseUrl:stack?.mockUrl??url.replace("ws:", "http:") };
   writeFileSync(path.join(userData, "settings.json"), JSON.stringify({ selectedConnectionId:profile.id, connections:[profile], mode:"ask", lastWorkspace:code }));
   let app: ElectronApplication;
   let page: Page;
@@ -59,7 +61,7 @@ export async function desktopLab() {
     root, code, userData, mock, events, sockets, errors, get page() { return page; }, get app() { return app; },
     async launch() {
       const env: Record<string,string> = { HOME:home, USERPROFILE:home, HEYCLAUDE_USER_DATA:userData, HEYCLAUDE_TEST_LOOPBACK:"1",
-        HEYCLAUDE_TEST_SECRETS:"memory", HEYCLAUDE_TEST_RESUME_URL:url, HEYCLAUDE_TEST_RESUME_TOKEN:"lab" };
+        HEYCLAUDE_TEST_SECRETS:"memory", HEYCLAUDE_TEST_RESUME_URL:url, HEYCLAUDE_TEST_RESUME_TOKEN:token };
       for (const key of ["PATH", "LANG", "TMPDIR", "SHELL", "DISPLAY", "XAUTHORITY", "SystemRoot", "TEMP", "TMP"]) {
         if (process.env[key]) env[key] = process.env[key]!;
       }
@@ -69,7 +71,7 @@ export async function desktopLab() {
       page.setDefaultTimeout(6_000);
       page.on("pageerror", e => errors.push(e.message));
       await page.waitForFunction(() => !!window.heyclaude);
-      await page.evaluate(async p => window.heyclaude.saveSettings({ connections: [{...p, testLoopback:true, kind:"direct", authMode:"api-key", apiKey:"mock-api-key", token:"lab"}], selectedConnectionId:p.id }),profile);
+      await page.evaluate(async p => window.heyclaude.saveSettings({ connections: [{...p, testLoopback:true, kind:"direct", authMode:"api-key", apiKey:"mock-api-key", token:p.token}], selectedConnectionId:p.id }),{...profile,token});
       return page;
     },
     async shot(name:string,native=false) {
