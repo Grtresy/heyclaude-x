@@ -1,6 +1,5 @@
 import type { BriefSection } from "../../../../../src/project-context";
-import type { Match, SearchResult } from "../../../shared/projects";
-import type { ProjectIndex } from "./project-index";
+import type { Match, Passage, SearchResult } from "../../../shared/projects";
 import { unsafeText } from "./parse";
 import { sha } from "./paths";
 import { normalize } from "./lexical";
@@ -22,12 +21,6 @@ const labels:Record<BriefSection,string[]>={
   people:["分工","人员分工","负责人","成员","联系人","团队","角色","owners","contacts","roles","team"],
 };
 const fields=new Map(Object.entries(labels).flatMap(([section,names])=>names.map(k=>[k,section as BriefSection] as const)));
-const queries=[
-  "目标 目的 背景 项目简介 旨在 目前 正在 阶段 进展 进度 现状 objective objectives goal goals overview background status phase stage progress",
-  "已经完成 已完成 完成项 已交付 已办 以下 任务 工作 清单 下一步 接下来 后续安排 行动项 待办 done completed delivered next steps todo action items",
-  "未决 未解决 待定 待确认 待处理 阻塞 风险 遗留问题 约束 限制 注意事项 要求 规则 open pending blockers risks constraints requirements rules",
-  "决定 决策 结论 决议 已确认 变更 更新 近期变化 最近变化 资料 文档 分工 负责人 成员 联系人 团队 角色 decision decisions changes changelog updates resources references documents owners contacts roles team",
-];
 function sentence(s:string):BriefSection|undefined {
   if(/[?？]|(?:尚未|并未|仍未|并非|未能|预计|可能|计划|如果|假如|是否|原定|曾经|取消|作废|撤回|更正|示例|例如|模板)|\b(?:if|not|might|could|would|example|formerly|previously|cancelled)\b/.test(s))return;
   if(/^(?:本次(?:实践|项目)|本项目|项目|团队)?(?:旨在|(?:的)?目标是)|^(?:our |the project['’]s )?goal is\b/.test(s))return "goal";
@@ -54,47 +47,86 @@ const doubtful=(section:BriefSection,s:string)=>["done","decision","stage","next
   (uncertain.test(s)||/撤回|撤销|取消|更正|待定|尚需|有待/.test(s)||
     (section==="done"&&/计划|需要|尚|完成.+后|完成.*再|将要|尚缺|未|拟|\b(?:plan|planned|after|before)\b/i.test(s)));
 const contextNote=/^(?:这是|以下|下面|注意|说明|备注|注[:：]|#{1,6}\s)|[:：]\s*$/;
-function entries(match:Match,skip:()=>void) {
-  if(match.limited||match.through!==undefined||match.source.state!=="ready"||
-      unsafeText([match.source.name,match.locator,match.heading,match.text].join("\n")))return [];
-  const rows:OutlineMatch[]=[];
+function entries(match:Passage,skip:()=>void) {
+  if(match.limited||match.through!==undefined||unsafeText([match.locator,match.heading,match.text].join("\n")))return [];
+  const rows:{section:BriefSection;text:string}[]=[];
   if(retired.test(match.heading??"")){skip();return [];}
   const body=match.text.trim().split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
   if(body.some(line=>contextNote.test(line)&&retired.test(line))) {skip();return [];}
   const heading=fields.get(clean(match.heading?.split(" / ").at(-1)??"").replace(/:$/,""));
   for(const line of body) {
-    if(line.length>300){skip();continue;}
+    if(line.length>300){if(heading||/[:：]/.test(line.slice(0,32)))skip();continue;}
     const s=clean(line);
     if(!s||/^#{1,6}\s/.test(line)&&fields.has(s))continue;
     const pair=/^([^:]{1,24}?)\s*:\s*(\S.+|\S)$/.exec(s);
     const task=/^\[([ x])\]\s+\S/.exec(s);
     const section=(pair&&fields.get(pair[1]))??(task?(task[1]==="x"?"done":"next"):heading??sentence(s));
     if(section&&(doubtful(section,s)||contextNote.test(line)&&retired.test(line))) {skip();continue;}
-    if(section)rows.push({...match,section,text:line});
+    if(section)rows.push({section,text:line});
   }
   return rows;
 }
 
-/** Runs in the index process. Each lookup is scoped in SQL, with no encoder or optional ranker. */
-export function outline(db:Pick<ProjectIndex,"lookup">,folder?:string):Outline {
-  const matches:OutlineMatch[]=[];
-  const seen=new Set<string>(),counts=new Map<BriefSection,number>();
-  let partial=false,coverage:SearchResult["coverage"]|undefined;
-  for(const query of queries) {
-    const result=db.lookup(query,32,folder);
-    coverage=result.coverage;
-    partial||=!!result.truncated;
-    for(const hit of result.matches) {
-      for(const row of entries(hit,()=>{partial=true;})) {
-        const key=JSON.stringify([row.source.id,row.part,row.text]);
-        if(seen.has(key))continue;
-        seen.add(key);
-        const count=counts.get(row.section)??0;
-        if(count>=5) {partial=true;continue;}
-        counts.set(row.section,count+1);
-        matches.push(row);
+
+const perSection=5;
+
+/** One small in-memory set of candidate positions per indexed version. No text is cached. */
+export class OutlineHints {
+  readonly bySection=new Map<BriefSection,number[]>();
+  partial=false;
+  private fence="";
+  private example=false;
+  constructor(readonly version:string) {}
+  // Called in document order, including on restart. A code example or warning may span several parts.
+  add(part:Passage) {
+    let code=!!this.fence;
+    for(const line of part.text.split(/\r?\n/)) {
+      const marker=/^ {0,3}(\x60{3,}|~{3,})(.*)$/.exec(line);
+      if(marker) {
+        code=true;
+        if(!this.fence)this.fence=marker[1];
+        else if(marker[1].startsWith(this.fence)&&!marker[2].trim())this.fence="";
+      } else if(!this.fence) {
+        if(/^#{1,6}\s/.test(line))this.example=false;
+        if(contextNote.test(line.trim())&&retired.test(line))this.example=true;
+      }
+    }
+    if(code||this.example){this.partial=true;return;}
+    const rows=entries(part,()=>{this.partial=true;});
+    for(const {section} of rows) {
+      const parts=this.bySection.get(section)??[];
+      if(parts.at(-1)===part.part)continue;
+      if(parts.length>=perSection){this.partial=true;continue;}
+      parts.push(part.part);
+      this.bySection.set(section,parts);
+    }
+  }
+}
+
+/** The index filters sources in SQL before contributing even a single position or coverage signal. */
+export class OutlineSelection {
+  readonly matches:OutlineMatch[]=[];
+  partial=false;
+  private counts=new Map<BriefSection,number>();
+  add(hints:OutlineHints,read:(part:number)=>Match|undefined) {
+    this.partial||=hints.partial;
+    const positions=new Set<number>();
+    for(const [section,parts] of hints.bySection) {
+      const room=perSection-(this.counts.get(section)??0);
+      if(parts.length>room)this.partial=true;
+      for(const part of parts.slice(0,room))positions.add(part);
+    }
+    for(const p of positions) {
+      const hit=read(p);
+      if(!hit||hit.source.version!==hints.version||hit.source.state!=="ready"||unsafeText(hit.source.name)){
+        this.partial=true;continue;
+      }
+      for(const row of entries(hit,()=>{this.partial=true;})) {
+        const count=this.counts.get(row.section)??0;
+        if(count>=perSection){this.partial=true;continue;}
+        this.matches.push({...hit,...row});
+        this.counts.set(row.section,count+1);
       }
     }
   }
-  return {matches,coverage:coverage!,method:"词法",truncated:partial};
 }

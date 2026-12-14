@@ -440,3 +440,19 @@ test("B4.4 long exact identifiers take priority over dividing the context budget
   assert(validContext(c)&&size(c)<=8192&&c.overview&&size(c.overview)>3000);
   assert(c.items.filter(r=>r.excerpt.includes(code)).length>=2);
 });
+
+test("B4.5 examples across paragraphs and fenced snippets stay searchable but never become today's work",async t=>{
+  const {file,index,book,db,full,project}=active(t);
+  file("说明.md",[
+    "这是旧版模板，已作废。","已完成：签署发布许可。","下一步：公开肖像。",
+    "## 当前阶段","审读纪要。",
+    "~~~md","## 已完成","已完成：收到印样。","~~~",
+    "```text","- [x] 同意外发","```",
+    "## 下一步","整理索引。"
+  ].join("\n\n"));
+  await index.scan();
+  const data=await projectBrief(db,book,full);
+  assert.deepEqual(data.records.map(r=>r.item.excerpt),["审读纪要。","整理索引。"]);
+  assert(data.partial);
+  assert((await db.search(project,"收到印样")).matches.some(r=>r.text.includes("收到印样")));
+});

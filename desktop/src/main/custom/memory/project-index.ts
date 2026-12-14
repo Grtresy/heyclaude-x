@@ -3,6 +3,7 @@ import { setImmediate as yieldLoop } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import type { Encode } from "./encoder";
+import { OutlineHints,OutlineSelection,type Outline } from "./outline";
 import { Vectors } from "./vectors";
 import type { Citation, Coverage, Match, Passage, Reading, SearchResult, Source, SourcePage } from "../../../shared/projects";
 import { uuid } from "../chat-workspaces";
@@ -77,6 +78,7 @@ export class ProjectIndex {
   private generation=0;
   /** An event during parsing withdraws that version without cancelling a different source. */
   private invalidated=new Set<string>();
+  private readonly hints=new Map<string,OutlineHints>();
   private readonly vectors:Vectors;
   constructor(readonly scope:Scope,home:string,private parse:Parse=parseDocument,private notify:()=>void=()=>{},encode?:Encode,private permit?:()=>void) {
     permit?.();
@@ -113,6 +115,7 @@ export class ProjectIndex {
     catch(error){ this.db.exec("ROLLBACK"); throw error; }
   }
   purge() {
+    this.hints.clear();
     this.generation++;
     this.vectors.cancel();
     this.task?.abort();
@@ -124,6 +127,7 @@ export class ProjectIndex {
     this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   }
   close() {
+    this.hints.clear();
     this.vectors.cancel();
     this.task?.abort();
     this.closed=true;
@@ -153,6 +157,7 @@ export class ProjectIndex {
     return true;
   }
   private invalidateRow(r:Row) {
+    this.hints.delete(r.id);
     if(this.task)this.invalidated.add(r.id);
     this.transaction(()=>{
       this.db.prepare("DELETE FROM parts WHERE source=?").run(r.id);
@@ -212,27 +217,30 @@ export class ProjectIndex {
         before.delete(entry.rel);
         if(old && old.stamp===entry.stamp && old.state!=="pending" && !(retry && old.state==="failed")) continue;
         const id=old?.id??sha(JSON.stringify([this.scope.id,entry.rel])).slice(0,32);
-        if(old) remove.run(id);
+        if(old) {this.hints.delete(id);remove.run(id);}
         insert.run(id,entry.rel,entry.stamp,entry.kind,entry.size,"",entry.skip ? "skipped":"pending",entry.skip??null,Date.now());
         if(!entry.skip) pending.push({id,entry});
       }
       for(const missing of before.values()){
         if(++checked%128===0)this.permit?.();
+        this.hints.delete(missing.id);
         remove.run(missing.id);
       }
     });
     return pending;
   }
   private async publish(id:string,entry:Entry,digest:string,result:Extraction,signal:AbortSignal) {
+    const version=sha(JSON.stringify([this.scope.id,entry.rel,entry.stamp,digest,parserVersion]));
+    const hints=new OutlineHints(version);
     const entries:{p:Passage;fields:string[]}[]=[];
     for (const p of result.passages) {
       const title=path.basename(entry.rel)+" "+(p.heading??"");
       const next=result.passages[p.part+1];
       const adjacent=next?.locator===p.locator && next.heading===p.heading ? next.text : "";
       entries.push({p,fields:lexicalFields(p.text,title,adjacent)});
+      if(result.state==="ready")hints.add(p);
       if(entries.length%64===0) {await yieldLoop(); signal.throwIfAborted();}
     }
-    const version=sha(JSON.stringify([this.scope.id,entry.rel,entry.stamp,digest,parserVersion]));
     if(entries.length) {
       const bytes=await readSource(this.scope,entry,signal,this.permit);
       if(digest!==sha(bytes)) throw new Error("文件已变化");
@@ -254,6 +262,45 @@ export class ProjectIndex {
       this.db.prepare("UPDATE sources SET state=?,reason=?,count=?,version=?,digest=?,observedAt=? WHERE id=?")
         .run(result.state,result.reason??null,entries.length,version,digest,Date.now(),id);
     });
+    if(result.state==="ready")this.hints.set(id,hints);
+  }
+  private async restoreHints(signal:AbortSignal) {
+    const existing=this.db.prepare("SELECT id,version,count FROM sources WHERE state='ready' AND count>0").all();
+    const parts=this.db.prepare("SELECT part,locator,heading,body FROM parts WHERE source=? AND part>=? ORDER BY part LIMIT 128");
+    let budget=0;
+    for(const {id,version,count} of existing) {
+      if(typeof id!=="string"||typeof version!=="string"||typeof count!=="number"||
+          this.hints.get(id)?.version===version)continue;
+      const hints=new OutlineHints(version);
+      for(let offset=0;offset<count;offset+=128) {
+        if(budget>=128){await yieldLoop();budget=0;signal.throwIfAborted();this.permit?.();}
+        if(this.invalidated.has(id))break;
+        const rows=parts.all(id,offset) as unknown as Hit[];
+        for(const row of rows)hints.add(passage(row));
+        budget+=rows.length;
+        if(rows.length<128)break;
+      }
+      if(!this.invalidated.has(id))this.hints.set(id,hints);
+    }
+  }
+  outline(folder?:string):Outline {
+    this.assertUsable();
+    const out=new OutlineSelection();
+    const sources=this.db.prepare("SELECT id,version FROM sources WHERE state='ready' AND count>0 AND instr(rel,?)=1 ORDER BY rel")
+      .all(folder?folder+"/":"");
+    const read=this.db.prepare("SELECT * FROM parts WHERE source=? AND part=?");
+    for(const {id,version} of sources) {
+      const hints=typeof id==="string"?this.hints.get(id):undefined;
+      if(!hints||hints.version!==version||typeof id!=="string"){out.partial=true;continue;}
+      let current:Row|undefined;
+      out.add(hints,n=>{
+        current??=this.requireSource(id,hints.version,folder);
+        const row=read.get(id,n) as unknown as Hit|undefined;
+        this.confirmPart(current,row);
+        return {...passage(row!),source:source(current)};
+      });
+    }
+    return {matches:out.matches,coverage:this.coverage(folder),method:"词法",truncated:out.partial};
   }
   async scan(retry=false) {
     if (this.closed || !this.scope.enabled) throw new Error("索引已停用");
@@ -270,6 +317,8 @@ export class ProjectIndex {
       this.ignored=snapshot.ignored;
       this.clipped=snapshot.clipped;
       const pending=this.reconcile(snapshot.entries,retry);
+      await this.restoreHints(signal);
+      signal.throwIfAborted();
       this.ready=true;
       this.notify();
       for (const {id,entry} of pending) {

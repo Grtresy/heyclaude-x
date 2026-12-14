@@ -134,7 +134,7 @@ function Receipt({receipt,answer,project,open,used,missing,statement:cleaned,val
   const caution=missing||!one||one.limited||receipt.changed||
     !(one.kind==="file"||one.kind==="decision"&&one.status==="confirmed")||
     rows.some(r=>r.conflict||r.kind==="external"||r.status==="superseded");
-  const details=receipt.overview||receipt.coverage==="partial"||receipt.changed||receipt.calls>0||receipt.preferences;
+  const details=receipt.overviewUnsupported||receipt.overview||receipt.coverage==="partial"||receipt.changed||receipt.calls>0||receipt.preferences;
   if(!rows.length&&!details&&!missing)return <span className="evidence-empty">未找到可用依据</span>;
   const draft=async()=>{
     if(!project||checking)return;
@@ -162,6 +162,7 @@ function Receipt({receipt,answer,project,open,used,missing,statement:cleaned,val
         <button data-testid="correct-answer" onClick={()=>open({project,tab:"decisions",decision:active})}>纠正</button></>}
       {!!missing&&<span className="evidence-alert">找不到对应依据{missing>1?" × "+missing:""}</span>}
     </div>
+    {receipt.overviewUnsupported&&<div className="evidence-note">此服务未启用项目概览，本轮只按问题查找资料。</div>}
     {!used.length&&!!rows.length&&!missing&&<div className="evidence-note">回答没有标明可回查的依据。</div>}
     {(receipt.changed||receipt.coverage==="partial")&&<div className="evidence-note">
       {receipt.changed&&"旧依据可能已变，请重新核对。"}{receipt.coverage==="partial"&&"只提供了部分内容。"}

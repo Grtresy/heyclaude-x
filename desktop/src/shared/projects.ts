@@ -78,6 +78,7 @@ export type EvidenceReceipt={
   phase:"preparing"|"sent"|"received"|"limited"|"cancelled"|"unconfirmed";
   reason?:string;
   preferences?:boolean;
+  overviewUnsupported?:true;
   overview?:{count:number;partial:boolean;bytes:number};
   coverage?:"complete"|"partial"|"unavailable";
   changed?:boolean;

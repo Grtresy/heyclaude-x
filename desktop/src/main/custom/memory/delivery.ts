@@ -19,7 +19,7 @@ export type EvidenceResources={
 };
 export type EvidenceInput={
   meta:SessionMeta;id:string;text:string;
-  valid:()=>boolean;read:boolean;brief?:boolean;
+  valid:()=>boolean;read:boolean;brief?:boolean;overviewUnsupported?:boolean;
 };
 export type EvidencePayload={contextV1:ProjectContext;projectReadGrant?:string};
 type Prior={stamp:string;refs:LocalEvidence[];briefStamp?:string};
@@ -56,9 +56,10 @@ export class ConversationEvidence {
     const stamp=sha(JSON.stringify([meta.conversationKey,meta.memoryIdentity,meta.projectId,revision,auth?.id,history?.readRevision(meta.projectId)]));
     if(this.prior&&this.prior.stamp!==stamp)this.reset();
     const previous=this.prior?.refs??[];
-    const allow=!!(input.brief&&auth&&meta.surface==="chat"&&settings.projectOverview);
+    const eligible=!!(auth&&meta.surface==="chat"&&settings.projectOverview);
+    const allow=!!input.brief&&eligible;
     const previousScope=allow&&!progress.test(input.text)?this.prior?.briefStamp:undefined;
-    return new EvidenceJob(this.resources,{...input,brief:allow},auth,revision,history,previousScope,
+    return new EvidenceJob(this.resources,{...input,brief:allow,overviewUnsupported:eligible&&!input.brief},auth,revision,history,previousScope,
       {preferences:prefs,changed:this.changed},previous,(refs,changed,overview)=>{
         const kept=unique([...(changed?[]:this.prior?.refs??[]),...refs.filter(r=>!r.previous)]);
         const briefStamp=overview??(changed?undefined:this.prior?.briefStamp);
@@ -235,6 +236,7 @@ export class EvidenceJob {
   receipt(phase:EvidenceReceipt["phase"]):EvidenceReceipt {
     const brief=this.context?.overview;
     return {id:this.id,phase,
+      ...(this.input.overviewUnsupported?{overviewUnsupported:true as const}:{}),
       ...(brief?{overview:{count:brief.items.length,partial:brief.partial,bytes:Buffer.byteLength(JSON.stringify(brief))}}:{}),
       refs:structuredClone([...this.initial,...this.issued]),
       calls:this.turn?.usage.calls??0,bytes:this.reportedBytes,coverage:this.incomplete||this.outstanding.size?"partial":this.context?.coverage,preferences:!!this.context?.preferences,

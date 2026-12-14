@@ -996,6 +996,7 @@ test("a keyword-free Chat sends the brief after the first user action and only o
   const m=last(old.socket);
   assert(!m.contextV1?.overview&&!m.contextV1?.overviewRead);
   old.received();old.done();
+  assert(old.user().memoryReceipt?.overviewUnsupported);
 });
 
 test("/clear invalidates earlier reference numbers and the initial handoff on the desktop",async t=>{

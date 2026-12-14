@@ -354,3 +354,25 @@ test("revocation inside the SQLite transaction rolls back every already inserted
     assert.equal(read.prepare("SELECT state FROM sources").get()!.state,"pending");
   }finally{read.close();}
 });
+
+test("handoff positions survive restarts without cached excerpts. A damaged position invalidates only its own source",async t=>{
+  const {scope,catalog,file}=projectLab(t);
+  file("可读/进度.md","下一步：文稿复核。\n\n~~~md\n\n已完成：不存在。\n\n~~~");
+  file("内部/进度.md","当前阶段：审核中。");
+  const first=new ProjectIndex(scope,catalog.home);
+  await first.scan();
+  const match=first.outline("可读").matches[0];
+  first.close();
+  const db=new ProjectIndex(scope,catalog.home);
+  const raw=new DatabaseSync(dbFile(catalog.home,scope.id));
+  t.after(()=>{raw.close();db.close();});
+  await db.scan();
+  assert.equal(db.outline("可读").matches.length,1);
+  assert.deepEqual(db.outline("可读").matches[0],match);
+  raw.prepare("UPDATE parts SET body=? WHERE source=? AND part=?").run("下一步：不应显示。",match.source.id,match.part);
+  assert.throws(()=>db.outline("可读"),/损坏/);
+  assert.equal(db.outline("可读").matches.length,0);
+  assert.equal(db.outline("内部").matches[0].text,"当前阶段：审核中。");
+  await db.scan();
+  assert.equal(db.outline("可读").matches[0].text,"下一步：文稿复核。");
+});
