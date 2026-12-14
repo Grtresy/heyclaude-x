@@ -11,7 +11,7 @@ import {projectTemp} from "./project-temp";
 import path from "node:path";
 import type { ClientMsg } from "../../../src/protocol";
 
-export async function desktopLab(stack?:Pick<import("./e2e-stack").E2EStack,"serverUrl"|"mockUrl"|"token">) {
+export async function desktopLab(stack?:Pick<import("./e2e-stack").E2EStack,"serverUrl"|"mockUrl"|"token">,build=path.resolve(".")) {
   if(stack&&(!/^ws:\/\/127\.0\.0\.1:\d+$/.test(stack.serverUrl)||!/^http:\/\/127\.0\.0\.1:\d+$/.test(stack.mockUrl)))throw Error("loopback only");
   const packaged=process.env.HC_TEST_BUNDLE;
   let executablePath:string=createRequire(import.meta.url)("electron");
@@ -88,7 +88,7 @@ export async function desktopLab(stack?:Pick<import("./e2e-stack").E2EStack,"ser
       }
       if(packaged)Object.assign(env,{SHELL:"/bin/sh",ZDOTDIR:home,PATH:path.join(home,"bin")+":/usr/bin:/bin"});
       app = await _electron.launch({ executablePath,
-        args:[...(packaged?[]:[path.resolve(".")]), ...(process.platform === "darwin" ? ["--use-mock-keychain"] : [])], env, timeout:20_000 });
+        args:[...(packaged?[]:[build]), ...(process.platform === "darwin" ? ["--use-mock-keychain"] : [])], env, timeout:20_000 });
       assert.deepEqual(await app.evaluate(({app})=>[app.isPackaged,app.getPath("userData")]),[!!packaged,userData]);
       page = await app.firstWindow({timeout:15_000});
       page.setDefaultTimeout(6_000);

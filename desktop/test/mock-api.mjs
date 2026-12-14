@@ -53,6 +53,7 @@ function scriptSteps(text) {
 const SCENARIOS = {
   SCENARIO_PROJECT_READ:["Read using current temporary IDs"],
   SCENARIO_PROJECT_CHECK:["Check reference metadata"],
+  SCENARIO_FORK_MATRIX:["Inspect compatibility flags in the actual SDK request"],
   SCENARIO_SCRIPT: [],
   SCENARIO_CONTAINER_CONNECTION: [
     ["mcp__local__read_file", { path: "README.md", limit: 4 }],
@@ -480,6 +481,14 @@ const server = http.createServer((req, res) => {
       // A declined or unattended plan ends here: never issue the post-approval write.
       if (key === "SCENARIO_PLAN" && results.length === 3 && results[2].is_error) {
         events = text(`计划未获批准，已停止：${last.slice(0, 200)}`);
+      } else if (key === "SCENARIO_FORK_MATRIX") {
+        const prompt=blocks[at].text;
+        const projectTools=b.tools.filter(t=>t.name.includes("project_")).length;
+        const images=blocks.filter(p=>p.type==="image"&&p.source?.media_type==="image/png").length;
+        const info=flat(b.system);
+        events=text(["matrix","tools="+projectTools,"images="+images,"skill="+info.includes("compat-skill-marker"),
+          "slash="+(prompt.includes("invoked their local skill trip-check:")&&prompt.includes("\n/trip-check SCENARIO_FORK_MATRIX ")),"text="+prompt.includes("第三站住宿"),
+          "context="+prompt.includes("<desktop_reference>"),"evidence="+prompt.includes("ONLY_NEW_MATRIX")].join(" "));
       } else if (key === "SCENARIO_PROJECT_READ" || key==="SCENARIO_PROJECT_CHECK") {
         const prompt=blocks[at].text;
         const take=str=>{try{return JSON.parse(str);}catch{return {};}};

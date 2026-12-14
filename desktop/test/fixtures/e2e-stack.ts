@@ -54,7 +54,7 @@ async function stopGroup(child: ChildProcess): Promise<void> {
   signal("SIGKILL");
 }
 
-export async function startE2EStack(): Promise<E2EStack> {
+export async function startE2EStack(serverBundle?:string): Promise<E2EStack> {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "hc-e2e-")));
   const home = path.join(root, "server-home");
   mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -81,7 +81,7 @@ export async function startE2EStack(): Promise<E2EStack> {
     const mock = launch(["desktop/test/mock-api.mjs"], { MOCK_PORT: "0" });
     const mockPort = (await started(mock, /mock api on (\d+)/, "mock API", () => logs.get(mock)!))[1];
     const mockUrl = `http://127.0.0.1:${mockPort}`;
-    const server = launch(["--import", "tsx", "src/server/server.ts"], {
+    const server = launch(serverBundle?[serverBundle]:["--import", "tsx", "src/server/server.ts"], {
       PORT: "0", HEYCLAUDE_TOKEN: token, ANTHROPIC_BASE_URL: mockUrl,
       HEYCLAUDE_DATA_DIR: path.join(root, "server-sessions"), HEYCLAUDE_EVENT_LOG: path.join(root, "server-events.log"),
     });
