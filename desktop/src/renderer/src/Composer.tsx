@@ -85,7 +85,7 @@ export async function composerSeed(text:string,images:Uint8Array[]){
  * message list. `initialDraft` and `onDraftChange` are the seam for keeping a draft per session (issue #20).
  * Wait for local admission before clearing replies. A delayed rejection must never replace a new draft.
  */
-export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, onContinue, initialDraft = "", initialAttachments = [], onDraftChange, onImagesChange, onRecovered, ref, welcome, environment, onEnvironment, onModel, filesTarget, onFilesChange }: {
+export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, onContinue, initialDraft = "", initialAttachments = [], onDraftChange, onImagesChange, onRecovered, onRestoreFailed, ref, welcome, environment, onEnvironment, onModel, filesTarget, onFilesChange }: {
   view: SessionView; mode: Mode; onMode: (m: Mode) => void; onError: (e: unknown) => void;
   files: string[]; onSend: (text: string, images: Uint8Array[]) => Promise<void>; onContinue?: () => void;
   /** Issue #93: sends the message after the running turn ends (onSend while busy joins the running turn). */
@@ -98,6 +98,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   /** Issue #83: the attached images changed (added, removed, sent, put back). */
   onImagesChange?: (images: Uint8Array[]) => void;
   onRecovered?:(token:string)=>Promise<void>;
+  onRestoreFailed?:()=>void;
 }) {
   const [draft, setDraftState] = useState(initialDraft);
   const dismissedSuggestion = useRef<SessionView["promptSuggestion"]>(undefined);
@@ -171,15 +172,19 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   function restoreMessage(text:string,images:Uint8Array[],recovery?:string) {
     if(!recovery){if(text&&!restoreDraft(text))return;if(images.length)void prepare(restoreImages(images));return;}
     if([text,latestDraft.current].filter(Boolean).join("\n").length>DRAFT_MAX_CHARS){
+      onRestoreFailed?.();
       onError(Error("合并后超过草稿上限，待取回的图文仍单独保留。"));return;
     }
     void prepare((async()=>{
       const ok=!images.length||await restoreImages(images,true);
       if(!mounted.current)return;
-      if(!ok)throw new Error("图片未能全部放回输入框。请检查原会话草稿、新 Chat 的对话范围或 Code 的工作文件夹菜单。");
-      if(text&&!restoreDraft(text))return;
+      if(!ok)throw new Error("图片未能全部放回输入框。请在原会话中切换草稿。");
+      if(text&&!restoreDraft(text)){onRestoreFailed?.();return;}
       await onRecovered?.(recovery);
-    })());
+    })().catch(error=>{
+      if(mounted.current)onRestoreFailed?.();
+      throw error;
+    }));
   }
   async function restoreImages(list: Uint8Array[],atomic=false) {
     const restored:Attachment[]=[];

@@ -91,5 +91,5 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
     load(undefined);showOthers(false);
     retry(n=>n+1);
   };
-  return {onText,onImages,flush,seed,failed,additional,memoryOff,cycle:()=>change(true),fresh:()=>change("fresh"),retry:()=>{setFailed(false);retry(n=>n+1);}};
+  return {onText,onImages,flush,seed,failed,additional,memoryOff,showWaiting:()=>showOthers(true),cycle:()=>change(true),fresh:()=>change("fresh"),retry:()=>{setFailed(false);retry(n=>n+1);}};
 }

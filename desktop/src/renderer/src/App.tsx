@@ -738,6 +738,7 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
         {draft.additional&&draft.seed&&<div className="draft-files">还有一份待核对的草稿。
           <button className="link" data-testid="cycle-reply" onClick={draft.cycle}>切换草稿</button></div>}
         {!draft.seed?<DraftLoading draft={draft} session/>:<Composer {...draft.seed} ref={composer} view={view} mode={mode}
+          onRestoreFailed={draft.showWaiting}
           onRecovered={async token=>{if(!await flushDraft())throw Error("原草稿尚未保存，已保留备份");await api.completeRestore(view.meta!.localId!,token);}}
           onMode={view.live ? onMode : () => {}} onError={onError} files={files} onSend={send}
           onDraftChange={draft.onText} onImagesChange={draft.onImages}

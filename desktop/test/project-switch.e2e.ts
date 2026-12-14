@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import path from "node:path";
 import {desktopLab} from "./fixtures/desktop-lab";
 
 // The mock leaves a second session busy. No traffic outside the temporary local stack.
@@ -12,7 +14,7 @@ lab.mock.onFrame=(m,send)=>{
 };
 try {
   const page=await lab.launch();
-  const t=(id:string)=>page.getByTestId(id);
+  const t=(id:string)=>lab.page.getByTestId(id);
   const view=()=>page.evaluate(()=>window.heyclaude.getView());
   const enter=async (text:string)=>{
     await t("composer-input").fill(text);
@@ -56,13 +58,21 @@ try {
     }));
   });
 
+  const storedReplies=()=>{
+    const root=path.join(lab.userData,"servers","local");
+    const {drafts}=JSON.parse(readFileSync(path.join(root,"drafts.json"),"utf8"));
+    return Object.entries<{text:string;images?:string}>(drafts).filter(([k])=>k.startsWith("reply:")).map(([,r])=>{
+      const raw:string[]=r.images?JSON.parse(readFileSync(path.join(root,"draft-images",r.images),"utf8")).images:[];
+      return {text:r.text,images:raw.map(s=>Buffer.from(s,"base64"))};
+    });
+  };
   const cancel=page.locator(".queued-turn .link");
   await cancel.click();
   await page.locator(".composer img").first().waitFor();
   let cleaned=false;
   for(let i=0;i<60;i++){
     const inSession=await page.evaluate(async id=>(await window.heyclaude.readComposerDraft(id,"local")).images,first.id);
-    if(inSession.length===1&&Buffer.from(inSession[0]).equals(png)&&!(await readDrafts()).some(d=>d.images.length)){cleaned=true;break;}
+    if(inSession.length===1&&Buffer.from(inSession[0]).equals(png)&&!storedReplies().length&&!(await readDrafts()).some(d=>d.images.length)){cleaned=true;break;}
     await page.waitForTimeout(50);
   }
   assert(cleaned,"successful recovery should retire the backup");
@@ -75,7 +85,9 @@ try {
   await page.getByText(/图片未能全部放回输入框/).first().waitFor();
   assert.equal(await page.locator(".composer img").count(),4);
   assert.equal(await t("composer-input").inputValue(),"后写的另一条");
-  const backups=(await readDrafts()).filter(d=>d.images.length);
+  await t("cycle-reply").waitFor();
+  const backups=storedReplies();
+  assert(!(await readDrafts()).some(d=>d.images.length));
   assert.equal(backups.length,1);
   assert.equal(backups[0].images.length,1);
   assert(Buffer.from(backups[0].images[0]).equals(png));
@@ -96,8 +108,9 @@ try {
   await choose("local");
   const drafts=await readDrafts();
   assert(drafts.some(d=>d.text==="另一条被排队的首条"));
-  assert(drafts.some(d=>!d.text&&d.images.length===1&&Buffer.from(d.images[0]).equals(png)));
-  assert(drafts.some(d=>d.text==="后写的另一条"&&d.images.length===4));
+  assert(!drafts.some(d=>d.images.length));
+  assert(storedReplies().some(d=>!d.text&&d.images.length===1&&d.images[0].equals(png)));
+  assert(storedReplies().some(d=>d.text==="后写的另一条"&&d.images.length===4));
   assert.equal(await page.evaluate(async id=>(await window.heyclaude.readComposerDraft(id,"local")).text,first.id),"后写的另一条");
   assert(!(await page.evaluate(()=>window.heyclaude.listSessions())).some(s=>s.id===parked));
   assert.equal(lab.events.filter(e=>e.type==="user_message").length,2);
@@ -108,8 +121,24 @@ try {
     const draft=await api.prepareChat("local");
     return Promise.all([draft.draftId,...(draft.others??[]).map(d=>d.id)].map(async id=>(await api.readComposerDraft("chat:"+id,"local")).images));
   });
-  assert.equal(saved.flat().length,5);
-  assert(saved.flat().every(i=>Buffer.from(i).equals(png)));
+  assert.equal(saved.flat().length,0);
+  assert.equal(storedReplies().flatMap(d=>d.images).length,5);
+  assert(storedReplies().every(d=>d.images.every(i=>i.equals(png))));
+  await lab.page.evaluate(id=>window.heyclaude.openSession(id),first.id);
+  await t("cycle-reply").waitFor();
+  const counts=[];
+  for(let i=0;i<2;i++){
+    await t("cycle-reply").click();
+    const images=lab.page.locator(".composer img");
+    await images.first().waitFor();
+    await lab.page.waitForFunction(n=>{
+      const count=document.querySelectorAll(".composer img").length;
+      return (count===1||count===4)&&count!==n;
+    },counts.at(-1)??0);
+    counts.push(await images.count());
+  }
+  assert.deepEqual(counts.sort(),[1,4]);
+  assert.equal(lab.events.filter(e=>e.type==="user_message").length,2);
   assert.deepEqual(lab.errors,[]);
   console.log("PASS change selection then restart, picture-only prompt, simultaneous draft, parked first Chat. No unintended send.");
 } catch(e) {
