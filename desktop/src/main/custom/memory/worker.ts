@@ -39,7 +39,11 @@ class Active {
         if(!this.stopped && !this.recheck)this.recheck=setTimeout(()=>{
           this.recheck=undefined;
           if(this.stopped || active.get(scope.id)!==this)return;
-          try { check(); } catch { deactivate(scope.id); return; }
+          try { check(); } catch {
+            deactivate(scope.id);
+            reply({deactivated:scope.id,epoch:scope.epoch});
+            return;
+          }
           this.scan();
         },250);
         throw error;

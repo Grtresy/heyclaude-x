@@ -323,3 +323,34 @@ test("editing one known document cannot starve another or let a notified parser 
   await db.scan();
   assert.equal(db.lookup("editing").matches[0].text,"editing 5");
 });
+
+test("revocation inside the SQLite transaction rolls back every already inserted passage",async t=>{
+  const {catalog,scope,file}=projectLab(t);
+  const {indexPermission}=await import("../src/main/custom/memory/catalog");
+  const check=indexPermission(catalog.home,scope);
+  const index=new ProjectIndex(scope,catalog.home,undefined,undefined,undefined,check);
+  t.after(()=>index.close());
+  file("large.md",Array.from({length:260},(_,i)=>"Paragraph "+i+" repeated test text").join("\n\n"));
+  let changed=false;
+  // Simulate the separate main process recording revocation immediately after the first SQLite insert.
+  const run=DatabaseSync.prototype.prepare;
+  t.mock.method(DatabaseSync.prototype,"prepare",function(this:DatabaseSync,sql:string){
+    const stmt=run.call(this,sql);
+    if(sql.startsWith("INSERT INTO parts ")){
+      const insert=stmt.run.bind(stmt);
+      stmt.run=((...params:import("node:sqlite").SQLInputValue[])=>{
+        const result=insert(...params);
+        if(!changed){changed=true;catalog.configure(scope.id,{enabled:false});}
+        return result;
+      }) as typeof stmt.run;
+    }
+    return stmt;
+  });
+  await assert.rejects(index.scan());
+  assert(changed);
+  const read=new DatabaseSync(dbFile(catalog.home,scope.id),{readOnly:true});
+  try {
+    for(const table of ["parts","ft"])assert.equal(read.prepare("SELECT count(*) AS n FROM "+table).get()!.n,0);
+    assert.equal(read.prepare("SELECT state FROM sources").get()!.state,"pending");
+  }finally{read.close();}
+});

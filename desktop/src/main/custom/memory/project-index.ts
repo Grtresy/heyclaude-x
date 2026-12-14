@@ -109,7 +109,7 @@ export class ProjectIndex {
   }
   private transaction<T>(action:()=>T):T {
     this.db.exec("BEGIN IMMEDIATE");
-    try { const r=action(); this.db.exec("COMMIT"); return r; }
+    try { const r=action(); this.permit?.(); this.db.exec("COMMIT"); return r; }
     catch(error){ this.db.exec("ROLLBACK"); throw error; }
   }
   purge() {
@@ -205,7 +205,9 @@ export class ProjectIndex {
     const remove=this.db.prepare("DELETE FROM sources WHERE id=?");
     const insert=this.db.prepare("INSERT INTO sources (id,rel,stamp,kind,size,version,state,reason,observedAt) VALUES (?,?,?,?,?,?,?,?,?)");
     this.transaction(()=>{
+      let checked=0;
       for(const entry of entries) {
+        if(++checked%128===0)this.permit?.();
         const old=before.get(entry.rel);
         before.delete(entry.rel);
         if(old && old.stamp===entry.stamp && old.state!=="pending" && !(retry && old.state==="failed")) continue;
@@ -214,7 +216,10 @@ export class ProjectIndex {
         insert.run(id,entry.rel,entry.stamp,entry.kind,entry.size,"",entry.skip ? "skipped":"pending",entry.skip??null,Date.now());
         if(!entry.skip) pending.push({id,entry});
       }
-      for(const missing of before.values()) remove.run(missing.id);
+      for(const missing of before.values()){
+        if(++checked%128===0)this.permit?.();
+        remove.run(missing.id);
+      }
     });
     return pending;
   }
@@ -240,7 +245,9 @@ export class ProjectIndex {
     const insert=this.db.prepare("INSERT INTO parts (source,part,locator,heading,body,fingerprint) VALUES (?,?,?,?,?,?)");
     const fields=this.db.prepare("INSERT INTO ft (rowid,words,pairs,codes,title) VALUES (?,?,?,?,?)");
     this.transaction(()=>{
+      let written=0;
       for(const {p,fields:values} of entries) {
+        if(++written%128===0)this.permit?.();
         const key=insert.run(id,p.part,p.locator,p.heading??null,p.text,partDigest(version,entries.length,p.part,p.locator,p.heading??null,p.text)).lastInsertRowid;
         fields.run(key,...values);
       }

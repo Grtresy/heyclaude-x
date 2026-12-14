@@ -12,4 +12,4 @@ export interface Operations {
 }
 export type Method=keyof Operations;
 export type Request={ [K in Method]:{key:number;project:string;epoch:string;method:K;data:Operations[K][0]} }[Method];
-export type Response={key:number;value?:Operations[Method][1];failure?:string}|{changed:string};
+export type Response={key:number;value?:Operations[Method][1];failure?:string}|{changed:string}|{deactivated:string;epoch:string};

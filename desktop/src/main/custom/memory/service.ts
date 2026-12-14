@@ -71,6 +71,15 @@ export class Projects {
     proc.on("message",(response:Response)=>{
       if(proc!==this.worker || this.retiring || this.closed) return;
       if("changed" in response){ this.changed(response.changed); return; }
+      if("deactivated" in response){
+        const id=response.deactivated;
+        if(this.starting.get(id)?.epoch!==response.epoch || this.changing.has(id))return;
+        this.starting.delete(id);
+        this.cancel(id);
+        this.catalog.revoke(id);
+        this.changed(id);
+        return;
+      }
       const pending=this.requests.get(response.key);
       if(!pending) return;
       this.requests.delete(response.key);

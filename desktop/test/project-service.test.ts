@@ -133,3 +133,27 @@ test("persistent termination failure keeps retrying only that process until exit
   assert.equal(first.kills,attempts);
   assert.equal(ports[1].kills,0);
 });
+
+test("autonomous watcher shutdown drops only its matching generation, including its read grants",async t=>{
+  const {service,a,b,first}=await setup(t);
+  const old=service.catalog.get(b).epoch;
+  const grant=service.catalog.allow(b,"A","full")!;
+  const kept=service.catalog.allow(a,"A","full")!;
+  const count=()=>first.sent.filter(r=>r.method==="start"&&r.project===b).length;
+  assert.equal(count(),1);
+  const blocked=assert.rejects(service.search(b,"pending"));
+  await new Promise(resolve=>setImmediate(resolve));
+  first.emit("message",{deactivated:b,epoch:old});
+  assert(!service.catalog.valid(grant));
+  assert(service.catalog.valid(kept));
+  await blocked;
+  assert.equal(count(),1);
+  await service.refresh(b);
+  assert.equal(count(),2);
+  await service.configure(b,"rebuild");
+  const current=service.catalog.allow(b,"B","full")!;
+  first.emit("message",{deactivated:b,epoch:old});
+  await service.refresh(b);
+  assert.equal(count(),3);
+  assert(service.catalog.valid(current));
+});
