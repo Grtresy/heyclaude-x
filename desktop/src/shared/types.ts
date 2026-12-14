@@ -486,6 +486,7 @@ export interface SessionView {
   autoResuming?: boolean;
   resumeOnSend?: boolean;
   memoryLow?: MemoryRequirement;
+  reviewFirstMessage?: boolean;
   /** Issue #84: the start page reopened for a new conversation that did not start; its message goes back in the box. */
   startRestore?: StartRestore;
   recoveredChat?: ChatTarget;

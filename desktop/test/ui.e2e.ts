@@ -362,7 +362,10 @@ try {
   await page.screenshot({ path: path.join(shots, "memory-low.png") });
   await card.locator("li").filter({ hasText: "整理第二份记录" }).getByRole("button", { name: "关闭" }).click();
   await waitFor("explicit disconnect", async () => manualCloses === 1 && await card.locator("li").count() === 1);
-  await card.getByRole("button", { name: "重试" }).click();
+  await card.getByRole("button", { name: "返回输入框" }).click();
+  await card.waitFor({state:"hidden"});
+  check("first-message retry returns to the editor with unsent text", await tid("composer-input").inputValue()==="重试后打开的会话");
+  await tid("composer-input").press("Enter");
   await waitFor("retried conversation", async () => await idle() && await page.locator(".session-heading").textContent() === "重试后打开的会话");
   // Sidebar dots, as in Claude: gray while working elsewhere, blue once it finished unseen, gone after opening it.
   const workingRow = page.locator(".session-entry").filter({ hasText: "检查订阅用量" });

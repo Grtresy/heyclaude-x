@@ -320,7 +320,7 @@ export function App() {
       }} surface={surface} nav={nav} waiting={sessions.filter(s => s.needsInput).length + activity.filter(a => a.id !== selected?.id).reduce((n,a) => n + a.waiting,0)} onChange={changeSurface} />
       {!settingsDialog && remoteState && <div className="remote-status-bar"><RemoteProgress state={remoteState} compact
         name={visibleConnection?.name ?? view.meta?.connectionName} onLogin={login} onRetry={retryAuth} onOpen={visibleConnection ? () => openServerSettings(visibleConnection.id) : undefined} /></div>}
-      {view.memoryLow && selected && <MemoryCard retryLabel={surface === "chat" && !view.meta ? "返回输入框" : undefined} numbers={view.memoryLow} sessions={sessions.filter(s => s.connectionId === selected.id)}
+      {view.memoryLow && selected && <MemoryCard retryLabel={view.reviewFirstMessage ? "返回输入框" : undefined} numbers={view.memoryLow} sessions={sessions.filter(s => s.connectionId === selected.id)}
         onClose={id => api.disconnectSession(id, selected.id)} onRetry={() => api.retrySession(selected.id)} onError={fail} />}
       {view.meta ? <Conversation key={JSON.stringify([view.archive, view.meta.connectionId, view.meta.localId ?? view.meta.id])} view={view} serverName={visibleConnection?.name ?? view.meta.connectionName} authMode={visibleConnection?.authMode} mode={view.aux?.mode ?? settings?.mode ?? "auto"}
         evidenceOpen={!view.archive&&!view.meta.forkedFrom&&selected&&selected.id===view.meta.connectionId&&(!projectId||project)?library.open:undefined}

@@ -564,8 +564,12 @@ class MemoryLow extends Error {
   constructor(readonly numbers: NonNullable<SessionView["memoryLow"]>) { super("服务器内存不足"); }
 }
 const retries = new WeakMap<SessionView, () => Promise<unknown>>();
+const reviewFirstMessage=async()=>{
+  emit({type:"link_notice",message:"请检查输入框中的消息后重新发送。"});
+};
 function memoryCard(error: MemoryLow, retry: () => Promise<unknown>) {
   view.memoryLow = error.numbers;
+  view.reviewFirstMessage=retry===reviewFirstMessage;
   retries.set(view, retry);
   pushView();
 }
@@ -1362,7 +1366,9 @@ function startInteractive(workspace: string, connectionId: string, first?: First
     }
     if (stayed()) show(session);
     else pushSessions(); // started in the background: the sidebar shows it working
-  }, managed ? async () => { emit({ type:"link_notice", message:"请检查输入框中的消息后重新发送。" }); } : undefined);
+  // A failed first handshake hands ownership back to the editor. Retrying this closure would
+  // resend stale text, images, permission mode and potentially a now-revoked memory choice.
+  }, first ? reviewFirstMessage : undefined);
 }
 
 /** Issue #84: opening a new conversation that did not start: the start page, with its folder and message back. */
@@ -2264,6 +2270,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (!retry) return;
     retries.delete(view);
     delete view.memoryLow;
+    delete view.reviewFirstMessage;
     pushView();
     await retry();
   });
