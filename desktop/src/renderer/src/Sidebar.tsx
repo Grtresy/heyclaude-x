@@ -13,7 +13,8 @@ export const folderName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() 
 /** Issue #84: a new conversation still starting, or one that did not start (not a saved session). */
 const isStart = (s: SessionMeta) => !!s.starting || s.startError !== undefined;
 
-export function Sidebar({ sessions, connections = [], states = [], selectedConnectionId, activity = [], onSelect, selected, ready, searchRef, onStart, onSettings, onTasks, onError, prefs = DEFAULT_SIDEBAR, onPrefs, onNotice, footer, update }: {
+export function Sidebar({ surface, onDismiss, sessions, connections = [], states = [], selectedConnectionId, activity = [], onSelect, selected, ready, searchRef, onStart, onSettings, onTasks, onError, prefs = DEFAULT_SIDEBAR, onPrefs, onNotice, footer, update }: {
+  surface?: "chat" | "code"; onDismiss?: () => void;
   states?: RemoteState[]; selectedConnectionId?: string; activity?: SpaceActivity[]; onSelect?: (id: string) => void;
   sessions: SessionMeta[]; connections?: Connection[]; selected?: string; ready: boolean; searchRef: RefObject<HTMLInputElement | null>;
   onStart: () => void; onSettings: () => void; onTasks: () => void; onError: (e: unknown) => void;
@@ -34,7 +35,7 @@ export function Sidebar({ sessions, connections = [], states = [], selectedConne
   }
   function openSearch() { setSearchOpen(true); requestAnimationFrame(() => searchRef.current?.focus()); }
   useEffect(() => {
-    const shortcut = (e: KeyboardEvent) => { if (shortcutKey(e) && !e.altKey && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); } };
+    const shortcut = (e: KeyboardEvent) => { if (!e.isComposing && e.keyCode !== 229 && !document.querySelector(".overlay,dialog[open]") && shortcutKey(e) && !e.altKey && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); } };
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
   }, []);
@@ -113,10 +114,18 @@ export function Sidebar({ sessions, connections = [], states = [], selectedConne
     finally { setSaving(false); }
   }
   return <aside className="sidebar">
-    <div className="drag" />
+    <div className="drag">{onDismiss && <button className="icon-button" aria-label="收起导航" onClick={onDismiss}><Icon name="close" /></button>}</div>
+    <div className="sidebar-primary">
+      <button className="new-conversation" data-testid="new-session" aria-label="新会话" title={`新会话（${shortcutLabel}N）`} onClick={onStart} disabled={!ready}>
+        <span className="nav-create"><Icon name="plus" size={16} /></span>{surface === "code" ? "新建 Code" : "新对话"}<kbd>{shortcutLabel}N</kbd>
+      </button>
+      <button aria-label="搜索会话" aria-expanded={searchOpen}
+        onClick={() => { if (searchOpen) { setSearchOpen(false); setSearch(""); } else openSearch(); }}>
+        <Icon name="search" size={19} />搜索<kbd>{shortcutLabel}K</kbd>
+      </button>
+    </div>
     <div className="sidebar-tools">
-      <button className="icon-button" title={`搜索会话（${shortcutLabel}K）`} aria-label="搜索会话" aria-expanded={searchOpen}
-        onClick={() => { if (searchOpen) { setSearchOpen(false); setSearch(""); } else openSearch(); }}><Icon name="search" /></button>
+      <span className="sidebar-section-label">最近使用</span>
       {onPrefs && <div className="group-picker" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setGroupMenu(false); }}>
         <button className="icon-button" aria-label="分组方式" title="分组方式" aria-expanded={groupMenu} onClick={() => setGroupMenu(!groupMenu)}><Icon name="filter" /></button>
         {groupMenu && <div role="menu" className="session-menu">{(["project", "date"] as const).map(by =>
@@ -124,9 +133,10 @@ export function Sidebar({ sessions, connections = [], states = [], selectedConne
       </div>}
       <button className="icon-button" data-testid="select-sessions" aria-label="选择多个会话" title="选择多个会话（批量归档）" aria-pressed={selecting}
         onClick={() => { if (selecting) stopSelecting(); else { setMenu(null); setSelecting(true); } }}><Icon name="check" /></button>
-      <button className="icon-button" data-testid="new-session" aria-label="新会话" title={`新会话（${shortcutLabel}N）`} onClick={onStart} disabled={!ready}><Icon name="plus" /></button>
     </div>
-    {searchOpen && <div className="sidebar-search-wrap"><input ref={searchRef} className="sidebar-search" data-testid="sidebar-search" aria-label="搜索会话" placeholder="搜索会话或文件夹" value={search} onChange={e => setSearch(e.target.value)} /></div>}
+    {searchOpen && <div className="sidebar-search-wrap"><input ref={searchRef} className="sidebar-search" data-testid="sidebar-search" aria-label="搜索会话" placeholder="搜索会话或文件夹" value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => {
+      if (e.key === "Escape") { e.stopPropagation(); setSearch(""); setSearchOpen(false); document.querySelector<HTMLButtonElement>(".sidebar [aria-label=搜索会话]")?.focus(); }
+    }} /></div>}
     <div className="session-list" onMouseEnter={() => setFrozen(activeSessionIds(sessions))} onMouseLeave={() => setFrozen(null)}>
       {!groups.length && <div className="empty">{search ? "没有匹配的会话" : "会话会保存在这里"}</div>}
       {groups.map((group) => <section className={`session-date-group session-group${group.project ? " project-group" : ""}`} key={group.key} data-testid="session-group">
@@ -141,6 +151,7 @@ export function Sidebar({ sessions, connections = [], states = [], selectedConne
             onClick={() => selecting ? isStart(s) || pick(s.id) : api.openSession(s.id).catch(onError)}
             title={s.startError !== undefined ? `没能开始：${s.startError}\n点开把消息放回输入框重试` : `${s.workspace}\n${formatLocalTime(s.updatedAt)}${s.archivedAt !== undefined ? `\n归档于 ${formatLocalTime(s.archivedAt)}` : ""}`}>
             {selecting && <span className={`pick-box${picked.has(s.id) ? " on" : ""}`} aria-hidden="true">{picked.has(s.id) && <Icon name="check" size={11} />}</span>}
+            {!selecting && !s.taskId && <span className="session-kind" title={s.surface === "chat" ? "Chat" : "Code"}><Icon name={s.surface === "chat" ? "chat" : "code"} size={15} /></span>}
             <span className="title">{s.taskId && <span title="定时任务" aria-label="定时任务"><Icon name="clock" size={13} /> </span>}{s.taskId ? s.title.replace(/^⏱\s*/, "") : s.title}</span>
             {/* Like Claude: orange waits for you, gray is working, blue finished while you were elsewhere; nothing otherwise. */}
             {s.starting ? <span className="session-dot running" data-testid="session-dot" aria-label="正在启动" title="正在连接服务器，连上后在后台开始" />

@@ -378,12 +378,12 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
         }
       }} />
       {busy ? <div className="composer-actions">
-          {timing ? canQueueNext && <button className="send" data-testid="send" onClick={() => send("next")} title={`排队，这一轮结束后发送（Enter）${canQueue ? ` · ${shortcutLabel}Enter 直接插入本轮` : ""}`} aria-label="排队发送"><Icon name="send" /></button>
-            : canSend && <button className="send" data-testid="send" onClick={() => send()} title="发送，Claude 会在下一步读到（Enter）" aria-label="发送"><Icon name="send" /></button>}
+          {timing ? canQueueNext && <button className="send" data-testid="send" onClick={() => send("next")} title={`排队，这一轮结束后发送（Enter）${canQueue ? ` · ${shortcutLabel}Enter 直接插入本轮` : ""}`} aria-label="排队发送"><Icon name="up" /></button>
+            : canSend && <button className="send" data-testid="send" onClick={() => send()} title="发送，Claude 会在下一步读到（Enter）" aria-label="发送"><Icon name="up" /></button>}
           <button className="stop" data-testid="interrupt" onClick={() => api.interrupt().catch(onError)} title="停止（Esc）" aria-label="停止"><Icon name="stop" /></button>
         </div>
         : canContinue ? <button className="send continue" data-testid="continue" onClick={onContinue} title="接着做：先检查停下时正在执行的命令有没有生效">继续</button>
-        : <button className="send" data-testid="send" disabled={!canSend || importing || copying} onClick={() => send()} title="发送（Enter）" aria-label="发送"><Icon name="send" /></button>}
+        : <button className="send" data-testid="send" disabled={!canSend || importing || copying} onClick={() => send()} title="发送（Enter）" aria-label="发送"><Icon name="up" /></button>}
     </div>
     {dragging && <div className="drop-hint">松开以引用工作区文件{view.aux?.images ? "，或添加图片" : ""}</div>}
   </div>

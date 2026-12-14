@@ -1,14 +1,19 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Icon } from "../Icon";
+import type { useNavigation } from "./navigation";
 import type { ChatDraft, RetainedWorkspace, Surface } from "../../../shared/types";
 
 const api = window.heyclaude;
 
-export function SurfaceSwitch({ surface, onChange }: { surface: Surface; onChange: (surface: Surface) => void }) {
+export function SurfaceSwitch({ surface, onChange, nav, waiting }: { surface: Surface; nav: ReturnType<typeof useNavigation>; waiting: number; onChange: (surface: Surface) => void }) {
   return <nav className="surface-bar" aria-label="工作模式">
+    <button className="icon-button nav-toggle" ref={nav.button} onClick={nav.toggle} aria-expanded={nav.visible}
+      aria-label={nav.visible ? "收起侧栏" : "打开侧栏"} data-testid="toggle-sidebar"><Icon name="panel" /></button>
     <div className="surface-switch">
       {(["chat", "code"] as const).map(mode => <button key={mode} data-testid={"surface-" + mode}
-        aria-pressed={surface === mode} onClick={() => onChange(mode)}>{mode === "chat" ? "Chat" : "Code"}</button>)}
+        aria-pressed={surface === mode} onClick={() => onChange(mode)}><Icon name={mode} size={16} />{mode === "chat" ? "Chat" : "Code"}</button>)}
     </div>
+    {waiting > 0 && <button className="pending-link" onClick={nav.open}>{waiting} 待确认</button>}
   </nav>;
 }
 
@@ -59,4 +64,14 @@ export function RetainedFiles({ owner, onError }: { owner: string; onError: (err
       </section>
     </div>}
   </>;
+}
+
+export function WelcomeTitle({ surface }: { surface: Surface }) {
+  return <div className="welcome-title">
+    {surface === "chat" ? <svg aria-hidden="true" viewBox="0 0 48 48" width="44" height="44">
+      <g fill="currentColor">{Array.from({length:10}, (_, i) =>
+        <path key={i} transform={"rotate(" + i * 36 + " 24 24)"} d="M23 22Q13 9 22 3Q27 3 24 15Z" />)}</g>
+    </svg> : <Icon name="code" size={38} />}
+    <h1>{surface === "chat" ? "今天想做些什么？" : "从哪个项目开始？"}</h1>
+  </div>;
 }

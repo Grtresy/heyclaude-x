@@ -73,7 +73,7 @@ export async function desktopLab() {
       return page;
     },
     async shot(name:string) {
-      if (shots) { mkdirSync(shots, { recursive:true }); await page.screenshot({ path:path.join(shots,name + ".png") }); }
+      if (shots) { mkdirSync(shots, { recursive:true }); await page.screenshot({ scale:"css", path:path.join(shots,name + ".png") }); }
     },
     async close() {
       await app?.close().catch(() => {});

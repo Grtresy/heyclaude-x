@@ -246,7 +246,7 @@ test("issue #20: a session's draft comes back when its conversation opens, and t
   assert.deepEqual(saves.at(-1), ["session-1", "切走前没停顿"], "switching away writes what is pending at once");
 });
 
-test("Enter on the start page opens the selected server and folder with exactly the typed first message", async () => {
+test("Enter in Chat targets the selected server and managed draft, without inheriting the recent Code folder", async () => {
   const { App } = await import("../src/renderer/src/App");
   const firstMessages: unknown[][] = [];
   Object.assign(api, {
@@ -254,7 +254,9 @@ test("Enter on the start page opens the selected server and folder with exactly 
       connections: [{ id: "demo", name: "演示", kind: "ssh", host: "fixture.invalid", authMode: "claude-login" }] }),
     listSessions: async () => [], spaceActivity: async () => [], getView: async () => ({ meta: null, items: [], status: "idle", live: false }),
     takeStateWarnings: async () => [], updateStatus: async () => null, remoteState: async () => ({ connectionId: "demo", step: "idle" }),
-    onEvent: () => () => {}, newSession: async (...args: unknown[]) => { firstMessages.push(args); },
+    onEvent: () => () => {}, prepareChat: async (connectionId: string) => ({ draftId: "draft", connectionId, imports: [] }),
+    startChat: async (...args: unknown[]) => { firstMessages.push(args); },
+    newSession: async () => assert.fail("Chat may not use the Code path"),
   });
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -265,7 +267,10 @@ test("Enter on the start page opens the selected server and folder with exactly 
     await React.act(async () => { input.value = "第一句话"; input.dispatchEvent(new FakeEvent("input")); });
     await React.act(async () => input.dispatchEvent(new FakeEvent("keydown", { key: "Enter", keyCode: 13 })));
     // No effort saved yet: the start page names the default level (medium) instead of "默认".
-    assert.deepEqual(firstMessages, [["/folder", "demo", { text: "第一句话", model: "selected-model", mode: "ask", effort: "medium" }]]);
+    assert.equal(firstMessages.length, 1);
+    assert.match(String(firstMessages[0][1]), /^[a-f0-9-]{36}$/);
+    assert.deepEqual(firstMessages[0][0], { draftId:"draft", connectionId:"demo", imports:[] });
+    assert.deepEqual(firstMessages[0][2], { text:"第一句话", model:"selected-model", mode:"ask", effort:"medium" });
   } finally { await React.act(() => root.unmount()); }
 });
 

@@ -16,7 +16,8 @@ import { ToolCard } from "./ToolCard";
 import { SettingsDialog } from "./SettingsDialog";
 import { TasksDialog } from "./TasksDialog";
 import { Icon, QueueClock } from "./Icon";
-import { StartScope, SurfaceSwitch, RetainedFiles } from "./custom/Surfaces";
+import { useNavigation } from "./custom/navigation";
+import { StartScope, SurfaceSwitch, RetainedFiles, WelcomeTitle } from "./custom/Surfaces";
 import type { ChatDraft, Surface, FirstMessage, StartRestore } from "../../shared/types";
 import { Sidebar, folderName } from "./Sidebar";
 import { Composer, type ComposerHandle } from "./Composer";
@@ -65,6 +66,7 @@ export function App() {
   const view = memory ? { ...storedView, aux: { tasks: [], ...storedView.aux, memory } } : storedView;
   const needsAuth = visibleState?.authStatus === "unknown" || visibleState?.authStatus === "logged-out";
   const remoteState = visibleState && visibleState.step !== "idle" && (visibleState.step !== "ready" || needsAuth) ? visibleState : undefined;
+  const nav = useNavigation();
   const [starting, setStarting] = useState(false);
   const [homeSurface, setHomeSurface] = useState<Surface>("chat");
   const surface: Surface = view.meta ? view.meta.surface ?? "code" : view.startRestore ? view.startRestore.chat ? "chat" : "code" : homeSurface;
@@ -188,6 +190,7 @@ export function App() {
     } else void api.showStart().catch(fail);
   }
   function showStart() {
+    if (nav.drawer) nav.closeDrawer();
     positions.current.delete(selected?.id + ":" + surface);
     setHomeSurface(surface);
     if (defaultWorkspace) chooseFolder(defaultWorkspace);
@@ -197,7 +200,7 @@ export function App() {
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || document.querySelector("dialog[open]")) return;
       if (shortcutKey(e) && !e.altKey) {
         if (e.key.toLowerCase() === "n") { e.preventDefault(); showStart(); }
         if (e.key === ",") { e.preventDefault(); setSettingsDialog({}); }
@@ -208,16 +211,18 @@ export function App() {
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [defaultWorkspace, selected?.id, view.live, view.status, view.archive, surface]);
+  }, [defaultWorkspace, selected?.id, view.live, view.status, view.archive, surface, nav.drawer]);
+  useEffect(() => { if (nav.drawer) nav.closeDrawer(); }, [view.meta?.id, selected?.id]);
 
-  return <div className={compactChat ? "app compact-chat" : "app"} ref={appRoot} style={sidebarWidth ? { ["--sidebar-width" as string]: `${sidebarWidth}px` } : undefined}>
+  return <div data-surface={surface} className={["app", compactChat && "compact-chat", !nav.visible && "nav-closed", nav.drawer && "nav-drawer"].filter(Boolean).join(" ")} ref={appRoot} style={sidebarWidth ? { ["--sidebar-width" as string]: `${sidebarWidth}px` } : undefined}>
+    {nav.drawer && <button className="nav-backdrop" aria-label="关闭侧栏" onClick={nav.closeDrawer} />}
     <SidebarResizer root={appRoot} width={sidebarWidth} onWidth={setSidebarWidth} />
-    <Sidebar key={selected?.id} selectedConnectionId={selected?.id} activity={activity} onSelect={selectConnection} sessions={sessions} selected={view.meta?.id} ready={!!settings} searchRef={searchRef}
+    <Sidebar surface={surface} onDismiss={nav.drawer ? nav.closeDrawer : undefined} key={selected?.id} selectedConnectionId={selected?.id} activity={activity} onSelect={selectConnection} sessions={sessions} selected={view.meta?.id} ready={!!settings} searchRef={searchRef}
       onStart={showStart} states={remoteStates} connections={connections} onSettings={() => setSettingsDialog({})} onTasks={() => setShowTasks(true)} onError={fail}
       prefs={settings?.sidebar} onNotice={setToast} footer={<UpdateLine status={updateStatus} />} update={<UpdateButton status={updateStatus} onError={fail} />}
       onPrefs={settings ? (sidebar) => { setSettings({ ...settings, sidebar }); api.saveSettings({ sidebar }).then(setSettings).catch(fail); } : undefined} />
-    <main className="main">
-      <SurfaceSwitch surface={surface} onChange={changeSurface} />
+    <main className="main" inert={nav.drawer}>
+      <SurfaceSwitch surface={surface} nav={nav} waiting={sessions.filter(s => s.needsInput).length + activity.filter(a => a.id !== selected?.id).reduce((n,a) => n + a.waiting,0)} onChange={changeSurface} />
       {!settingsDialog && remoteState && <div className="remote-status-bar"><RemoteProgress state={remoteState} compact
         name={visibleConnection?.name ?? view.meta?.connectionName} onLogin={login} onRetry={retryAuth} onOpen={visibleConnection ? () => openServerSettings(visibleConnection.id) : undefined} /></div>}
       {view.memoryLow && selected && <MemoryCard numbers={view.memoryLow} sessions={sessions.filter(s => s.connectionId === selected.id)}
@@ -292,7 +297,7 @@ function Welcome({ surface, chat, connections, selected, states, workspace, rece
   const canStart = !!selected && !needsSetup && !starting;
   return <div className="welcome">
     <div className="welcome-center">
-      <h1>{isChat ? "今天想做些什么？" : "从哪个项目开始？"}</h1>
+      <WelcomeTitle surface={surface} />
       {state?.authStatus && <div className="welcome-auth" role="status">
         <span>{AUTH_MESSAGE[state.authStatus]}</span>
         <AuthAction state={state} onLogin={onLogin} onRetry={onRetry} />
@@ -325,6 +330,12 @@ function Welcome({ surface, chat, connections, selected, states, workspace, rece
           </div>}
         </div>} />
     </fieldset>
+    <div className="welcome-foot">
+      {needsSetup ? <span role="status">尚未连接，消息未发送</span>
+      : isChat ? <span>文件保存在此对话的独立目录中</span>
+      : <div className="recent-code">{recent.slice(0,3).map(dir => <button key={dir} title={dir}
+          onClick={() => { onFolder(dir); composer.current?.focus(); }}><Icon name="folder" size={15} /><span>{folderName(dir)}</span></button>)}</div>}
+    </div>
   </div>;
 }
 
@@ -657,7 +668,13 @@ function SidebarResizer({ root, width, onWidth }: { root: React.RefObject<HTMLDi
   const [dragging, setDragging] = useState(false);
   const current = () => width ?? root.current?.querySelector<HTMLElement>(".sidebar")?.offsetWidth ?? 224;
   return <div className={`sidebar-resizer${dragging ? " dragging" : ""}`} role="separator" aria-orientation="vertical" aria-label="调整侧栏宽度"
-    data-testid="sidebar-resizer"
+    data-testid="sidebar-resizer" tabIndex={0} aria-valuemin={SIDEBAR_MIN} aria-valuemax={SIDEBAR_MAX} aria-valuenow={width ?? 248}
+    onKeyDown={e => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      const next = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, current() + (e.key === "ArrowRight" ? 12 : -12)));
+      onWidth(next); storage()?.setItem(SIDEBAR_WIDTH_KEY, String(next));
+    }}
     onDoubleClick={() => { storage()?.removeItem(SIDEBAR_WIDTH_KEY); onWidth(undefined); }}
     onPointerDown={(e) => {
       if (e.button !== 0) return;
