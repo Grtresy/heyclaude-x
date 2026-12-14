@@ -492,7 +492,10 @@ const server = http.createServer((req, res) => {
         const head="scope="+(flat(b.system).includes("The user is in Chat")?"chat":flat(b.system).includes("The user is in Code")?"code":"none")+
           " tools="+names.length+" leak="+grantLeak+" items="+(refs.items?.length??0)+" kinds="+(refs.items?.map(i=>i.kind).join(",")??"")+
           " lang="+(refs.preferences?.language??"-")+" escaped="+!!refs.items?.some(i=>i.excerpt?.includes("</desktop_reference>"));
-        if(key==="SCENARIO_PROJECT_CHECK")events=text(head);
+        if(key==="SCENARIO_PROJECT_CHECK"){
+          const user=refs.items?.find(i=>i.kind==="user");
+          events=text(head+(user?" ["+user.ref+"]":""));
+        }
         else if(!results.length)events=toolUse("mcp__local__project_list_sources",{limit:2});
         else if(!tag || results.at(-1).is_error)events=text("read stopped "+head);
         else if(results.length===1)events=toolUse("mcp__local__project_search",{query:"过夜"});

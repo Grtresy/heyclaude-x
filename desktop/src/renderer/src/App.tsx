@@ -18,7 +18,8 @@ import { TasksDialog } from "./TasksDialog";
 import { Icon, QueueClock } from "./Icon";
 import { useNavigation } from "./custom/navigation";
 import { ConversationMemory } from "./custom/Knowledge";
-import { ProjectLibrary, ProjectLinks, useProjects } from "./custom/Projects";
+import { AnswerEvidence, delivered } from "./custom/Evidence";
+import { type LibraryPage, ProjectLibrary, ProjectLinks, useProjects } from "./custom/Projects";
 import type { Project } from "../../shared/projects";
 import { DraftFiles, type LoadDraft, StartScope, SurfaceSwitch, RetainedFiles, WelcomeTitle } from "./custom/Surfaces";
 import { draftScope } from "../../shared/types";
@@ -299,7 +300,10 @@ export function App() {
         {projectId && <button data-testid="project-chip" className="project-chip" title={project?.name}
         onClick={()=>openLibrary(project?.id)}><Icon name="folder" size={15}/><span>{project?.name??"项目不可用"}</span>
         <small>{project && (project.enabled&&!project.unavailable
-          ? project.access==="local" ? "仅本机" : view.meta ? "仅本机 · 服务未协商" : "已授权 · 待连接"
+          ? view.meta?.memoryOff||library.memoryEnabled===false?"记忆已关闭"
+            : project.access==="local"?"仅本机":!view.meta||!view.live?"已授权 · 待连接"
+            : !view.aux?.projectContext?"仅本机 · 服务未协商"
+            : project.access==="full"&&view.aux.projectContext==="full"?"按需阅读":"只发摘录"
           : "已暂停")}</small></button>}</>} onWaiting={() => {
         const local = sessions.find(s => s.needsInput);
         const remote = activity.find(a => a.id !== selected?.id && a.waiting);
@@ -311,6 +315,7 @@ export function App() {
       {view.memoryLow && selected && <MemoryCard retryLabel={surface === "chat" && !view.meta ? "返回输入框" : undefined} numbers={view.memoryLow} sessions={sessions.filter(s => s.connectionId === selected.id)}
         onClose={id => api.disconnectSession(id, selected.id)} onRetry={() => api.retrySession(selected.id)} onError={fail} />}
       {view.meta ? <Conversation key={JSON.stringify([view.archive, view.meta.connectionId, view.meta.localId ?? view.meta.id])} view={view} serverName={visibleConnection?.name ?? view.meta.connectionName} authMode={visibleConnection?.authMode} mode={view.aux?.mode ?? settings?.mode ?? "auto"}
+        evidenceOpen={!view.archive&&!view.meta.forkedFrom&&selected&&selected.id===view.meta.connectionId&&(!projectId||project)?library.open:undefined}
         onMode={setMode} onError={fail} onRestart={showStart} pane={pane} setPane={setPane} onNotice={setToast} />
         : <StartScope newDraft={newDraft} projectId={projectId} key={JSON.stringify([surface, scope, projectId, home?.token, view.startRestore?.key])}
           owner={selected?.id} surface={surface} existingId={view.recoveredChat?.draftId ?? view.startRestore?.chat?.draftId}
@@ -524,7 +529,8 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
   </div>;
 }
 
-export function Conversation({ view, mode, onMode, onError, onRestart, pane, setPane, onNotice, serverName, authMode }: {
+export function Conversation({ view, mode, onMode, onError, onRestart, pane, setPane, onNotice, serverName, authMode, evidenceOpen }: {
+  evidenceOpen?:(page:LibraryPage)=>void;
   view: SessionView; mode: Mode; onMode: (m: Mode) => void; onError: (e: unknown) => void; onRestart: () => void; serverName?: string;
   /** Issue #63: how the conversation's server signs in, for what the cost figure means. */
   authMode?: AuthMode;
@@ -659,7 +665,19 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
           {view.meta?.startedBy && <span className="session-link">由「{view.meta.startedBy.title}」启动</span>}
           {view.meta?.forkedFrom && !view.archive && <button className="session-link" title="打开原会话"
             onClick={() => void api.openSession(view.meta!.forkedFrom!.id).catch(onError)}>原会话 · {view.meta.forkedFrom.title}<span>›</span></button>}
-          {blocks.map((block, b) => { replyEnd = busy && b === blocks.length - 1 ? undefined : (block.entries.findLast((e) => e.kind === "item" && e.item.kind === "assistant") as Extract<PresentationEntry, { kind: "item" }> | undefined)?.item.id; return <div key={block.key} className={`turn-block${block.settled ? " settled" : ""}`} data-testid="turn-block">{block.entries.map(renderEntry)}</div>; })}
+          {blocks.map((block, b) => {
+            replyEnd = busy && b === blocks.length - 1 ? undefined :
+              (block.entries.findLast((e) => e.kind === "item" && e.item.kind === "assistant") as Extract<PresentationEntry, { kind: "item" }> | undefined)?.item.id;
+            const receipt=evidenceOpen&&delivered(block);
+            return <div key={block.key} className={"turn-block"+(block.settled?" settled":"")} data-testid="turn-block">
+              {block.entries.map(entry=>{
+                const row=renderEntry(entry);
+                if(!receipt||!evidenceOpen||!view.meta?.connectionId||entry.kind!=="item"||entry.item.kind!=="assistant"||entry.item.id!==replyEnd)return row;
+                return <AnswerEvidence key={entry.item.id} receipt={receipt} owner={view.meta.connectionId} project={view.meta.projectId}
+                  answer={entry.item.text} open={evidenceOpen}>{row}</AnswerEvidence>;
+              })}
+            </div>;
+          })}
           {!!view.aux?.todos?.length && <TodoPanel todos={view.aux.todos} />}
           {view.aux?.queueAhead !== undefined ? <div className="queued-turn">
             {view.aux.retrieving?<span role="status">正在核对资料…</span>:<QueueClock ahead={view.aux.queueAhead} />}
@@ -826,6 +844,10 @@ const Item = memo(function Item({ item, lossLabel, lossTitle, tools, live, files
       images={item.images} imagesUnsent={item.imagesUnsent}
       // Issue #21: only a message Claude Code took into a turn is in its transcript under this ID.
       actions={canFork && sessionId && item.delivery === "delivered" ? <ForkActions sessionId={sessionId} origin={origin} messageId={item.id} editable={!item.continued} onError={onError} onNotice={onNotice} /> : undefined} />
+      {item.memoryReceipt&&["preparing","limited","sent","unconfirmed"].includes(item.memoryReceipt.phase)&&
+        <div className="memory-delivery" data-testid="memory-delivery">{
+          item.memoryReceipt.phase==="preparing"?"正在本机核对资料…":item.memoryReceipt.phase==="limited"?item.memoryReceipt.reason
+          :item.memoryReceipt.phase==="unconfirmed"?"资料送达状态未知，重发前请核对。":"已提交资料，等待回执…"}</div>}
       <DeliveryNote item={item} live={live} onError={onError} /></>;
     case "assistant": return <Message text={item.text} files={files} workspace={workspace} onOpenFile={onFile} onFileMenu={onFileMenu} onError={onError} at={item.at} tools={replyEnd} streaming={!!last} />;
     case "tool": return <ToolCard item={item} tools={tools} live={live} presentation="history" onError={onError} />;

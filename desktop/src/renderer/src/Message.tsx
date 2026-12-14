@@ -1,4 +1,5 @@
 import { Children, createContext, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ReferenceDisplay } from "./custom/reference-tags";
 import { TerminalRunner } from "./terminal-visibility";
 import { SHELL_LANGUAGES } from "../../shared/terminal-command";
 import Markdown, { type Components } from "react-markdown";
@@ -182,6 +183,7 @@ export const Message = memo(function Message({ text, role = "assistant", files =
   plain?: boolean;
 }) {
   const policy = useContext(LinkPolicy);
+  const references=useContext(ReferenceDisplay);
   renderStats.messages++;
   // `$$…$$` and ```math: the math plugins (and KaTeX) are loaded for texts that can hold a formula, and only then.
   const math = useMath(role === "assistant" && !plain && mayHaveMath(text));
@@ -239,9 +241,10 @@ export const Message = memo(function Message({ text, role = "assistant", files =
         return file && onOpenFile ? link(undefined, file, content, content, "file-link inline-code") : <code className={className}>{children}</code>;
       },
       pre: Fenced,
+      ...references?.components,
     };
     return { link, inline, components };
-  }, [files, workspace, onOpenFile, onFileMenu, plain, policy]);
+  }, [files, workspace, onOpenFile, onFileMenu, plain, policy,references]);
   const time = messageTime(at);
   const stamp = time && <time className="message-time" data-testid="message-time" title={time.title}>{time.text}</time>;
   if (role === "user") return <div className="user-msg message-shell"><div className="bubble">{text.split(/(`[^`\n]+`)/).map((part, i) => {
@@ -253,7 +256,7 @@ export const Message = memo(function Message({ text, role = "assistant", files =
     </span>)}</div>}</div><div className="message-tools">{stamp}{actions}{text && <CopyButton text={text} onError={onError} className="message-copy" />}</div></div>;
   return <div className="assistant-msg message-shell">
     <Reply.Provider value={reply}>
-      <Markdown remarkPlugins={math ? [remarkGfm, ...math.remarkMathPlugins] : PLAIN} rehypePlugins={math?.rehypeMathPlugins} components={components}>{text}</Markdown>
+      <Markdown remarkPlugins={math ? [remarkGfm, ...math.remarkMathPlugins] : PLAIN} rehypePlugins={references?[references.plugin,...math?.rehypeMathPlugins??[]]:math?.rehypeMathPlugins} components={components}>{text}</Markdown>
     </Reply.Provider>
     {tools && <div className="message-tools">{stamp}<CopyButton text={text} onError={onError} className="message-copy" /></div>}
   </div>;

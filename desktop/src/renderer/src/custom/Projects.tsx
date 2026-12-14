@@ -15,6 +15,7 @@ type StartProject=(project:Project,surface:Surface)=>void;
 export type LibraryPage={project?:string;citation?:Citation;tab?:"sources"|"settings"|"decisions"|"history";draft?:DecisionDraft;decision?:string};
 
 export function useProjects(scope:string) {
+  const [memoryEnabled,setMemoryEnabled]=useState<boolean>();
   const [records,setRecords]=useState<Project[]>([]);
   const [error,setError]=useState("");
   const [ticks,setTicks]=useState<Record<string,number>>({});
@@ -24,6 +25,7 @@ export function useProjects(scope:string) {
   const load=useCallback(async()=>{
     const n=++pending.current;
     if(!api.projects) return;
+    void api.memorySettings?.().then(v=>{if(n===pending.current)setMemoryEnabled(v.enabled);}).catch(()=>{});
     try {
       const list=await api.projects();
       if(n===pending.current){setRecords(list);setError("");}
@@ -54,7 +56,7 @@ export function useProjects(scope:string) {
     });
     return ()=>{++pending.current;clearTimeout(timer);off?.();};
   },[scope,load]);
-  return {records,open,page,load,tick,error};
+  return {records,open,page,load,tick,error,memoryEnabled};
 }
 
 type Library=ReturnType<typeof useProjects>;

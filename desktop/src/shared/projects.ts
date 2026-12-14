@@ -66,6 +66,9 @@ export type LocalEvidence={
   previous?:string;
   limited?:boolean;
   catalogue?:boolean;
+  status?:import("../../../src/project-context").EvidenceItem["status"];
+  conflict?:boolean;
+  asOf?:string;
 };
 export type EvidenceReceipt={
   id:string;

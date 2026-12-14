@@ -73,7 +73,8 @@ export function composeEvidence(extras:Extras,coverage:ProjectContext["coverage"
       bytes({...context,items:[...context.items,candidate]})>MAX_CONTEXT-16) {context.coverage="partial";continue;}
     if(candidate.limited)context.coverage="partial";
     context.items.push(candidate);
-    refs.push({...local,ref,digest:sha(fitted.excerpt),fingerprint,previous,limited:candidate.limited});
+    refs.push({...local,ref,digest:sha(fitted.excerpt),fingerprint,previous,limited:candidate.limited,
+      status:candidate.status,conflict:candidate.conflict,asOf:candidate.asOf});
   }
   if(!validContext(context))throw stop();
   return {context,refs};
