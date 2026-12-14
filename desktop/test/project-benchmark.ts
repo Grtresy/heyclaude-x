@@ -10,7 +10,7 @@ import { retrieve,type Method } from "../src/main/custom/memory/retrieval";
 import { sha } from "../src/main/custom/memory/paths";
 import { CrossEncoder,rankerSha } from "./fixtures/cross-encoder";
 import { projectModel } from "../src/shared/project-model";
-const file=readFileSync("../scripts/batch0/cases.json");
+const file=readFileSync(process.argv.includes("--noise")?"test/fixtures/retrieval-noise.json":"../scripts/batch0/cases.json");
 const dev=JSON.parse(file.toString()) as {sources:Record<string,string>;queries:string[][]};
 const dir=process.env.HC_E5_DIR;
 assert(dir);
@@ -52,13 +52,23 @@ async function development() {
     const scores:Record<string,Record<string,number>>={};
     for(const [group,question,...targets] of dev.queries){
       const result:Record<string,number[]>={};
-      for(const method of methods) {
-        const {matches}=await run(db,question,20,method);
-        const ids=matches.map(m=>path.parse(m.source.name).name);
+      const lists=new Map<string,string[]>();
+      const record=(method:string,ids:string[])=>{
+        lists.set(method,ids);
         const grades=scores[method]??={};
         const ranks=result[method]=targets.map(k=>ids.indexOf(k)+1);
         grades[group]=(grades[group]??0)+Number(ranks.every(i=>i>0&&i<=5));
+      };
+      for(const method of methods) {
+        const {matches}=await run(db,question,20,method);
+        assert(matches.every(m=>m.source.count===1&&m.part===0));
+        record(method,matches.map(m=>path.parse(m.source.name).name));
       }
+      // Replay only in these single-passage fixtures. No extra routes or encodings in the live product.
+      const hybrid=lists.get("hybrid")!,vectors=lists.get("vector")!,literal=lists.get("lexical")!;
+      const leaders=[vectors[0],literal[0],vectors[1]].filter(Boolean);
+      record("leaders",[...new Set([...leaders,...hybrid])].slice(0,20));
+      record("retained",[...new Set([...hybrid.slice(0,1),...leaders,...hybrid])].slice(0,20));
       queries.push({question,targets,ranks:result});
     }
     return {caseSha256:sha(file),model:projectModel.revision,...(bge?{bgeSha:rankerSha,bgeInit}:{}),readyMs,scores,queries};

@@ -1,0 +1,262 @@
+{
+  "model": "761b726dd34fb83930e26aab4e9ac3899aa1fa78",
+  "all40At": [
+    2,
+    3,
+    5,
+    6
+  ],
+  "combined": {
+    "lexical": {
+      "singleFirst32": 8,
+      "all40": [
+        10,
+        12,
+        12,
+        12
+      ]
+    },
+    "vector": {
+      "singleFirst32": 21,
+      "all40": [
+        29,
+        31,
+        33,
+        34
+      ]
+    },
+    "fusion": {
+      "singleFirst32": 21,
+      "all40": [
+        25,
+        28,
+        33,
+        33
+      ]
+    },
+    "hybrid": {
+      "singleFirst32": 25,
+      "all40": [
+        28,
+        31,
+        34,
+        34
+      ]
+    },
+    "rerank": {
+      "singleFirst32": 24,
+      "all40": [
+        29,
+        32,
+        36,
+        36
+      ]
+    },
+    "leaders": {
+      "singleFirst32": 21,
+      "all40": [
+        24,
+        33,
+        34,
+        34
+      ]
+    },
+    "retained": {
+      "singleFirst32": 25,
+      "all40": [
+        27,
+        34,
+        34,
+        34
+      ]
+    }
+  },
+  "benchmarks": [
+    {
+      "caseSha256": "768743a43f275d9a76e6a8d3025b5ac3213d6874743ab678b0dae9a66ece651e",
+      "scores": {
+        "lexical": {
+          "key": 4,
+          "phrase": 1,
+          "cross": 0,
+          "multi": 1
+        },
+        "vector": {
+          "key": 4,
+          "phrase": 7,
+          "cross": 4,
+          "multi": 2
+        },
+        "fusion": {
+          "key": 4,
+          "phrase": 7,
+          "cross": 4,
+          "multi": 2
+        },
+        "hybrid": {
+          "key": 4,
+          "phrase": 8,
+          "cross": 4,
+          "multi": 2
+        },
+        "rerank": {
+          "key": 4,
+          "phrase": 8,
+          "cross": 4,
+          "multi": 4
+        },
+        "leaders": {
+          "key": 4,
+          "phrase": 8,
+          "cross": 4,
+          "multi": 2
+        },
+        "retained": {
+          "key": 4,
+          "phrase": 8,
+          "cross": 4,
+          "multi": 2
+        }
+      },
+      "readyMs": 438
+    },
+    {
+      "caseSha256": "3606c111a9436a538dc9123f805af58191e408359d46699c1d788db46b98caf8",
+      "scores": {
+        "lexical": {
+          "key": 2,
+          "phrase": 1,
+          "cross": 0,
+          "multi": 3
+        },
+        "vector": {
+          "key": 2,
+          "phrase": 8,
+          "cross": 3,
+          "multi": 3
+        },
+        "fusion": {
+          "key": 2,
+          "phrase": 8,
+          "cross": 3,
+          "multi": 3
+        },
+        "hybrid": {
+          "key": 2,
+          "phrase": 8,
+          "cross": 3,
+          "multi": 3
+        },
+        "rerank": {
+          "key": 2,
+          "phrase": 8,
+          "cross": 3,
+          "multi": 3
+        },
+        "leaders": {
+          "key": 2,
+          "phrase": 8,
+          "cross": 3,
+          "multi": 3
+        },
+        "retained": {
+          "key": 2,
+          "phrase": 8,
+          "cross": 3,
+          "multi": 3
+        }
+      },
+      "readyMs": 516
+    }
+  ],
+  "load": [
+    {
+      "count": 1000,
+      "lexicalMs": 442,
+      "totalMs": 2713,
+      "disk": 6201112,
+      "peakRSSKiB": 863296,
+      "results": {
+        "lexical": {
+          "n": 100,
+          "p50": 1,
+          "p95": 2,
+          "max": 3,
+          "fallback": 0
+        },
+        "vector": {
+          "n": 100,
+          "p50": 5,
+          "p95": 6,
+          "max": 8,
+          "fallback": 0
+        },
+        "fusion": {
+          "n": 100,
+          "p50": 6,
+          "p95": 8,
+          "max": 20,
+          "fallback": 0
+        },
+        "hybrid": {
+          "n": 100,
+          "p50": 7,
+          "p95": 10,
+          "max": 10,
+          "fallback": 0
+        },
+        "rerank": {
+          "n": 100,
+          "p50": 8,
+          "p95": 10,
+          "max": 10,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "count": 10000,
+      "lexicalMs": 4353,
+      "totalMs": 28513,
+      "disk": 30228344,
+      "peakRSSKiB": 863296,
+      "results": {
+        "lexical": {
+          "n": 100,
+          "p50": 4,
+          "p95": 7,
+          "max": 9,
+          "fallback": 0
+        },
+        "vector": {
+          "n": 100,
+          "p50": 24,
+          "p95": 27,
+          "max": 29,
+          "fallback": 0
+        },
+        "fusion": {
+          "n": 100,
+          "p50": 28,
+          "p95": 33,
+          "max": 34,
+          "fallback": 0
+        },
+        "hybrid": {
+          "n": 100,
+          "p50": 34,
+          "p95": 39,
+          "max": 41,
+          "fallback": 0
+        },
+        "rerank": {
+          "n": 100,
+          "p50": 34,
+          "p95": 40,
+          "max": 59,
+          "fallback": 0
+        }
+      }
+    }
+  ]
+}

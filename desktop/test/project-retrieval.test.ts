@@ -164,3 +164,22 @@ test("incremental scans retain an unrelated encoder job and fill the latest sour
   assert.equal(db.coverage().semantic?.done,2);
   assert.deepEqual((await db.semantic("last revision")).map(r=>r.text),["last revision"]);
 });
+
+test("reranking keeps the lexical bridge when a vector hit on the same part contains only the first half of a word",async t=>{
+  const {scope,catalog,file}=projectLab(t);
+  file("车站.md","文".repeat(559)+"火车票"+"行".repeat(150));
+  const db=new ProjectIndex(scope,catalog.home,undefined,undefined,async()=>vector(0));
+  t.after(()=>db.close());
+  await db.scan();await db.encoded();
+  const plain=db.lookup("火车票").matches.find(m=>m.part===0)!;
+  assert(plain.text.includes("火车票")&&plain.through===1&&plain.limited);
+  const raw=await db.semantic("火车票");
+  assert(raw.some(m=>m.part===0&&m.text.endsWith("火")));
+  for(const method of ["hybrid","rerank"] as const){
+    const r=await retrieve(db,"火车票",5,{method});
+    const row=r.matches.find(m=>m.part===0)!;
+    assert.equal(row.through,1,method);
+    assert(row.text.includes("火车票")&&row.limited);
+    assert.equal(row.locator,plain.locator);
+  }
+});

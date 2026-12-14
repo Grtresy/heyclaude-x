@@ -31,9 +31,11 @@ export function rerank(query:string,lexical:Match[],vectors:Match[],related:Matc
     for(const [rank,row] of list.entries()){
       const id=key(row);
       let hit=hits.get(id);
-      if(!hit){
+      // The vector row ends at the split. Lexical search may have verified a matching continuation.
+      if(!hit || row.through===row.part+1 && hit.row.through===undefined &&
+        row.locator===hit.row.locator && row.text.startsWith(hit.row.text)){
         const body=normalize((row.heading??"")+"\n"+row.text);
-        hit={row,body,weight:0,keys:exactKeys(body),anchors:anchors(body)};
+        hit={row,body,weight:hit?.weight??0,keys:exactKeys(body),anchors:anchors(body)};
         hits.set(id,hit);
       }
       hit.weight+=scale/(1+rank/4);
