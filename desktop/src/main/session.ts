@@ -48,6 +48,7 @@ import { fitResult } from "../../../src/client/result-budget";
 import type { ProcessRegistry } from "../../../src/client/process-registry";
 
 export interface SessionConfig {
+  scope?: import("../shared/types").ConversationScope;
   promptSuggestions?: () => boolean;
   /**
    * Local UI (设置 → 权限与文件): whether Claude gets the preview and window capture tools at all, and whether it checks
@@ -497,7 +498,7 @@ export class LiveSession {
     this.workspace.background = this.bg;
     const now = Date.now();
     const localId = randomUUID();
-    this.meta = { id: localId, localId, title: cfg.task ? `⏱ ${cfg.task.title}` : "新会话", workspace: this.workspace.root, model: cfg.model || "", createdAt: now, updatedAt: now, taskId: cfg.task?.id };
+    this.meta = { surface: "code", conversationKey: randomUUID(), ...cfg.scope, id: localId, localId, title: cfg.task ? `⏱ ${cfg.task.title}` : "新会话", workspace: this.workspace.root, model: cfg.model || "", createdAt: now, updatedAt: now, taskId: cfg.task?.id };
     if (cfg.resume) {
       if (!cfg.resume.resume || cfg.resume.resume.serverUrl !== this.serverIdentity) throw new Error("会话记录不属于当前服务器");
       this.resume = { ...cfg.resume.resume };

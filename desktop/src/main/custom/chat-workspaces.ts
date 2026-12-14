@@ -90,6 +90,9 @@ export class ChatWorkspaces {
     }
     return this.info(row.draftId);
   }
+  writable(id: string) {
+    return this.rows.some(r => r.draftId === id && r.state === "draft" && this.current(r));
+  }
   info(id: string): ChatDraft {
     const r = this.draft(id);
     return { draftId: id, connectionId: this.owner, projectId: r.projectId, imports: [...r.imports] };

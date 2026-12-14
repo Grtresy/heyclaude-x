@@ -37,6 +37,7 @@ export interface SchedulerDeps {
   now?: () => number;
   /** Re-check the local workspace policy before every run, including restored tasks. */
   validateWorkspace?(workspace: string): void;
+  validateTarget?(workspace: string): void;
   /** Start a run; resolves to the new session id. */
   start(task: ScheduledTask, note: string | undefined): Promise<string>;
   isRunning(taskId: string): boolean;
@@ -156,6 +157,7 @@ export class Scheduler {
     if (!title) throw new Error("请填写标题");
     if (!prompt) throw new Error("请填写要让 Claude 做什么");
     if (typeof draft.workspace !== "string" || !draft.workspace) throw new Error("请选择工作目录");
+    this.deps.validateTarget?.(draft.workspace);
     if (typeof draft.enabled !== "boolean") throw new Error("启用状态无效");
     validateMode(draft.mode);
     validateSchedule(draft.schedule);

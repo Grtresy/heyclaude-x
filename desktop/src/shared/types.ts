@@ -590,6 +590,11 @@ export interface Bridge {
   restartService(id: string): Promise<RemoteState>;
   pickWorkspace(): Promise<string | null>;
   showStart(): Promise<void>;
+  prepareChat(connectionId: string, projectId?: string, existingId?: string): Promise<ChatDraft>;
+  discardChat(target: ChatTarget): Promise<void>;
+  startChat(target: ChatTarget, requestId: string, first: FirstMessage, memoryOff?: boolean): Promise<void>;
+  retainedWorkspaces(connectionId: string): Promise<RetainedWorkspace[]>;
+  manageWorkspace(connectionId: string, id: string, action: "show" | "trash"): Promise<boolean>;
   newSession(workspace: string, connectionId: string, first?: FirstMessage): Promise<void>;
   spaceActivity(): Promise<SpaceActivity[]>;
   openAttention(owner: string): Promise<void>;
@@ -629,7 +634,7 @@ export interface Bridge {
   /** Copies files and folders dropped from outside the workspace into it; returns their workspace paths. */
   importToWorkspace(target: FilesTarget, paths: string[]): Promise<string[]>;
   /** "添加文件…": opens the system's file dialog in the main process; null when the user cancelled. */
-  pickFiles(sessionId: string): Promise<PickedFiles | null>;
+  pickFiles(target: FilesTarget): Promise<PickedFiles | null>;
   listChanges(sessionId: string): Promise<FileChange[]>;
   taskOutput(sessionId: string, taskId: string): Promise<string>;
   /** Issue #20: the unsent text of a session's composer, kept on this computer only. */

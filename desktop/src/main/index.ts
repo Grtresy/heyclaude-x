@@ -9,7 +9,9 @@ import { DEFAULT_MAX_RUNNING } from "../shared/run-limit";
 import { AUTH_MESSAGE, DEFAULT_PREINSTALLED_ROOT } from "../shared/connections";
 import { MODEL_ID, EFFORT_LEVELS, PROTOCOL_VERSION } from "../../../src/protocol";
 import { PeerDirectory, type PeerSession } from "./session-peers";
-import type { FirstMessage } from "../shared/types";
+import { randomUUID } from "node:crypto";
+import { ChatWorkspaces, managedRoots, assertExternalSource, type ChatLaunch } from "./custom/chat-workspaces";
+import type { FirstMessage, ChatTarget, ConversationScope, FilesTarget } from "../shared/types";
 import { isClaudeUrl } from "../../../src/client/claude-network";
 import { PreviewManager } from "./preview/manager";
 import { captureWindow } from "./preview/window-capture";
@@ -150,6 +152,32 @@ function space(id = selectedId) {
   if (!value) { value = new ServerSpace(app.getPath("userData"), id); spaces.set(id, value); }
   return value;
 }
+const chatSpaces = new Map<string, ChatWorkspaces>();
+const chatRoots = () => managedRoots(app.getPath("userData"), testing);
+function chats(owner: string) {
+  let value = chatSpaces.get(owner);
+  if (!value) {
+    value = new ChatWorkspaces(owner, path.join(space(owner).paths.directory, "chat-workspaces.json"),
+      chatRoots()[app.isPackaged ? 0 : 1], app.getPath("userData"), () => connectionIdentity(connectionById(owner)));
+    chatSpaces.set(owner, value);
+  }
+  return value;
+}
+function isChatTarget(target: unknown): target is ChatTarget {
+  return typeof target === "object" && target !== null && "draftId" in target;
+}
+function fromChat(target: ChatTarget) {
+  if (!isChatTarget(target) || target.connectionId !== selectedId || !selectedId) throw new Error("草稿不属于当前连接");
+  return chats(selectedId);
+}
+function referencesFor(owner: string) {
+  return [
+    ...space(owner).transcripts.list().map(m => m.workspace),
+    ...[...live].filter(s => s.meta.connectionId === owner).map(s => s.workspaceRoot),
+    ...startPlaceholders(owner).map(p => p.workspace),
+    ...(schedulers.get(owner)?.list() ?? []).map(t => t.workspace),
+  ];
+}
 const activeScheduler = () => {
   const scheduler = schedulers.get(selectedId);
   if (!scheduler) throw new Error("请先添加服务器");
@@ -253,12 +281,12 @@ function listSessions() { return selectedId ? sessionsFor(selectedId, store.getS
  * Issue #84: new conversations sent from the start page that are not sessions yet: connecting, or failed after the
  * user had moved on (their message is kept here, in memory, until they open the entry or discard it).
  */
-interface PendingStart { key: string; connectionId: string; workspace: string; first: FirstMessage; title: string; at: number; error?: string }
+interface PendingStart { chat?: ChatTarget; key: string; connectionId: string; workspace: string; first: FirstMessage; title: string; at: number; error?: string }
 const pendingStarts = new Map<string, PendingStart>();
 let startCounter = 0;
 function startPlaceholders(owner: string): SessionMeta[] {
   return [...pendingStarts.values()].filter(p => p.connectionId === owner).map(p => ({
-    id: p.key, title: p.title, workspace: p.workspace, model: p.first.model, createdAt: p.at, updatedAt: p.at, connectionId: p.connectionId,
+    id: p.key, surface: p.chat ? "chat" : "code", title: p.title, workspace: p.workspace, model: p.first.model, createdAt: p.at, updatedAt: p.at, connectionId: p.connectionId,
     ...(p.error === undefined ? { starting: true } : { startError: p.error }),
   }));
 }
@@ -411,7 +439,7 @@ function savedProfile(saved: SavedSession, owner = selectedId) {
 async function canResume(saved: SavedSession, signal?: AbortSignal, owner = selectedId): Promise<boolean> {
   if (!saved.resume) return false;
   if (saved.resume.sessionId !== saved.meta.id) throw new Error("本机记录与恢复凭据的会话编号不符");
-  validateWorkspace(saved.meta.workspace);
+  validateSessionWorkspace(saved.meta.workspace, saved.meta, owner);
   const profile = savedProfile(saved, owner);
   const connection = await prepareConnection(profile);
   signal?.throwIfAborted();
@@ -445,7 +473,7 @@ function handshakeError(session: LiveSession) {
   return session.memoryLow ? new MemoryLow(session.memoryLow) : new Error(session.connectionFailure?.message ?? "未能建立会话，请重试");
 }
 
-async function interactiveRequest<T>(action: () => Promise<T>): Promise<T> {
+async function interactiveRequest<T>(action: () => Promise<T>, retry?: () => Promise<T>): Promise<T> {
   const pending = autoResume;
   const previousView = view;
   cancelAutoResume();
@@ -453,7 +481,7 @@ async function interactiveRequest<T>(action: () => Promise<T>): Promise<T> {
   openingInteractive = true;
   try { return await action(); }
   catch (error) {
-    if (error instanceof MemoryLow && view === previousView) memoryCard(error, () => interactiveRequest(action));
+    if (error instanceof MemoryLow && view === previousView) memoryCard(error, retry ?? (() => interactiveRequest(action)));
     else if (pending && view === previousView && !pending.available) showSaved(pending.saved);
     throw error;
   } finally { openingInteractive = false; }
@@ -506,7 +534,7 @@ function showSaved(saved: SavedSession, autoResuming = false, resumeOnSend = fal
   }
   try {
     if (binding.error || binding.profile?.id !== selectedId) throw new Error(binding.error ?? "会话不属于当前服务器");
-    validateWorkspace(saved.meta.workspace);
+    validateSessionWorkspace(saved.meta.workspace, saved.meta);
   }
   catch (e: any) {
     savedView.items = [...saved.items, { kind: "notice", id: `history-${saved.meta.id}`, message: binding.error ?? `这个会话只能查看历史记录，不能继续运行：${String(e?.message ?? e)}` }];
@@ -605,10 +633,14 @@ function updatePowerBlock() {
   if (!want && blockerId !== null) { powerSaveBlocker.stop(blockerId); blockerId = null; }
 }
 
+function validateSessionWorkspace(workspace: string, scope?: ConversationScope, owner = selectedId) {
+  if (scope?.surface === "chat") return chats(owner).validate(workspace, scope);
+  validateWorkspace(workspace);
+}
 function validateWorkspace(workspace: string, settings = store.getSettings()): void {
   if (typeof workspace !== "string" || !existsSync(workspace) || !statSync(workspace).isDirectory()) throw new Error(`工作目录不存在：${workspace}`);
   assertWorkspaceAllowed(workspace, {
-    userData: app.getPath("userData"), allowBroadWorkspace: settings.allowBroadWorkspace === true,
+    userData: app.getPath("userData"), managedRoots: chatRoots(), allowBroadWorkspace: settings.allowBroadWorkspace === true,
     allowHint: "在设置中打开‘允许把家目录或更大的目录当工作区’",
   });
 }
@@ -620,12 +652,12 @@ const peers = new PeerDirectory({
   quitting: () => quitting,
 });
 
-interface OpenOptions { peerOptions?: PeerSession["peerStartOptions"]; signal?: AbortSignal; holdResumeSave?: boolean; first?: FirstMessage; onHandshake?: () => void; task?: ScheduledTask; resume?: SavedSession; fork?: SessionConfig["fork"]; attempt?: AutoResume }
+interface OpenOptions { scope?: ConversationScope; peerOptions?: PeerSession["peerStartOptions"]; signal?: AbortSignal; holdResumeSave?: boolean; first?: FirstMessage; onHandshake?: () => void; task?: ScheduledTask; resume?: SavedSession; fork?: SessionConfig["fork"]; attempt?: AutoResume }
 
 async function openSession(workspace: string, profile: Connection, options: OpenOptions = {}): Promise<LiveSession> {
   await commandEnvironmentReady();
   options.signal?.throwIfAborted();
-  validateWorkspace(workspace);
+  validateSessionWorkspace(workspace, options.resume?.meta ?? options.scope, profile.id);
   const hostUse = profile.kind === "ssh" ? { profile, hostKey: await effectiveHostKey(profile.host) } : undefined;
   options.signal?.throwIfAborted();
   options.attempt?.controller.signal.throwIfAborted();
@@ -654,7 +686,7 @@ async function openInteractive(workspace: string, profile: Connection, options: 
   return session;
 }
 
-async function createSession(workspace: string, profile: Connection, { task, resume, fork, attempt, first, peerOptions, onHandshake, holdResumeSave, signal }: OpenOptions, hostUse?: HostUse) {
+async function createSession(workspace: string, profile: Connection, { scope, task, resume, fork, attempt, first, peerOptions, onHandshake, holdResumeSave, signal }: OpenOptions, hostUse?: HostUse) {
   const s = store.getSettings();
   checkConfiguredProfile(profile, s.connections);
   const connection = await prepareConnection(profile, hostUse?.hostKey);
@@ -687,8 +719,10 @@ async function createSession(workspace: string, profile: Connection, { task, res
       updatePowerBlock();
     },
   });
+  validateSessionWorkspace(workspace, resume?.meta ?? scope, profile.id);
   const session: LiveSession = new LiveSession(
     {
+      scope,
       promptSuggestions: () => store.getSettings().promptSuggestions === true,
       localUi: () => { const now = store.getSettings(); return { enabled: now.localUi === true, autoVerify: now.localUiAutoVerify !== false }; },
       serverUrl: connection.getUrl, serverIdentity: connection.identity, connectionId: profile.id, connectionName: profile.name, authMode: profile.authMode,
@@ -1018,7 +1052,8 @@ function userImageBlocks(images: unknown) {
   return blocks;
 }
 
-function startInteractive(workspace: string, connectionId: string, first?: FirstMessage) {
+function startInteractive(workspace: string, connectionId: string, first?: FirstMessage,
+  managed?: { target: ChatTarget; launch: ChatLaunch; retry: () => Promise<void> }) {
   return interactiveRequest(async () => {
     if (connectionId !== selectedId) throw new Error("当前服务器已切换");
     const images = first ? userImageBlocks(first.images) : [];
@@ -1028,12 +1063,19 @@ function startInteractive(workspace: string, connectionId: string, first?: First
     const origin = view;
     // Issue #84: the sidebar lists the conversation at once, titled by its first message, while it connects; the user
     // may go elsewhere meanwhile, and the message is still sent to it (or kept, when it cannot start).
-    const pending: PendingStart | undefined = first && { key: `start:${++startCounter}`, connectionId, workspace, first, at: Date.now(),
+    const pending: PendingStart | undefined = first && { chat: managed?.target, key: `start:${++startCounter}`, connectionId, workspace, first, at: Date.now(),
       title: first.text.replace(/\s+/g, " ").trim().slice(0, 40) || "图片" };
+    if (managed && first) {
+      const drafts = space(connectionId).drafts;
+      const key = "chat:" + managed.target.draftId;
+      drafts.set(key, first.text);
+      drafts.setImages(key, first.images ?? []);
+      drafts.flush();
+    }
     if (pending) { pendingStarts.set(pending.key, pending); pushSessions(); }
     const stayed = () => selectedId === connectionId && origin === view;
     let session: LiveSession;
-    try { session = await openInteractive(workspace, connectionById(connectionId), { first }); }
+    try { session = await openInteractive(workspace, connectionById(connectionId), { first, scope: managed?.launch.scope }); }
     catch (error) {
       if (!pending || !pendingStarts.has(pending.key)) throw error;
       if (stayed()) { pendingStarts.delete(pending.key); pushSessions(); throw error; } // the start page puts the message back
@@ -1044,16 +1086,20 @@ function startInteractive(workspace: string, connectionId: string, first?: First
     }
     // Issue #72 D: the session already exists on the server; failing to remember the folder must not lose the message.
     // The start page's model and effort become the ones the next new conversation starts with.
-    try { store.saveSettings({ lastWorkspace: workspace, ...(first ? { model: first.model, effort: concreteEffort(first.effort) } : {}) }); if (first) emit({ type: "settings", settings: store.getSettings() }); }
+    try { store.saveSettings({ ...(!managed && { lastWorkspace: workspace }), ...(first ? { model: first.model, effort: concreteEffort(first.effort) } : {}) }); if (first) emit({ type: "settings", settings: store.getSettings() }); }
     catch { reportStateWarning("last-workspace", "没能记住最近使用的文件夹（设置文件写不进去）。会话照常进行；请检查磁盘空间和应用数据目录的权限。"); }
     const discarded = pending !== undefined && !pendingStarts.has(pending.key);
     if (pending) pendingStarts.delete(pending.key);
     // Discarded from the sidebar while it connected: the user does not want it any more.
     if (discarded) { await session.close(); pushSessions(); return; }
+    if (managed) {
+      try { managed.launch.seal(); space(connectionId).drafts.delete("chat:" + managed.target.draftId); }
+      catch (error) { await session.close(); pushSessions(); throw error; }
+    }
     if (first) session.sendUser(first.text.trim(), images);
     if (stayed()) show(session);
     else pushSessions(); // started in the background: the sidebar shows it working
-  });
+  }, managed?.retry);
 }
 
 /** Issue #84: opening a new conversation that did not start: the start page, with its folder and message back. */
@@ -1066,7 +1112,7 @@ function openPendingStart(key: string): boolean {
   }
   pendingStarts.delete(key);
   resetView();
-  view.startRestore = { key, workspace: pending.workspace, text: pending.first.text, images: pending.first.images ?? [], error: pending.error };
+  view.startRestore = { key, chat: pending.chat, workspace: pending.workspace, text: pending.first.text, images: pending.first.images ?? [], error: pending.error };
   pushView();
   delete view.startRestore; // given once: a later view update must not put the message back again
   pushSessions();
@@ -1103,7 +1149,7 @@ function mobileHost(): MobileHost {
     if (!settings.connections?.some(c => c.id === serverId)) throw new MobileFailure("not_found", "找不到这台服务器");
     const metas = [...space(serverId).transcripts.list(settings.connections).filter(m => m.connectionId === serverId),
       ...inSpace(serverId).map(s => s.meta)].sort((a, b) => b.updatedAt - a.updatedAt);
-    const folders = [...new Set(metas.map(m => m.workspace))].slice(0, 20);
+    const folders = [...new Set(metas.filter(m => m.surface !== "chat").map(m => m.workspace))].slice(0, 20);
     if (settings.lastWorkspaceConnectionId === serverId && settings.lastWorkspace && !folders.includes(settings.lastWorkspace))
       return [...folders.slice(0, 19), settings.lastWorkspace];
     return folders;
@@ -1143,7 +1189,7 @@ function mobileHost(): MobileHost {
       if (!savedBinding(saved).profile) reason = "原服务器已删除或配置已更改，只能查看历史记录";
       else if (!saved.resume) reason = "本机没有这份会话的恢复凭据";
       else {
-        try { validateWorkspace(saved.meta.workspace); } catch { reason = "原工作目录不存在或已不允许访问"; }
+        try { validateSessionWorkspace(saved.meta.workspace, saved.meta, serverId); } catch { reason = "原工作目录不存在或已不允许访问"; }
         if (!reason) try {
           if (!await canResume(saved, signal, serverId)) reason = expiredRecord;
         } catch { reason = "暂时无法继续会话，请在电脑上检查服务器连接和配置"; }
@@ -1224,10 +1270,10 @@ function filesFor(target: unknown): WorkspaceFiles {
 }
 function sessionFiles(id: string): WorkspaceFiles {
   const running = inSpace().find((s) => s.meta.id === id);
-  if (running) return running.files;
+  if (running) { validateSessionWorkspace(running.meta.workspace, running.meta); return running.files; }
   const saved = space().transcripts.load(id);
   if (!saved) throw new Error("找不到这个会话");
-  validateWorkspace(saved.meta.workspace);
+  validateSessionWorkspace(saved.meta.workspace, saved.meta);
   let files = fileBrowsers.get(id);
   if (!files) { files = new WorkspaceFiles(new Workspace(saved.meta.workspace, { userData: app.getPath("userData") })); fileBrowsers.set(id, files); }
   return files;
@@ -1312,6 +1358,7 @@ function makeScheduler(id: string) {
   return new Scheduler({
     file: space(id).paths.schedules,
     validateWorkspace,
+    validateTarget: dir => assertExternalSource(dir, chatRoots()),
     start: async (task, note) => {
       if (task.connectionId !== undefined && task.connectionId !== id) throw new Error("任务不属于这台服务器");
       // Issue #68: the previous run, if it only has background work left, does not hold this one back: it ends now.
@@ -1588,9 +1635,45 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("restartService", async (id: string) => { sshConnection(id); await remote.restartService(id); return remote.getState(id); });
   handle("pickWorkspace", async () => {
     const r = await dialog.showOpenDialog(win!, { properties: ["openDirectory", "createDirectory"], title: "选择工作目录", defaultPath: store.getSettings().lastWorkspace });
-    return r.canceled ? null : r.filePaths[0] ?? null;
+    if (r.canceled || !r.filePaths[0]) return null;
+    validateWorkspace(r.filePaths[0]);
+    return r.filePaths[0];
   });
   handle("showStart", resetView);
+  handle("prepareChat", (owner: string, projectId?: string, existingId?: string) => {
+    if (!selectedId || owner !== selectedId) throw new Error("当前服务器已切换");
+    connectionById(owner);
+    return existingId ? chats(owner).info(existingId) : chats(owner).prepare(projectId);
+  });
+  handle("discardChat", (target: ChatTarget) => {
+    fromChat(target).discard(target.draftId);
+    space().drafts.delete("chat:" + target.draftId);
+  });
+  handle("startChat", (target: ChatTarget, requestId: string, first: FirstMessage, memoryOff?: boolean) => {
+    if (!first) throw new Error("请先输入消息");
+    const start = (): Promise<void> => fromChat(target).launch(target.draftId, requestId, launch => {
+      if (memoryOff === true) launch.scope.memoryOff = true;
+      return startInteractive(launch.workspace, target.connectionId, first, { target, launch, retry: start });
+    });
+    return start();
+  });
+  handle("retainedWorkspaces", (owner: string) => {
+    if (!owner || owner !== selectedId) throw new Error("当前服务器已切换");
+    return chats(owner).retained(() => referencesFor(owner));
+  });
+  handle("manageWorkspace", async (owner: string, id: string, action: "show" | "trash") => {
+    if (!owner || owner !== selectedId) throw new Error("当前服务器已切换");
+    const registry = chats(owner);
+    const refs = () => referencesFor(owner);
+    const dir = registry.unused(id, refs);
+    if (action === "show") { shell.showItemInFolder(dir); return true; }
+    if (action !== "trash" || testing) return false;
+    const answer = await dialog.showMessageBox(win!, { type: "warning", message: "把这个对话目录和里面的所有文件移到废纸篓？",
+      detail: dir, buttons: ["取消", "移到废纸篓"], defaultId: 0, cancelId: 0 });
+    if (answer.response !== 1 || owner !== selectedId) return false;
+    await registry.trash(id, refs, dir => shell.trashItem(dir));
+    return true;
+  });
   handle("newSession", (workspace: string, id: string, first?: FirstMessage) => startInteractive(workspace, id, first));
   function selectSession(id: string) {
     if (autoResume?.saved.meta.id === id) return;
@@ -1695,13 +1778,23 @@ if (primaryInstance) app.whenReady().then(async () => {
     return { ...previews.register(info.absolute, info.size), path: info.path, size: info.size };
   });
   handle("previewWorkspaceDocument", (id: string, file: string) => previewDocument(sessionFiles(String(id)), String(file)));
-  handle("resolveWorkspacePath", (target: unknown, file: string) => filesFor(target).relative(file));
+  const draftFiles = (dir: string) => new WorkspaceFiles(new Workspace(dir, { userData: app.getPath("userData") }));
+  function relativeTarget(target: FilesTarget) {
+    if (!isChatTarget(target)) return filesFor(target);
+    const dir = fromChat(target).existing(target.draftId);
+    return dir ? draftFiles(dir) : { relative: async () => { throw new Error("尚未复制到对话"); } };
+  }
+  handle("resolveWorkspacePath", (target: FilesTarget, file: string) => relativeTarget(target).relative(file));
   // "复制到工作区": only after the user dropped files from outside the workspace and clicked the button.
-  handle("importToWorkspace", (target: unknown, sources: string[]) =>
-    importIntoWorkspace(sources, filesFor(target).importTarget(), { userData: app.getPath("userData") }));
+  handle("importToWorkspace", (target: FilesTarget, sources: string[]) => {
+    if (!Array.isArray(sources)) throw new Error("无效的文件选择");
+    for (const file of sources) assertExternalSource(file, chatRoots());
+    const copy = (files: WorkspaceFiles) => importIntoWorkspace(sources, files.importTarget(), { userData: app.getPath("userData") });
+    return isChatTarget(target) ? fromChat(target).attach(target.draftId, dir => copy(draftFiles(dir))) : copy(filesFor(target));
+  });
   // "添加文件…": the system's file dialog, opened here (never a path the page made up), then sorted like dropped files.
-  handle("pickFiles", async (id: string) => {
-    const files = sessionFiles(String(id));
+  handle("pickFiles", async (target: FilesTarget) => {
+    const files = relativeTarget(target);
     const chosen = await dialog.showOpenDialog(win!, { properties: ["openFile", "multiSelections"], title: "添加文件" });
     return chosen.canceled || !chosen.filePaths.length ? null : sortPickedFiles(chosen.filePaths, files, { userData: app.getPath("userData") });
   });
@@ -1715,12 +1808,14 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("getDraft", (id: string) => typeof id === "string" && !view.archive ? space().drafts.get(draftKey(id)) : "");
   handle("saveDraft", (id: string, text: string, owner: string = selectedId) => {
     if (!schedulers.has(owner) || typeof id !== "string" || typeof text !== "string") return;
+    if (id.startsWith("chat:") && !chats(owner).writable(id.slice(5))) return;
     space(owner).drafts.set(draftKey(id, owner), text);
   });
   // Issue #83: the images waiting in a composer. They are checked like attached ones when they are put back.
   handle("getDraftImages", (id: string) => typeof id === "string" && !view.archive ? space().drafts.getImages(draftKey(id)).map(b => new Uint8Array(b)) : []);
   handle("saveDraftImages", (id: string, images: unknown, owner: string = selectedId) => {
     if (!schedulers.has(owner) || typeof id !== "string" || !Array.isArray(images)) return;
+    if (id.startsWith("chat:") && !chats(owner).writable(id.slice(5))) return;
     space(owner).drafts.setImages(draftKey(id, owner), images.map(i => imageBytes(i)));
   });
   handle("fileAction", (id: string, file: string, action: FileAction, line?: number) => runFileAction(sessionFiles(String(id)), file, action, line, fileActionDeps(selectedId)));
@@ -1730,11 +1825,12 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("terminalOpen", async (id: string, cols: number, rows: number) => {
     if (quitting) throw new Error("应用正在退出");
     const running = inSpace().find((s) => s.meta.id === String(id));
+    if (running) validateSessionWorkspace(running.meta.workspace, running.meta);
     let cwd = running?.cwd;
     if (!cwd) {
       const saved = space().transcripts.load(String(id));
       if (!saved) throw new Error("找不到这个会话");
-      validateWorkspace(saved.meta.workspace);
+      validateSessionWorkspace(saved.meta.workspace, saved.meta);
       cwd = saved.meta.workspace;
     }
     await commandEnvironmentReady();
@@ -1807,10 +1903,13 @@ if (primaryInstance) app.whenReady().then(async () => {
     const source = running ? running.forkSource() : space().transcripts.load(String(id));
     if (!source) throw new Error("找不到这个会话");
     if (!source.resume) throw new Error("这个会话在服务器上没有记录，不能分叉");
-    validateWorkspace(source.meta.workspace);
+    validateSessionWorkspace(source.meta.workspace, source.meta);
     const plan = forkPlan(source.items, String(messageId), kind);
     const originView = view;
-    const session = await openInteractive(source.meta.workspace, savedProfile(source), { fork: {
+    const session = await openInteractive(source.meta.workspace, savedProfile(source), { scope: {
+      surface: source.meta.surface ?? "code", conversationKey: randomUUID(), workspaceId: source.meta.workspaceId,
+      projectId: source.meta.projectId, memoryOff: source.meta.memoryOff,
+    }, fork: {
       sessionId: source.resume.sessionId, secret: source.resume.secret, serverUrl: source.resume.serverUrl,
       ...(plan.beforeMessageId ? { beforeMessageId: plan.beforeMessageId } : {}), items: plan.items,
       title: source.meta.title, sourceId: source.meta.id, kind, modelChoice: source.meta.modelChoice,
