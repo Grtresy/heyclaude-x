@@ -178,6 +178,7 @@ interface AssistantCapabilities {
   assistantSurfaceV1?: boolean;
   contextV1?: boolean;
   projectReadV1?: boolean;
+  projectBriefV1?: boolean;
 }
 export interface ClientCapabilities extends AssistantCapabilities {
   sessionMessaging?: boolean;

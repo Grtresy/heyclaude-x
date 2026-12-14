@@ -51,6 +51,7 @@ function scriptSteps(text) {
   catch { return ["（模拟）脚本不是有效的 JSON"]; }
 }
 const SCENARIOS = {
+  SCENARIO_PROJECT_OVERVIEW:["Inspect the current project with the negotiated read-only tool"],
   SCENARIO_PROJECT_READ:["Read using current temporary IDs"],
   SCENARIO_PROJECT_CHECK:["Check reference metadata"],
   SCENARIO_FORK_MATRIX:["Inspect compatibility flags in the actual SDK request"],
@@ -489,6 +490,17 @@ const server = http.createServer((req, res) => {
         events=text(["matrix","tools="+projectTools,"images="+images,"skill="+info.includes("compat-skill-marker"),
           "slash="+(prompt.includes("invoked their local skill trip-check:")&&prompt.includes("\n/trip-check SCENARIO_FORK_MATRIX ")),"text="+prompt.includes("第三站住宿"),
           "context="+prompt.includes("<desktop_reference>"),"evidence="+prompt.includes("ONLY_NEW_MATRIX")].join(" "));
+      } else if(key==="SCENARIO_PROJECT_OVERVIEW") {
+        const take=str=>{try{return JSON.parse(str);}catch{return {};}};
+        const refs=take(blocks[at].text.split("<desktop_reference>")[1]?.split("</desktop_reference>")[0]);
+        const payload=take(last.split("\n")[0]);
+        const available=b.tools.some(t=>t.name==="mcp__local__project_overview");
+        const initial=refs.overview?.items?.[0];
+        const seen=initial?initial.excerpt+" ["+initial.ref+"]":"empty";
+        if(!available)events=text("unregistered "+seen);
+        else if(!results.length)events=toolUse("mcp__local__project_overview",{view:"brief"});
+        else if(results.at(-1).is_error||!payload.items?.length)events=text("blocked "+seen);
+        else events=text(seen+" / "+payload.items[0].excerpt+" ["+payload.items[0].ref+"]");
       } else if (key === "SCENARIO_PROJECT_READ" || key==="SCENARIO_PROJECT_CHECK") {
         const prompt=blocks[at].text;
         const take=str=>{try{return JSON.parse(str);}catch{return {};}};

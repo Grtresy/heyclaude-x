@@ -30,6 +30,11 @@ test("protocol v2 real SDK, simulated model: negotiation, delegated reads, inter
       frames.push(m);
       if(m.type==="permission_request")send(s,{type:"permission_response",id:m.id,decision:"deny",message:"fixture"});
       if(m.type!=="tool_call"||hold)return;
+      if(m.name==="project_overview"){
+        const item={ref:"R60",kind:"decision",section:"next",status:"confirmed",recordedOn:"2026-12-10",excerpt:"核对图注"};
+        send(s,{type:"tool_result",id:m.id,text:JSON.stringify({view:"brief",items:[item],coverage:"complete"})});
+        return;
+      }
       const file={ref:"R33",name:"纪要.md",version:"a22233334444"};
       const rows=m.name==="project_list_sources"?[{...file,type:"md",parts:1,coverage:"ready"}]:
         [{...file,kind:"file",locator:"第 2 段",excerpt:"第三站为丙城，当日返回乙城过夜。"}];
@@ -105,6 +110,23 @@ test("protocol v2 real SDK, simulated model: negotiation, delegated reads, inter
   const bad=await legacy.turn(question());
   assert(bad.some(m=>m.type==="user_message_status"&&m.state==="cancelled"));
   assert.match(answer(await legacy.turn({type:"user_message",text:"SCENARIO_PROJECT_CHECK",id:randomUUID()})),/scope=none tools=0 leak=false items=0/);
+  const overview=():Message=>({type:"user_message",text:"SCENARIO_PROJECT_OVERVIEW",id:randomUUID(),projectReadGrant:grant,
+    contextV1:{items:[],overviewRead:true,overview:{partial:false,items:[
+      {kind:"decision",status:"confirmed",section:"stage",recordedOn:"2026-12-10",excerpt:"编辑部校对",ref:"R59"},
+    ]}}});
+  const updated=await connect({capabilities:{...capabilities,projectBriefV1:true}});
+  assert(updated.first.type==="ready"&&updated.first.capabilities?.projectBriefV1);
+  const allowed=await updated.turn(overview());
+  assert.match(answer(allowed),/编辑部校对 \[R59\] \/ 核对图注 \[R60\]/);
+  assert.deepEqual(allowed.filter(m=>m.type==="tool_call").map(m=>m.input),[{view:"brief"}]);
+  const deny=overview();
+  delete deny.contextV1!.overviewRead;
+  const blocked=await updated.turn(deny);
+  assert.match(answer(blocked),/blocked 编辑部校对/);
+  assert(!blocked.some(m=>m.type==="tool_call"));
+  const old=await connect();
+  assert.match(answer(await old.turn({...overview(),contextV1:{items:[]}})),/unregistered/);
+  assert((await old.turn(overview())).some(m=>m.type==="user_message_status"&&m.state==="cancelled"));
   const log=await readFile(path.join(stack.root,"server-events.log"),"utf8");
-  for(const sentinel of [grant,"HC_SOURCE_MARKER","过夜","第三站","纪要.md"])assert(!log.includes(sentinel));
+  for(const sentinel of [grant,"HC_SOURCE_MARKER","过夜","第三站","纪要.md","编辑部校对","核对图注"])assert(!log.includes(sentinel));
 });

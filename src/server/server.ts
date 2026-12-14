@@ -516,7 +516,8 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
     const { id, parentId } = call;
     if (pending.has(id)) return toMcpToolResult({ text: "Duplicate SDK tool id; tool was not run.", isError: true });
     if (isProjectTool(name) && (!assistant.read || !activeRead || reads.current!==activeRead || conn?.readyState!==1 ||
-        !busy || parentId!==undefined || !validReadParams(name,input))) {
+        !busy || parentId!==undefined || name==="project_overview"&&(!assistant.brief||!activeRead.overview) ||
+        !validReadParams(name,input))) {
       return toMcpToolResult({text:"Project evidence unavailable for this turn.",isError:true});
     }
     if (isSessionPeerTool(name) && (!clientCapabilities?.sessionMessaging || parentId !== undefined))
@@ -573,7 +574,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
       emit({ type: "tool_call", id, name, input, ...(parentId ? { parentId } : {}),
         ...(NATIVE_AUTO && verdict !== undefined ? { autoModeVerdict: verdict } : {}) });
     });
-    return toMcpToolResult(isProjectTool(name)?checkedReply(name,result):result);
+    return toMcpToolResult(isProjectTool(name)?checkedReply(name,result,input.view):result);
   };
 
   const schedule = z.union([
@@ -584,6 +585,9 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
   const scheduleMode = bypassAllowed ? z.enum(["auto", "acceptEdits", "ask", "bypass"]) : z.enum(["auto", "acceptEdits", "ask"]);
   const localTools: SdkMcpToolDefinition<any>[] = [
     ...(assistant.read ? [
+      ...(assistant.brief?[tool("project_overview","Read this project's brief or recent changes. Supply query only for decisions (including replacements) or explicitly approved history. Use only when overviewRead is true.",{
+        view:z.enum(["brief","decisions","history","changes"]),query:z.string().min(1).max(512).optional(),
+      },forward("project_overview"))]:[]),
       tool("project_list_sources","List authorized project sources. A listing does not establish contents. Use an opaque next cursor to continue.",{
         cursor:z.string().uuid().optional(), type:z.enum(["md","txt","pdf","docx"]).optional(),limit:z.number().int().min(1).max(20).optional(),
       },forward("project_list_sources")),
@@ -791,7 +795,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
         perTaskStopAffordance: false, // interrupt must also kill any SDK background workers
         forwardSubagentText: true, // receive every nested tool block; AgentMessages suppresses all nested text
         mcpServers: { local, ...(display ? { display } : {}) },
-        allowedTools: [...(assistant.read?PROJECT_TOOLS.map(name=>"mcp__local__"+name):[]), ...READ_ONLY_MCP_TOOLS.filter(name => (sessionMessaging || name !== "mcp__local__list_sessions") && (localUi || !isLocalUiTool(name.replace("mcp__local__", "")))), ...SERVER_TOOLS, HANDBACK_TOOL, ...(display ? [NEXT_STEP_TOOL] : [])],
+        allowedTools: [...(assistant.read?PROJECT_TOOLS.filter(name=>name!=="project_overview"||assistant.brief).map(name=>"mcp__local__"+name):[]), ...READ_ONLY_MCP_TOOLS.filter(name => (sessionMessaging || name !== "mcp__local__list_sessions") && (localUi || !isLocalUiTool(name.replace("mcp__local__", "")))), ...SERVER_TOOLS, HANDBACK_TOOL, ...(display ? [NEXT_STEP_TOOL] : [])],
         permissionMode: sdkPermissionMode(mode, NATIVE_AUTO),
         // Lets the session enter bypassPermissions now or later (set_mode); only for a client that declared the mode.
         ...(bypassAllowed ? { allowDangerouslySkipPermissions: true } : {}),
@@ -1070,7 +1074,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
         if (interrupted && busy) { held.push({ uuid, id, prompt: content }); return; }
         interrupted = false;
         reads.close();
-        if(msg.projectReadGrant && id)reads.queue(uuid,id,msg.projectReadGrant);
+        if(msg.projectReadGrant && id)reads.queue(uuid,id,msg.projectReadGrant,msg.contextV1?.overviewRead===true);
         deliver(uuid, id, content);
       }).catch(() => { void stop("The agent could not continue.", "could_not_continue"); });
     }
@@ -1227,7 +1231,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
     const replay = lastSeq === undefined ? [] : log.after(lastSeq);
     // A live CLI keeps its registered tools. Resume from its transcript before handing control to an older client.
     const next=assistantContract(capabilities,surface);
-    const downgrade = (assistant.context && !next.context) || (assistant.read && !next.read) ||
+    const downgrade = (assistant.context && !next.context) || (assistant.read && !next.read) || (assistant.brief && !next.brief) ||
       (!!assistant.surface && assistant.surface!==next.surface) || (sessionMessaging && capabilities?.sessionMessaging !== true) || (localUi && capabilities?.localUi !== true);
     if (downgrade || !replay || (lastSeq !== undefined && lastSeq > record.seq)) {
       await stop(downgrade ? "Continuing with a different client tool catalogue." : "Replay is no longer available.",

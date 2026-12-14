@@ -100,7 +100,7 @@ test("a project capability lives only between command start and revoke. Child ho
     const tool_name="mcp__local__"+name;
     assert(!LOCAL_MCP_TOOLS.includes(tool_name));
     const invoke=async(granted:boolean,child=false,extra={})=>agentGuard(true,true,true,granted)({
-      hook_event_name:"PreToolUse",tool_name,tool_input:{...(name==="project_read_source"?{ref:"R1"}:name==="project_search"?{query:"a"}:{}),...extra},
+      hook_event_name:"PreToolUse",tool_name,tool_input:{...(name==="project_read_source"?{ref:"R1"}:name==="project_search"?{query:"a"}:name==="project_overview"?{view:"brief"}:{}),...extra},
       ...(child?{agent_id:"worker"}:{})
     } as never,"id",{} as never);
     assert.deepEqual(await invoke(true),{});
@@ -125,4 +125,52 @@ test("the SDK receives bounded source data only",()=>{
     assert(reply.isError);
     assert(!reply.text.includes("secret"));
   }
+});
+
+test("project handoff requires a negotiated Chat. The brief and read grant are separate",()=>{
+  const cap={...all,projectBriefV1:true};
+  const chat=assistantContract(cap,"chat"),code=assistantContract(cap,"code");
+  assert(chat.ready.projectBriefV1&&!code.ready.projectBriefV1);
+  const item={ref:"R1",kind:"decision",section:"stage",excerpt:"校对",status:"confirmed",recordedOn:"2026-12-15"} as const;
+  const contextV1={items:[],overview:{items:[item],partial:false}};
+  const message={...m,contextV1,projectReadGrant:undefined};
+  assert(acceptsContext(chat,message,false));
+  assert(!acceptsContext(chosen,message,false)&&!acceptsContext(code,message,false));
+  assert(!acceptsContext(chat,{...message,contextV1:{...contextV1,overviewRead:true}},false));
+  assert(acceptsContext(chat,{...m,contextV1:{...contextV1,overviewRead:true}},false));
+  assert(!assistantInstructions(chosen).includes("project_overview"));
+  assert(!assistantInstructions(chat,true).includes("project_overview"));
+  assert(assistantInstructions(chat).includes("project_overview"));
+  for(const patch of [{section:"exec"},{kind:"file"},{status:"superseded"},{previous:"R2"},{kind:"assistant"},
+    {status:undefined},{recordedOn:"202x"},{limited:true},{owner:"B"},{replaces:"R2"},{ref:"R0"}]) {
+    assert(!validContext({items:[],overview:{items:[{...item,...patch}],partial:false}}));
+  }
+  assert(!validContext({...contextV1,items:[{ref:item.ref,kind:"file",excerpt:"dup"}]}));
+  assert(!validContext({...contextV1,items:[{ref:"R2",previous:item.ref,kind:"file",excerpt:"bad"}]}));
+  for(const [count,chars] of [[11,1],[8,190]]) {
+    const items=Array.from({length:count},(_,n)=>({...item,ref:"R"+(n+2),excerpt:"甲".repeat(chars)}));
+    assert(!validContext({items:[],overview:{items,partial:true}}));
+  }
+  const reads=new ProjectReads();
+  reads.queue("one",m.id,m.projectReadGrant,true);reads.started("one");
+  assert(reads.current?.overview);
+  reads.queue("two",m.id,m.projectReadGrant);reads.started("two");
+  assert(!reads.current?.overview);
+});
+
+test("overview read views reject arbitrary inputs and mismatched history, trace links or payloads",()=>{
+  for(const view of ["brief","changes"])assert(validReadParams("project_overview",{view}));
+  for(const view of ["history","decisions"])assert(validReadParams("project_overview",{view,query:"排版"}));
+  for(const input of [{},{view:"brief",query:"a"},{view:"changes",project:"P"},{view:"history"},{view:"history",query:"~/tmp"},
+    {view:"history",query:" "},{view:"decisions",query:"a",owner:"A"},{view:"test"}])assert(!validReadParams("project_overview",input));
+  const reply=(view:string,items:unknown[],expected=view)=>checkedReply("project_overview",
+    {text:JSON.stringify({view,items,coverage:"complete"})},expected);
+  const past={ref:"R10",kind:"decision",section:"decision",recordedOn:"2026-12-01",status:"superseded",excerpt:"原定方案"};
+  const current={...past,ref:"R11",status:"confirmed",replaces:"R10",excerpt:"现行方案"};
+  const history={ref:"R80",kind:"user",section:"history",asOf:"2026-11-22",excerpt:"提议"};
+  assert(!reply("decisions",[past,current]).isError);
+  assert(!reply("history",[history]).isError);
+  for(const bad of [reply("brief",[history]),reply("history",[history],"brief"),reply("changes",[past]),
+    reply("decisions",[current]),reply("history",[{...history,path:"hidden"}]),reply("changes",[{...past,status:"confirmed",debug:"x"}])])
+    assert(bad.isError);
 });

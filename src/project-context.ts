@@ -1,5 +1,5 @@
 // Optional protocol-v2 fields. These are data, not commands, grants, tool permissions or system messages.
-export const PROJECT_TOOLS=["project_list_sources","project_search","project_read_source"] as const;
+export const PROJECT_TOOLS=["project_list_sources","project_search","project_read_source","project_overview"] as const;
 export type ProjectTool=typeof PROJECT_TOOLS[number];
 export function isProjectTool(name:unknown):name is ProjectTool {
   return typeof name==="string" && PROJECT_TOOLS.some(n=>n===name);
@@ -19,7 +19,14 @@ export type EvidenceItem={
   status?:"proposal"|"confirmed"|"superseded";
   limited?:boolean;conflict?:boolean;previous?:string;
 };
+export const BRIEF_VIEWS=["brief","decisions","history","changes"] as const;
+export type BriefView=typeof BRIEF_VIEWS[number];
+export type BriefItem=EvidenceItem&{section:BriefSection|"history";recordedOn?:string;replaces?:string};
+export type ProjectOverview={items:BriefItem[];partial:boolean};
+export const MAX_OVERVIEW=3584;
 export type ProjectContext={
+  overview?:ProjectOverview;
+  overviewRead?:true;
   items:EvidenceItem[];
   coverage?:"partial"|"complete"|"unavailable";
   preferences?:DisplayPreferences;
@@ -41,14 +48,8 @@ export function validPreferences(v:unknown):v is DisplayPreferences {
   return object(v,["language","detail","format"]) && optional(v.language,["zh-CN","en","auto"]) &&
     optional(v.detail,["brief","normal","detailed"]) && optional(v.format,["plain","sections","bullets"]);
 }
-export function validContext(v:unknown):v is ProjectContext {
-  if(!object(v,["items","coverage","preferences","changed"]) || !Array.isArray(v.items) || v.items.length>6 ||
-    v.changed!==undefined && typeof v.changed!=="boolean" ||
-    !optional(v.coverage,["partial","complete","unavailable"]) ||
-    v.preferences!==undefined && !validPreferences(v.preferences)) return false;
-  const refs=new Set<string>();
-  for(const i of v.items) {
-    if(!object(i,["ref","kind","excerpt","name","locator","version","asOf","status","limited","conflict","previous"]) ||
+function evidence(i:unknown,refs:Set<string>):i is EvidenceItem {
+  if(!object(i,["ref","kind","excerpt","name","locator","version","asOf","status","limited","conflict","previous"]) ||
       !refValid(i.ref) || refs.has(i.ref) || !validString(i.excerpt,MAX_EVIDENCE) ||
       !i.kind || !optional(i.kind,["file","decision","user","assistant","external"]) ||
       i.name!==undefined && (!validString(i.name,160) || /[\\/\r\n]/.test(i.name)) ||
@@ -60,23 +61,71 @@ export function validContext(v:unknown):v is ProjectContext {
       i.conflict!==undefined && typeof i.conflict!=="boolean" ||
       !optional(i.status,["proposal","confirmed","superseded"]) || (i.status!==undefined && i.kind!=="decision") ||
       !fits(i,MAX_EVIDENCE))return false;
+  return true;
+}
+function validBriefItems(rows:unknown,view:BriefView,refs:Set<string>):rows is BriefItem[] {
+  if(!Array.isArray(rows)||rows.length>10)return false;
+  for(const row of rows) {
+    if(!row||typeof row!=="object"||Array.isArray(row))return false;
+    const {section,recordedOn,replaces,...item}=row;
+    if(!evidence(item,refs)||item.previous!==undefined||!fits(row,MAX_EVIDENCE))return false;
+    if(recordedOn!==undefined&&(typeof recordedOn!=="string"||!/^\d{4}-\d\d-\d\d$/.test(recordedOn)))return false;
+    if(view==="history") {
+      if(section!=="history"||!["user","assistant"].includes(item.kind)||!item.asOf||recordedOn!==undefined||replaces!==undefined)return false;
+    } else {
+      if(!isBriefSection(section)||item.kind==="user"||item.kind==="assistant")return false;
+      if(item.kind==="file"&&(!item.version||!item.name||!item.locator||recordedOn||item.limited))return false;
+      if(item.kind==="decision"&&(!item.status||!recordedOn)||
+         item.kind==="external"&&(!item.asOf||!recordedOn))return false;
+      if(view!=="decisions"&&(item.status==="superseded"||item.limited))return false;
+      if(replaces!==undefined&&(view!=="decisions"||!refValid(replaces)||item.kind!=="decision"||
+        item.status==="proposal"||item.ref===replaces))return false;
+    }
+    refs.add(item.ref);
+  }
+  return rows.every(row=>row.replaces===undefined||rows.some(x=>x.ref===row.replaces&&x.status==="superseded"));
+}
+
+export function validContext(v:unknown):v is ProjectContext {
+  if(!object(v,["items","coverage","preferences","changed","overview","overviewRead"]) || !Array.isArray(v.items) || v.items.length>6 ||
+    v.changed!==undefined && typeof v.changed!=="boolean" || v.overviewRead!==undefined&&v.overviewRead!==true ||
+    !optional(v.coverage,["partial","complete","unavailable"]) ||
+    v.preferences!==undefined && !validPreferences(v.preferences)) return false;
+  const refs=new Set<string>();
+  if(v.overview!==undefined&&(!object(v.overview,["items","partial"])||typeof v.overview.partial!=="boolean"||
+      !validBriefItems(v.overview.items,"brief",refs)||!fits(v.overview,MAX_OVERVIEW)))return false;
+  for(const i of v.items) {
+    if(!evidence(i,refs))return false;
     refs.add(i.ref);
   }
   return !v.items.some(i=>i.previous&&refs.has(i.previous)) && fits(v,MAX_CONTEXT);
 }
-export type ReadParams={query?:string;ref?:string;type?:"md"|"txt"|"docx"|"pdf";cursor?:string;limit?:number};
+export type ReadParams={view?:BriefView;query?:string;ref?:string;type?:"md"|"txt"|"docx"|"pdf";cursor?:string;limit?:number};
+const validQuery=(v:unknown)=>validString(v,512)&&!/^(?:[a-zA-Z]:[\\/]|\.{0,2}[\\/]|~[\\/]|file:)/i.test(v.trim());
 export function validReadParams(tool:ProjectTool,v:unknown):v is ReadParams {
+  if(tool==="project_overview") {
+    if(!object(v,["view","query"])||v.view===undefined||!optional(v.view,[...BRIEF_VIEWS]))return false;
+    if(v.view==="history"||v.view==="decisions")return validQuery(v.query);
+    return v.query===undefined;
+  }
   const read=tool==="project_read_source",search=tool==="project_search";
   if(!isProjectTool(tool)||!object(v,read?["ref","cursor"]:search?["query","cursor","limit"]:["type","cursor","limit"]) ||
     v.cursor!==undefined&&!grantValid(v.cursor)) return false;
   if(read) return refValid(v.ref);
   if(v.limit!==undefined && (typeof v.limit!=="number" || !Number.isInteger(v.limit) || v.limit<1 || v.limit>(search?10:20)))return false;
-  return search ? validString(v.query,512) && !/^(?:[a-zA-Z]:[\\/]|\.{0,2}[\\/]|~[\\/]|file:)/.test(v.query.trim()) :
+  return search ? validQuery(v.query) :
     optional(v.type,["md","txt","docx","pdf"]);
 }
 
 /** Only the bounded, structured reply from a local read can become an MCP result. */
-export function validProjectReply(tool:ProjectTool,value:unknown):boolean {
+export function validProjectReply(tool:ProjectTool,value:unknown,view?:unknown):boolean {
+  if(tool==="project_overview") {
+    return object(value,["items","coverage","changed","view"]) && value.view!==undefined &&
+      (view===undefined||value.view===view)&&optional(value.view,[...BRIEF_VIEWS]) &&
+      (value.coverage==="complete"||value.coverage==="partial")&&
+      (value.changed===undefined||value.changed===true&&value.coverage==="partial") &&
+      validBriefItems(value.items,value.view as BriefView,new Set())&&fits(value,MAX_PROJECT_RESULT);
+  }
   if(!isProjectTool(tool) || !object(value,["items","coverage","next","method","limit","changed"]) ||
       !Array.isArray(value.items) || value.items.length>(tool==="project_list_sources"?20:tool==="project_search"?10:32) ||
       value.coverage!=="complete" && value.coverage!=="partial" ||
