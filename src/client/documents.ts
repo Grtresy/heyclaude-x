@@ -12,6 +12,7 @@ import { createTextTools } from "./documents/text.js";
 import { createXmlTools } from "./documents/xml.js";
 import { createZipReader } from "./documents/zip.js";
 import { createOfficeExtractors } from "./documents/office.js";
+import { visibleWord } from "./documents/visible.js";
 import { createPdfExtractor } from "./documents/pdf.js";
 import { documentWorkerMain, type DocumentKind, type DocumentReply, type DocumentRequest, type DocumentResult } from "./documents/worker.js";
 
@@ -26,7 +27,7 @@ export type { DocumentKind, DocumentResult } from "./documents/worker.js";
 const WORKER_SOURCE = [
   "const __name = (value) => value;",
   "const __import = (url) => import(url);",
-  `(${documentWorkerMain.toString()})(${createTextTools.toString()},${createXmlTools.toString()},${createZipReader.toString()},${createOfficeExtractors.toString()},${createPdfExtractor.toString()},require,__import);`,
+  `(${documentWorkerMain.toString()})(${createTextTools.toString()},${createXmlTools.toString()},${createZipReader.toString()},${createOfficeExtractors.toString()},${createPdfExtractor.toString()},${visibleWord.toString()},require,__import);`,
 ].join("\n");
 
 const KINDS: Record<string, DocumentKind> = { ".pdf": "pdf", ".docx": "docx", ".xlsx": "xlsx", ".pptx": "pptx" };
@@ -51,6 +52,8 @@ export function documentSignature(kind: DocumentKind, head: Uint8Array): "docume
 export interface ExtractOptions {
   /** For the desktop preview: document text is escaped for the Markdown renderer, notes and errors are in Chinese. */
   preview?: boolean;
+  /** Return conservative, located blocks for the opt-in project index. */
+  indexing?: boolean;
   signal?: AbortSignal;
   /** Tighter limits (the preview shows less text; tests). */
   limits?: Partial<DocumentRequest["limits"]>;
@@ -126,7 +129,7 @@ export function extractDocument(data: Uint8Array, kind: DocumentKind, options: E
       if (settled) return;
       holding = busy = true;
       try {
-        const request: DocumentRequest = { kind, data: new Uint8Array(data), preview: !!options.preview, limits, pdf: kind === "pdf" ? locatePdf(!!options.preview) : undefined };
+        const request: DocumentRequest = { kind, data: new Uint8Array(data), preview: !!options.preview, indexing:options.indexing === true, limits, pdf: kind === "pdf" ? locatePdf(!!options.preview) : undefined };
         const before = process.memoryUsage.rss();
         worker = new Worker(WORKER_SOURCE, {
           eval: true, workerData: request, transferList: [request.data.buffer as ArrayBuffer], execArgv: [], env: {}, stdout: true, stderr: true,

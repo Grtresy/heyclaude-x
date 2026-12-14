@@ -6,6 +6,7 @@ import type { createTextTools } from "./text.js";
 import type { createXmlTools } from "./xml.js";
 import type { createZipReader } from "./zip.js";
 import type { createOfficeExtractors } from "./office.js";
+import type { visibleWord, VisibleDocument } from "./visible.js";
 import type { createPdfExtractor } from "./pdf.js";
 
 export type DocumentKind = "pdf" | "docx" | "xlsx" | "pptx";
@@ -15,6 +16,7 @@ export interface DocumentRequest {
   data: Uint8Array;
   /** For the desktop preview: Markdown-escaped text and Chinese notes. */
   preview: boolean;
+  indexing?: boolean;
   limits: { [K in keyof typeof DOCUMENT_LIMITS]: number };
   pdf?: { moduleUrl: string; workerUrl: string; cmapDir: string };
 }
@@ -25,6 +27,7 @@ export interface DocumentResult {
   count?: number;
   /** The text limit was reached; the text ends with a line that says so. */
   truncated: boolean;
+  visible?: VisibleDocument;
 }
 
 export type DocumentReply = { ok: true; result: DocumentResult } | { ok: false; error: string };
@@ -36,6 +39,7 @@ export function documentWorkerMain(
   makeZip: typeof createZipReader,
   makeOffice: typeof createOfficeExtractors,
   makePdf: typeof createPdfExtractor,
+  extractWord:typeof visibleWord,
   nodeRequire: NodeJS.Require,
   importModule: (url: string) => Promise<any>,
 ) {
@@ -54,20 +58,26 @@ export function documentWorkerMain(
   const run = async (): Promise<DocumentResult> => {
     const out = text.output();
     let count: number | undefined;
+    let visible:VisibleDocument | undefined;
     if (request.kind === "pdf") {
       if (!request.pdf) throw new Error("pdf.js location missing");
-      ({ count } = await makePdf(nodeRequire, importModule, text)(request.data, out, { ...request.pdf, maxPages: limits.pdfPages, deadline }));
+      ({ count, visible } = await makePdf(nodeRequire, importModule, text)(request.data, out, { ...request.pdf, indexing:request.indexing, maxChars:limits.maxTextChars, maxPages: limits.pdfPages, deadline }));
     } else {
       const file = Buffer.from(request.data.buffer, request.data.byteOffset, request.data.byteLength);
       const zip = makeZip(nodeRequire, text.fail).open(file, {
         entries: limits.zipEntries, entryBytes: limits.zipEntryBytes, totalBytes: limits.zipTotalBytes, ratio: limits.zipRatio, ratioFloorBytes: limits.zipRatioFloorBytes,
       });
+      if (request.indexing) {
+        if (request.kind !== "docx") throw new Error("unsupported format");
+        const result=await extractWord(zip,makeXml(),limits.maxTextChars);
+        return {text:"",count:result.count,truncated:false,visible:result};
+      }
       const office = makeOffice(makeXml(), text, {
         sheetRows: limits.sheetRows, sheetColumns: limits.sheetColumns, workbookCells: limits.workbookCells, sheets: limits.sheets, slides: limits.slides, deadline,
       });
       ({ count } = await office[request.kind](zip, out));
     }
-    return { text: out.text(), count, truncated: out.full };
+    return { text: out.text(), count, truncated: out.full, ...(visible && {visible}) };
   };
   const reply = (message: DocumentReply) => parentPort!.postMessage(message);
   run().then((result) => reply({ ok: true, result }), (error) => {

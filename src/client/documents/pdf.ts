@@ -3,6 +3,7 @@
 // no JavaScript engine here and eval is off), and nothing is fetched: the only files pdf.js can ask for are the
 // character maps shipped with it, by name.
 // Self-contained (no imports at run time): the function's source is the worker's code, see ../documents.ts.
+import type { VisibleDocument } from "./visible.js";
 import type { DocumentOutput, TextTools } from "./text.js";
 
 export interface PdfConfig {
@@ -11,13 +12,15 @@ export interface PdfConfig {
   workerUrl: string;
   cmapDir: string;
   maxPages: number;
+  indexing?:boolean;
+  maxChars?:number;
   /** Date.now() after which no further page is started. */
   deadline: number;
 }
 
 export function createPdfExtractor(nodeRequire: NodeJS.Require, importModule: (url: string) => Promise<any>, text: TextTools) {
   const { say, fail } = text;
-  return async (data: Uint8Array, out: DocumentOutput, config: PdfConfig): Promise<{ count: number }> => {
+  return async (data: Uint8Array, out: DocumentOutput, config: PdfConfig): Promise<{ count: number; visible?:VisibleDocument }> => {
     const fs = nodeRequire("node:fs/promises") as typeof import("node:fs/promises");
     const path = nodeRequire("node:path") as typeof import("node:path");
     // pdf.js looks for the optional native canvas package through this hook when it loads, and reads files through
@@ -51,6 +54,53 @@ export function createPdfExtractor(nodeRequire: NodeJS.Require, importModule: (u
     }
 
     const total = Number(pdf.numPages) || 0;
+    if (config.indexing) {
+      // The text layer includes invisible runs. Admit only simple, unoccluded text pages.
+      // Reject unknown operators (including paths, masks, images, transparency, layers or clipping).
+      const plain = new Set(["beginText","endText","dependency","setFont","moveText","setLeading",
+        "showText","nextLine","setTextMatrix","setLeadingMoveText","setCharSpacing","setWordSpacing",
+        "save","restore","setHScale","setTextRise","setTextRenderingMode","setFillRGBColor"].map(k=>pdfjs.OPS[k]));
+      const visible:VisibleDocument={count:total,blocks:[],omitted:0};
+      let budget=config.maxChars ?? 0;
+      for(let n=1;n<=Math.min(total,config.maxPages);n++){
+        if (Date.now()>config.deadline || budget<=0) break;
+        const p=await pdf.getPage(n);
+        try {
+          if (p.rotate!==0 || (await p.getAnnotations()).length) continue;
+          const {fnArray,argsArray}=await p.getOperatorList();
+          if (!fnArray.length || !fnArray.every((code:number,i:number)=>{
+            if (!plain.has(code)) return false;
+            const args=argsArray[i];
+            if (code===pdfjs.OPS.setTextRenderingMode) return args[0]===0;
+            if (code===pdfjs.OPS.setFillRGBColor) return args[0]==="#000000" || (args[0]===0 && args[1]===0 && args[2]===0);
+            if (code===pdfjs.OPS.setFont) return args[1]>=4 && args[1]<=160;
+            if (code===pdfjs.OPS.setTextMatrix) {
+              const m=typeof args[0]==="number" ? args : args[0];
+              return m[0]>0 && m[1]===0 && m[2]===0 && m[3]>0;
+            }
+            return true;
+          })) continue;
+          const content=await p.getTextContent({includeMarkedContent:true});
+          let raw="",valid=true;
+          const [l,b,r,t]=p.view;
+          for(const item of content.items) {
+            if(typeof item.str!=="string") { valid=false; break; }
+            const [a,c,d,e,x,y]=item.transform;
+            if (item.str.trim() && (!(a>=3 && e>=3 && c===0 && d===0 && item.width>0 && item.height>=3) ||
+                !(x>=l && y>=b && x+item.width<=r+0.01 && y+item.height<=t+0.01))) { valid=false; break; }
+            raw+=item.str+(item.hasEOL?"\n":"");
+          }
+          raw=raw.trim();
+          if(valid && raw && !raw.includes("\ufffd") && raw.length<=budget) {
+            visible.blocks.push({number:n,text:raw});
+            budget-=raw.length;
+          }
+        } catch { /* a failed page is omitted, never treated as fully covered */ }
+        finally { p.cleanup(); }
+      }
+      visible.omitted=total-visible.blocks.length;
+      return {count:total,visible};
+    }
     const heading = (from: number, to: number) => from === to ? `## 第 ${from} 页` : `## 第 ${from}–${to} 页`;
     // Pages without text are held back: one line for a run of them, and one sentence when no page has any.
     let emptyFrom = 0, anyText = false, page = 1, unreadable = 0;
