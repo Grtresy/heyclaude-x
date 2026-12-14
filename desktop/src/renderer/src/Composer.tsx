@@ -367,7 +367,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   return <>{viewed >= 0 && <ImageViewer images={viewable} index={viewed} onIndex={i => setViewing(viewable[i].id)} onClose={() => { setViewing(null); input.current?.focus(); }}
       onRemove={a => { const rest = viewable.filter(x => x !== a); setViewing(rest[Math.min(viewed, rest.length - 1)]?.id ?? null); setAttachments(attached.current.filter(x => x !== a)); }} />}
     {!!view.aux?.nextQueue?.length && view.meta?.localId && <NextQueue queue={view.aux.nextQueue} paused={!!view.aux.nextPaused} localId={view.meta.localId} onError={onError}
-      canInsert={busy ? canQueue : view.live && view.status === "ready"}
+      waiting={view.aux.queueAhead !== undefined || !!view.aux.retrieving} canInsert={busy ? canQueue : view.live && view.status === "ready"}
       onWithdraw={(text, images,token) => { restoreMessage(text,images,token); input.current?.focus(); }} />}
     <div className={`composer ${dragging ? "dragging" : ""}`}
     onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); if (!reconnecting) { e.dataTransfer.dropEffect = "copy"; setDragging(true); } } }}
@@ -483,8 +483,8 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
  * Issue #93: messages waiting for the next turn, as a tray on top of the composer (like Codex's queued follow-ups).
  * Each can go into the running turn now, back into the box to edit, or away.
  */
-function NextQueue({ queue, paused, localId, canInsert, onWithdraw, onError }: {
-  queue: NonNullable<SessionAux["nextQueue"]>; paused: boolean; localId: string; canInsert: boolean; onError: (e: unknown) => void;
+function NextQueue({ queue, paused, localId, waiting, canInsert, onWithdraw, onError }: {
+  queue: NonNullable<SessionAux["nextQueue"]>; paused: boolean; localId: string; waiting: boolean; canInsert: boolean; onError: (e: unknown) => void;
   onWithdraw: (text: string, images: Uint8Array[],token?:string) => void;
 }) {
   const take = (id: string, back: boolean) => void api.withdrawNext(localId, id,back).then(r => { if (r && back) onWithdraw(r.text, r.images,r.recovery); }).catch(onError);
@@ -497,7 +497,7 @@ function NextQueue({ queue, paused, localId, canInsert, onWithdraw, onError }: {
       <span className="next-queue-text" title={q.text}>{q.text.split("\n")[0] || "（图片）"}</span>
       {q.images > 0 && <span className="next-queue-images">{q.images} 张图</span>}
       <span className="next-queue-actions">
-        <button className="link" data-testid="next-insert" disabled={!canInsert} title={canInsert ? "现在插入正在进行的这一轮，Claude 在下一步读到" : "这个服务器不支持在运行中补充消息，请升级服务器"}
+        <button className="link" data-testid="next-insert" disabled={waiting || !canInsert} title={waiting ? "请先等待已提交的消息发出，或将它取消" : canInsert ? "现在插入正在进行的这一轮，Claude 在下一步读到" : "这个服务器不支持在运行中补充消息，请升级服务器"}
           onClick={() => void api.insertNext(localId, q.id).catch(onError)}>插入本轮</button>
         <button className="link muted" data-testid="next-withdraw" title="放回输入框修改" onClick={() => take(q.id, true)}>编辑</button>
         <button className="next-queue-delete" data-testid="next-delete" aria-label="删除这条排队的消息" title="删除" onClick={() => take(q.id, false)}>×</button>

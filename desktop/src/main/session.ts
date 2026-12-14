@@ -969,6 +969,11 @@ export class LiveSession {
     });
   }
 
+  private requireImageSupport(images?: UserImageBlock[]) {
+    if (images?.length && this.serverCaps.userImages !== true)
+      throw new Error("当前服务器不支持接收图片，请保留原稿，升级后再发或移除图片。");
+  }
+
   /**
    * While Claude works, a server that queues messages (issue #17) takes this one into the same input stream; Claude
    * Code reads it when it is ready. Background events still wait for an idle agent.
@@ -978,8 +983,10 @@ export class LiveSession {
     const append = this.canAppend;
     if (this.status !== "ready" && !append) throw new Error(this.status === "busy" ? "上一轮还没结束" : "还没连上服务器");
     this.keepWarmState?.active();
-    // Issue #21: images go only to a server that takes them; an older one gets the text and a note that they were not sent.
+    // Keep the old note-only fallback for legacy callers. Desktop drafts always travel whole.
     const images = options.images ?? [];
+    const checkImages = () => { if (options.desktop || options.dispatch) this.requireImageSupport(images); };
+    checkImages();
     // Text, images and background events share one WebSocket message; events are cut to their own limit (eventsForServer).
     if (images.length && this.serverCaps.userImages && Buffer.byteLength(JSON.stringify({ text, content: images })) > WEBSOCKET_MAX_PAYLOAD_BYTES - 2 * 1024 * 1024) {
       throw new Error("消息太大，发不出去：请少带几张图片或缩短文字");
@@ -1006,6 +1013,7 @@ export class LiveSession {
       }};
     const transmit=(job?:EvidenceJob,payload?:EvidencePayload,reason?:string)=>{
       this.cfg.verifyWorkspace?.();
+      checkImages();
       if(job&&!job.valid)throw new Error("资料范围已变化");
       if(this.events.length&&job){job.end();job=undefined;payload=undefined;}
       // Even an already displayed peer event travels with the next message.
@@ -1051,6 +1059,7 @@ export class LiveSession {
       this.save(true);
     };
     this.admit(append,()=>{
+      checkImages();
       if(options.desktop&&this.cfg.activeOwner?.()===false)throw new Error("连接已切换，本轮没有发送");
       this.memoryChannel.finish();
       let job:EvidenceJob|undefined;
@@ -1308,6 +1317,11 @@ export class LiveSession {
       return;
     }
     if (item.delivery !== "unconfirmed") return;
+    const checkRetry = () => {
+      if (!this.serverMessageIds) throw new Error("当前服务无法核对送达状态，请先核对服务端记录。");
+      this.requireImageSupport(this.sentMessages.get(id)?.content);
+    };
+    checkRetry();
     const append = this.canAppend;
     if (this.status !== "ready" && !append) throw new Error(this.status === "busy" ? "上一轮还没结束" : "还没连上服务器");
     const preview: UserItem = { ...item, appended: undefined, delivery: undefined };
@@ -1316,6 +1330,7 @@ export class LiveSession {
     const needsEvidence=item.memoryReceipt && item.memoryReceipt.phase!=="limited";
     if(needsEvidence&&append)throw new Error("请等待当前轮次结束后再核对送达状态");
     const again=(job?:EvidenceJob,payload?:EvidencePayload)=>{
+      checkRetry();
       this.cfg.verifyWorkspace?.();
       // At actual dispatch the stricter of the original, retry click, and intervening choices applies.
       if (!preview.memorySource || this.meta.memoryOff || !this.cfg.memoryEnabled?.()) delete item.memorySource;
@@ -1326,12 +1341,13 @@ export class LiveSession {
       this.releaseEvents();
       if (append) { if (this.interrupted) this.afterInterrupt.add(id); }
       else { this.interrupted = false; this.assistantId = null; }
-      item.delivery = this.serverMessageIds ? "sending" : "delivered";
+      item.delivery = "sending";
       this.push(item);
       if (this.transmit(payload?{...message,...payload}:message) && !append) this.setStatus("busy");
       this.save(true);
     };
     this.admit(append,()=>{
+      checkRetry();
       if(this.cfg.activeOwner?.()===false)throw new Error("连接已切换，本轮没有重发");
       if(needsEvidence){
         if (!preview.memorySource || this.meta.memoryOff || !this.cfg.memoryEnabled?.() || !this.sentMessages.has(id))
@@ -1351,8 +1367,16 @@ export class LiveSession {
     const waiting = this.items.filter((i): i is UserItem => i.kind === "user" && (i.delivery === "sending"
       || m.resumed === "transcript" && (i.delivery === "queued" || i.delivery === "still_queued")));
     if(m.resumed==="live"&&m.lastUserMessageId){
+      // A second reconnect can acknowledge the original before this queued retry gets a slot.
+      const original = this.waiting?.original;
+      if (original?.id === m.lastUserMessageId) {
+        if (this.retrieving) this.releasePreparation();
+        else this.services.runQueue?.remove(this);
+        this.waiting = undefined;
+        this.push(original);
+      }
       const known=this.userItem(m.lastUserMessageId);
-      if(known?.delivery==="unconfirmed"&&this.sentMessages.has(known.id)){this.setDelivery(known,"delivered");this.save();}
+      if(known?.delivery==="unconfirmed"&&(known===original||this.sentMessages.has(known.id))){this.setDelivery(known,"delivered");this.save();}
     }
     const received = m.resumed === "live" ? waiting.findIndex((i) => i.id === m.lastUserMessageId) : -1;
     waiting.forEach((item, index) => this.setDelivery(item, index <= received ? "delivered" : "unconfirmed"));
@@ -1495,6 +1519,7 @@ export class LiveSession {
   private nextPaused = false;
 
   queueNext(text: string, images: UserImageBlock[] = []) {
+    this.requireImageSupport(images);
     if (this.status === "closed") throw new Error("会话已关闭");
     if (this.status === "ready" && !this.nextQueue.length && !this.nextPaused) { this.sendPrompt(text, { images,desktop:true }); return; } // nothing to wait for
     if (this.nextQueue.length >= MAX_NEXT_QUEUE) throw new Error(`最多排 ${MAX_NEXT_QUEUE} 条，先撤回或等前面的发出去`);
@@ -1523,9 +1548,12 @@ export class LiveSession {
     const index = this.nextQueue.findIndex(q => q.id === id);
     if (index === -1) return;
     if (this.status === "busy" && !this.canAppend) throw new Error("这个服务器不支持在运行中补充消息，请升级服务器");
+    if (this.queueAhead !== undefined || this.waiting || this.retrieving) throw new Error("请先等待已提交的消息发出，或将它取消。");
     const [entry] = this.nextQueue.splice(index, 1);
-    if (!this.nextQueue.length) this.nextPaused = false;
-    try { this.sendPrompt(entry.text, { images: entry.images,desktop:true,allowMemory:entry.allowMemory }); }
+    try {
+      this.sendPrompt(entry.text, { images: entry.images,desktop:true,allowMemory:entry.allowMemory });
+      if (!this.nextQueue.length) this.nextPaused = false;
+    }
     catch (error) { this.nextQueue.splice(index, 0, entry); throw error; }
     finally { this.emitAux(); }
   }

@@ -41,13 +41,14 @@ async function setup(t:TestContext) {
     },{runQueue:queue});
     list.push(s);
     const socket=sockets[0],sessionId=randomUUID();
-    const open=(ws:Socket,resumed:"live"|"transcript"|false=false,busy=false)=>{
+    type Changes={capabilities?:ServerCapabilities;lastUserMessageId?:string};
+    const open=(ws:Socket,resumed:"live"|"transcript"|false=false,busy=false,changes:Changes={})=>{
       ws.emit("open");
-      ws.receive({type:"ready",model:"mock",sessionId,nativeAuto,secret:"fixture",capabilities,resumed,busy});
+      ws.receive({type:"ready",model:"mock",sessionId,nativeAuto,secret:"fixture",capabilities,resumed,busy,...changes});
       return ws;
     };
     open(socket);
-    const reconnect=(resumed:"live"|"transcript"="live")=>{s.reconnectNow();return open(sockets.at(-1)!,resumed);};
+    const reconnect=(resumed:"live"|"transcript"="live",changes?:Changes)=>{s.reconnectNow();return open(sockets.at(-1)!,resumed,false,changes);};
     const send=(text=q)=>s.sendUser(text,[],undefined,undefined,true);
     const user=()=>s.items.findLast(i=>i.kind==="user")!;
     const received=(ws=socket)=>ws.receive({type:"user_message_status",id:last(ws).id!,state:"delivered"});
@@ -413,11 +414,12 @@ test("a failed legacy send of a parked first chat cannot roll back a sealed or s
     const a=make(),b=make({userImages:supported},{keepUnsent:(text,images,uncertain)=>stash.push([text,images,uncertain])});
     a.send();
     b.socket.send=raw=>{if(JSON.parse(raw).type==="user_message")throw Error("offline");};
-    b.s.sendUser(q,[pixel],undefined,{waiting:()=>events.push("park"),commit:()=>events.push("commit"),cancelled:()=>events.push("cancel")},true);
+    const images = supported ? [pixel] : [];
+    b.s.sendUser(q,images,undefined,{waiting:()=>events.push("park"),commit:()=>events.push("commit"),cancelled:()=>events.push("cancel")},true);
     a.s.cancelQueued();
     await settle(()=>!!b.user()?.legacyUnconfirmed);
     assert.deepEqual(events,["park","commit"]);
-    assert.deepEqual(stash,[[q,[Buffer.from("test picture")],true]]);
+    assert.deepEqual(stash,[[q,supported ? [Buffer.from("test picture")] : [],true]]);
     assert.equal(b.user().delivery,"unconfirmed");
     assert(!b.s.aux().retrieving);
     assert(JSON.stringify(b.saved.at(-1)).includes("legacyUnconfirmed"));
@@ -691,4 +693,84 @@ test("explicit conversation deletion also discards a parked image without creati
   a.s.cancelQueued();
   assert(!last(b.socket));
   assert.deepEqual(draft,[]);
+});
+
+test("a rejected insertion cannot unpause the last message or deliver it after a different ticket is cancelled",async t=>{
+  const {make}=await setup(t);
+  const a=make({userMessageIds:true}),b=make({userMessageIds:true});
+  a.send();a.received();
+  a.s.queueNext("等我确认");
+  a.s.invalidateMemory(true);
+  a.done();
+  const held=a.s.aux().nextQueue![0];
+  b.send();b.received();
+  a.send("第二条");
+  assert.equal(a.s.aux().queueAhead,0);
+  assert.throws(()=>a.s.insertNext(held.id),/取消|等待|等这条/);
+  assert(a.s.aux().nextPaused);
+  assert.equal(a.s.cancelQueued()?.text,"第二条");
+  b.done();
+  assert.equal(prompts(a.socket).length,1);
+  assert(a.s.aux().nextPaused);
+  assert.deepEqual(a.s.aux().nextQueue,[held]);
+  a.s.resumeNext();
+  assert.equal(last(a.socket).text,"等我确认");
+});
+test("no image downgrade on a direct submission, the next turn, waiting for a slot or a managed first message",async t=>{
+  const {make}=await setup(t);
+  const unsupported={userMessageIds:true};
+  const old=make(unsupported);
+  assert.throws(()=>old.s.sendUser(q,[pixel],undefined,undefined,true),/图片|带图/);
+  assert.throws(()=>old.s.queueNext(q,[pixel]),/图片|带图/);
+  const stash:string[]=[],events:string[]=[];
+  const compatible={userMessageIds:true,userImages:true};
+  const a=make(compatible,{keepUnsent:(text,images)=>stash.push(text+":"+images.length)});
+  const b=make(compatible),first=make(compatible);
+  b.send();b.received();
+  a.s.sendUser("",[pixel],undefined,undefined,true);
+  first.s.sendUser(q,[pixel],undefined,{waiting:()=>events.push("park"),commit:()=>events.push("commit"),
+    cancelled:()=>events.push("cancel")},true);
+  for(const target of [a,first]){
+    target.socket.terminate();
+    target.reconnect("transcript",{capabilities:unsupported});
+  }
+  b.done();
+  if(b.socket.sent.some(m=>m.type==="close_session"))b.socket.terminate();
+  await settle(()=>events.length>=2);
+  assert.deepEqual(events,["park","cancel"]);
+  assert.deepEqual(stash,[":1"]);
+  assert(!last(a.sockets.at(-1)!)&&!last(first.sockets.at(-1)!));
+  const c=make(compatible);
+  c.send();c.received();c.s.queueNext(q,[pixel]);c.socket.terminate();
+  const ws=c.reconnect("transcript",{capabilities:unsupported});
+  assert(!last(ws));
+  assert(c.s.aux().nextPaused);
+  const entry=c.s.aux().nextQueue![0];
+  assert.throws(()=>c.s.insertNext(entry.id),/图片|带图/);
+  assert(c.s.aux().nextPaused);
+  assert.equal(c.s.withdrawNext(entry.id)?.images.length,1);
+});
+test("reconnect again while retrying: a live receipt or lost capabilities prevent a second transmission",async t=>{
+  for(const change of ["has-id","no-ids","no-images"] as const){
+    const {make}=await setup(t);
+    const caps={userMessageIds:true,userImages:true};
+    const a=make(caps),b=make(caps);
+    a.s.sendUser(q,change==="no-images"?[pixel]:[],undefined,undefined,true);
+    const id=a.user().id;
+    a.socket.terminate();
+    a.reconnect();
+    assert.equal(a.user().delivery,"unconfirmed");
+    b.send();b.received();
+    a.s.resend(id);
+    assert.equal(a.s.aux().queueAhead,0);
+    a.sockets.at(-1)!.terminate();
+    const ws=a.reconnect("live",change==="has-id"?{lastUserMessageId:id}:
+      {capabilities:change==="no-ids"?{}:{userMessageIds:true}});
+    b.done();
+    if(b.socket.sent.some(m=>m.type==="close_session"))b.socket.terminate();
+    await settle(()=>a.s.aux().queueAhead===undefined);
+    assert(!last(ws),change);
+    assert.equal(a.user().delivery,change==="has-id"?"delivered":"unconfirmed",change);
+    if(change!=="has-id")assert.throws(()=>a.s.resend(id),/送达|带图|图片/);
+  }
 });
