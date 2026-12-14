@@ -428,3 +428,61 @@ test("legacy scheduler pinning is one-time and changing destination drops retrie
   writeFileSync(file,JSON.stringify({tasks:[old]}));
   assert(open().list()[0].reviewDestination);
 });
+
+test("a delayed handshake cannot disable tomorrow's schedule or retry its prompt today",async t=>{
+  for(const mode of ["ok","failed","queued"]){
+    const dir=mkdtempSync(path.join(os.tmpdir(),"hc-day-"));
+    t.after(()=>rmSync(dir,{recursive:true,force:true}));
+    let now=1000;
+    const sent:string[]=[];
+    let finish!:(result:string)=>void,fail!:(e:Error)=>void;
+    const file=path.join(dir,"schedules.json");
+    const deps={file,now:()=>now,isRunning:()=>false,onChange(){},
+      start:async(task:ScheduledTask)=>{
+        sent.push(task.prompt);
+        if(sent.length>1)return "next";
+        return new Promise<string>((resolve,reject)=>{finish=resolve;fail=reject;});
+      }};
+    const s=new Scheduler(deps);
+    const first=s.save({...base,title:"once",schedule:{type:"once",at:2000}});
+    const next=s.preview({...first,schedule:{type:"once",at:86_402_000},prompt:"tomorrow"});
+    now=2000;
+    const run=s.tick();
+    assert.equal(s.hasStarting,true);
+    assert.throws(()=>s.save(next),/启动/);
+    assert.throws(()=>s.preview({...next,enabled:false}),/启动/);
+    assert.throws(()=>s.save(next,"agent"),/启动/);
+    if(mode==="failed")fail(Error("offline"));
+    else finish("today");
+    await run;
+    if(mode==="queued"){
+      s.report(first.id,"queued");
+      assert.throws(()=>s.save(next),/排队/);
+      s.notStarted(first.id,"exit","today");
+    }
+    s.save(next);
+    const fresh=new Scheduler(deps);
+    now=32_001;
+    await fresh.tick();
+    assert.deepEqual(sent,[first.prompt]);
+    assert.equal(fresh.list()[0].nextRunAt,86_402_000);
+    now=86_402_000;
+    await fresh.tick();
+    assert.deepEqual(sent,[first.prompt,"tomorrow"]);
+  }
+});
+
+test("a modified recurring prompt does not inherit a pending retry for the old prompt",async t=>{
+  const now={t:T("2026-11-20T08:59:00")};
+  const f=flaky(now);
+  t.after(()=>rmSync(f.dir,{recursive:true,force:true}));
+  const task=f.s.save({...base,title:"recurring",schedule:{type:"cron",expr:"0 9 * * *"}});
+  now.t+=60_000;
+  await f.s.tick();
+  assert(f.s.list()[0].retry);
+  f.s.save({...task,prompt:"new prompt"});
+  assert(!f.s.list()[0].retry);
+  now.t+=30_000;
+  await f.s.tick();
+  assert.deepEqual(f.attempts,["recurring"]);
+});

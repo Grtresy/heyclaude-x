@@ -194,6 +194,11 @@ export class Scheduler {
 
   /** Validate and normalize without persisting, so approval shows exactly what will be saved. */
   preview(draft: TaskDraft): TaskDraft & { nextRunAt?: number } {
+    // The handshake and a locally parked first prompt still own this exact schedule.
+    // Recheck on save too, even when a user or tool already previewed an edit.
+    if (draft.id && this.starting.has(draft.id)) throw new Error("这个任务正在启动，请等连接完成后再编辑");
+    if (draft.id && this.tasks.some(t=>t.id===draft.id && t.lastStatus==="queued"))
+      throw new Error("这个任务还在排队，请等待启动或先取消排队再编辑");
     const title = String(draft.title ?? "").trim();
     const prompt = String(draft.prompt ?? "").trim();
     if (!title) throw new Error("请填写标题");
@@ -227,7 +232,9 @@ export class Scheduler {
     const previous=existing&&{...existing};
     if (existing) {
       // Issue #68: a run waiting to be retried is dropped when the user pauses the task or changes when it runs.
-      if (!task.enabled || JSON.stringify(existing.schedule) !== JSON.stringify(task.schedule)) delete existing.retry;
+      if (!task.enabled || JSON.stringify(existing.schedule) !== JSON.stringify(task.schedule) ||
+          existing.prompt!==task.prompt || existing.mode!==task.mode || existing.workspace!==task.workspace ||
+          existing.awayAction!==task.awayAction || existing.destination!==task.destination) delete existing.retry;
       Object.assign(existing, task);
     } else this.tasks.push(task);
     try {this.persist();}
