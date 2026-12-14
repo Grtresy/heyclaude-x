@@ -286,3 +286,40 @@ test("a worker with a lost stop command cannot publish across revocation",async 
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sources WHERE rel='after.txt'").get()!.n,0);
   } finally {db.close();}
 });
+
+test("editing one known document cannot starve another or let a notified parser publish stale bytes",async t=>{
+  const {scope,catalog,file}=projectLab(t);
+  const note=file("typing.md","original draft");
+  let pause="slow",release!:()=>void,start!:()=>void;
+  let ready=new Promise<void>(resolve=>start=resolve);
+  const db=new ProjectIndex(scope,catalog.home,async(bytes,kind,signal)=>{
+    if(Buffer.from(bytes).toString().startsWith(pause)){
+      start();
+      await new Promise<void>(resolve=>release=resolve);
+    }
+    return parseDocument(bytes,kind,signal);
+  });
+  t.after(()=>db.close());
+  await db.scan();
+  file("stable.txt","slow evidence");
+  const scan=db.scan();
+  await ready;
+  for(let i=0;i<6;i++){
+    writeFileSync(note,"editing "+i);
+    db.invalidate("typing.md");
+  }
+  assert(!db.lookup("original").matches.length);
+  release();await scan;
+  assert.equal(db.lookup("evidence").matches.length,1);
+  pause="editing";
+  ready=new Promise<void>(resolve=>start=resolve);
+  const retry=db.scan();
+  await ready;
+  db.invalidate("typing.md"); // even a notification without a stamp change withdraws this parse
+  release();await retry;
+  assert.equal(db.lookup("editing").matches.length,0);
+  assert.equal(db.coverage().pending,1);
+  pause="nevermind";
+  await db.scan();
+  assert.equal(db.lookup("editing").matches[0].text,"editing 5");
+});

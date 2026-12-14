@@ -75,6 +75,8 @@ export class ProjectIndex {
   private lastScan?:number;
   private error?:string;
   private generation=0;
+  /** An event during parsing withdraws that version without cancelling a different source. */
+  private invalidated=new Set<string>();
   private readonly vectors:Vectors;
   constructor(readonly scope:Scope,home:string,private parse:Parse=parseDocument,private notify:()=>void=()=>{},encode?:Encode,private permit?:()=>void) {
     permit?.();
@@ -141,8 +143,6 @@ export class ProjectIndex {
     if(rel) {
       const rows=this.db.prepare("SELECT * FROM sources WHERE rel=? OR instr(rel,?)=1").all(rel,rel+"/") as unknown as Row[];
       if(!rows.length)return false;
-      this.task?.abort();
-      this.vectors.cancel();
       for(const r of rows)this.invalidateRow(r);
       return true;
     }
@@ -153,7 +153,7 @@ export class ProjectIndex {
     return true;
   }
   private invalidateRow(r:Row) {
-    this.generation++;
+    if(this.task)this.invalidated.add(r.id);
     this.transaction(()=>{
       this.db.prepare("DELETE FROM parts WHERE source=?").run(r.id);
       this.db.prepare("UPDATE sources SET state='pending',reason=NULL,count=0,version='',digest=NULL WHERE id=?").run(r.id);
@@ -235,7 +235,7 @@ export class ProjectIndex {
     signal.throwIfAborted();
     this.permit?.();
     const row=this.row(id);
-    if(!row || row.state!=="pending" || row.stamp!==entry.stamp) return;
+    if(this.invalidated.has(id) || !row || row.state!=="pending" || row.stamp!==entry.stamp) return;
     checkFile(this.scope,entry.rel,entry.stamp);
     const insert=this.db.prepare("INSERT INTO parts (source,part,locator,heading,body,fingerprint) VALUES (?,?,?,?,?,?)");
     const fields=this.db.prepare("INSERT INTO ft (rowid,words,pairs,codes,title) VALUES (?,?,?,?,?)");
@@ -250,11 +250,10 @@ export class ProjectIndex {
   }
   async scan(retry=false) {
     if (this.closed || !this.scope.enabled) throw new Error("索引已停用");
-    this.vectors.cancel();
     this.task?.abort();
+    this.invalidated.clear();
     const job=this.task=new AbortController();
     const {signal}=job;
-    this.generation++;
     this.error=undefined;
     this.notify();
     try {
@@ -269,16 +268,20 @@ export class ProjectIndex {
       for (const {id,entry} of pending) {
         await yieldLoop();
         signal.throwIfAborted();
+        if(this.invalidated.has(id))continue;
         try {
           const bytes=await readSource(this.scope,entry,signal,this.permit);
+          if(this.invalidated.has(id))continue;
           const digest=sha(bytes);
           const result=await this.parse(bytes,entry.kind,signal);
           signal.throwIfAborted();
           this.permit?.();
+          if(this.invalidated.has(id))continue;
           await this.publish(id,entry,digest,result,signal);
         } catch {
           signal.throwIfAborted();
           this.permit?.();
+          if(this.invalidated.has(id))continue;
           this.db.prepare("UPDATE sources SET state='failed',reason=? WHERE id=? AND state='pending'").run("读取中发生变化或暂时不可用",id);
         }
         this.notify();
@@ -336,9 +339,9 @@ export class ProjectIndex {
     if(generation!==this.generation)throw new Error("来源已改变");
     const read=this.db.prepare("SELECT s.*,p.part,p.locator,p.heading,p.body,p.fingerprint FROM parts p JOIN sources s ON s.id=p.source WHERE p.id=?");
     const matches:Match[]=[];
-    for(const key of rows) {
+    for(const {key,version} of rows) {
       const row=read.get(key) as unknown as Hit|undefined;
-      if(row && (!folder || row.rel.startsWith(folder+"/")) && this.current(row) && exactPassage(q,row.body,row.heading,row.rel)) {
+      if(row && row.version===version && (!folder || row.rel.startsWith(folder+"/")) && this.current(row) && exactPassage(q,row.body,row.heading,row.rel)) {
         this.confirmPart(row,row);
         matches.push({...passage(row),source:source(row)});
       }

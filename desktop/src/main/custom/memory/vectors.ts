@@ -29,14 +29,18 @@ export class Vectors {
     const {done,total}=this.db.prepare("SELECT (SELECT count(*) FROM vectors) AS done,(SELECT count(*) FROM parts) AS total").get()!;
     return {state:this.failedQuery?"failed":this.state,done:Number(done),total:Number(total)};
   }
-  settled(){return this.active;}
+  private again=false;
+  async settled(){do {await this.active;} while(this.task);}
   cancel(){
+    this.again=false;
     this.task?.abort();
     this.task=undefined;
     if(this.encode)this.state="pending";
   }
   build(){
-    if(!this.encode || this.task)return;
+    if(!this.encode)return;
+    if(this.task){this.again=true;return;}
+    this.again=false;
     this.state="pending";
     const controller=this.task=new AbortController();
     const {signal}=controller;
@@ -68,7 +72,11 @@ export class Vectors {
       signal.throwIfAborted();
       this.state=this.progress().total>maxParts?"limited":"ready";
     })().catch(()=>{if(!signal.aborted)this.state="failed";}).finally(()=>{
-      if(this.task===controller){this.task=undefined;this.notify();}
+      if(this.task===controller){
+        this.task=undefined;
+        if(this.again)this.build();
+        this.notify();
+      }
     });
   }
   async nearest(query:string,limit:number,signal?:AbortSignal,folder?:string) {
@@ -79,6 +87,7 @@ export class Vectors {
     });
     if(this.failedQuery){this.failedQuery=false;this.notify();}
     signal?.throwIfAborted();
+    this.permit?.();
     const best:{key:number;score:number}[]=[];
     // Per-project table only. Bound candidate memory and fetch full source text just for the top hits.
     const rows=folder ?
@@ -93,6 +102,8 @@ export class Vectors {
       best.splice(at<0?best.length:at,0,{key:Number(chunk),score});
       if(best.length>limit)best.pop();
     }
-    return best.map(b=>b.key);
+    // SQLite may reuse a rowid between selecting the nearest neighbors and reading them.
+    const versionAt=this.db.prepare("SELECT s.version FROM parts p JOIN sources s ON s.id=p.source WHERE p.id=?");
+    return best.map(({key})=>({key,version:versionAt.get(key)?.version}));
   }
 }

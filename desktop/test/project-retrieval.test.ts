@@ -136,3 +136,31 @@ test("reranking connects section references inside a single authorized pool and 
   assert.deepEqual((await retrieve(x,"H-01",5,options)).matches.map(m=>m.source.name),["公开/编号.txt"]);
   assert.deepEqual((await retrieve(x,"H-02",5,options)).matches,[]);
 });
+
+test("incremental scans retain an unrelated encoder job and fill the latest source only",async t=>{
+  const {scope,catalog,file}=projectLab(t);
+  const update=file("draft.md","first draft");
+  let entered!:()=>void,release!:()=>void,calls=0;
+  const ready=new Promise<void>(resolve=>entered=resolve);
+  const slow=new Promise<void>(resolve=>release=resolve);
+  const db=new ProjectIndex(scope,catalog.home,undefined,undefined,async(text,q,signal)=>{
+    if(!q && text.includes("stable")){
+      calls++;entered();await slow;
+      assert(!signal?.aborted);
+    }
+    return vector(text==="last revision"?1:0);
+  });
+  t.after(()=>db.close());
+  await db.scan();await db.encoded();
+  file("stable.txt","stable");
+  await db.scan();await ready;
+  for(const text of ["interim","last revision"]){
+    writeFileSync(update,text);
+    db.invalidate("draft.md");
+    await db.scan();
+  }
+  release();await db.encoded();
+  assert.equal(calls,1);
+  assert.equal(db.coverage().semantic?.done,2);
+  assert.deepEqual((await db.semantic("last revision")).map(r=>r.text),["last revision"]);
+});
