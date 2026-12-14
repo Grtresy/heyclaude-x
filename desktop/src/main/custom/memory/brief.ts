@@ -1,3 +1,5 @@
+import {packBrief} from "./brief-page";
+import type { OverviewPreview } from "../../../shared/knowledge";
 import { BRIEF_SECTIONS } from "../../../../../src/project-context";
 import { projectLabel } from "../../../../../src/project-label";
 import { plain, type Knowledge, type BriefRecord, type BriefScope } from "./knowledge";
@@ -45,4 +47,20 @@ export async function projectBrief(db:Store,book:Knowledge,scope:BriefScope,rece
     records.push(...other);
   }
   return {records,partial,changed:known.changed,dependencies:known.dependencies,verify:known.verify};
+}
+
+/** A local inspection never grants access. With an active connection, never fall back to a broader scope. */
+export async function previewBrief(db:Store,book:Knowledge,scope:BriefScope):Promise<OverviewPreview> {
+  const data=await projectBrief(db,book,scope);
+  let next=100_000_000;
+  const {items,refs,partial}=packBrief(data,()=>"R"+(++next));
+  const citations=refs.flatMap(r=>r.citation?[r.citation]:[]);
+  const project="local" in scope?scope.local:scope.projectId;
+  const folder="local" in scope?undefined:scope.folder?.rel;
+  await db.validate(project,[...citations,...data.dependencies],folder);
+  data.verify();
+  return {partial,rows:items.map(({kind,section,excerpt,status,conflict,asOf,name,locator},i)=>{
+    if(kind==="user"||kind==="assistant"||section==="history")throw new Error("请重新核对资料范围");
+    return {kind,section,statement:excerpt,status,conflict,asOf,name,locator,record:refs[i].record,citation:refs[i].citation};
+  })};
 }

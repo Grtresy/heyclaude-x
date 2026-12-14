@@ -48,7 +48,13 @@ export type DecisionOperation=
   | {op:"forget";id:string;excludeSource?:boolean}
   | {op:"toggle";id:string;enabled:boolean};
 export type DecisionRequest={revision:number;request:string;project:string;action:DecisionOperation};
+export type OverviewPreview={
+  partial:boolean;
+  rows:{section:BriefSection;statement:string;kind:"file"|"decision"|"external";status?:Decision["status"];
+    record?:string;name?:string;locator?:string;citation?:Citation;conflict?:boolean;asOf?:string}[];
+};
 export interface KnowledgeApi {
+  projectOverview(project:string,owner?:string):Promise<OverviewPreview>;
   memorySettings(project?:string):Promise<MemorySettings>;
   saveMemorySettings(revision:number,options:MemoryOptions,project?:string,projectPreferences?:boolean,overview?:boolean):Promise<void>;
   projectDecisions(project:string):Promise<Decisions>;

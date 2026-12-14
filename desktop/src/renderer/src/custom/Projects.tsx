@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ProjectOverview } from "./ProjectOverview";
 import { useProjectRead } from "./useProjectRead";
 import { projectModel } from "../../../shared/project-model";
 import { MemoryPreferences,PrivateHistoryList,ProjectDecisions,type DecisionDraft } from "./Knowledge";
@@ -12,7 +13,7 @@ const when=(n:number)=>new Date(n).toLocaleString("zh-CN",{month:"short",day:"nu
 const labels={ready:"已索引",partial:"部分覆盖",pending:"处理中",failed:"失败",skipped:"已跳过"};
 export const accessLabel={local:"仅本机",excerpts:"允许摘录",full:"允许按需阅读"};
 type StartProject=(project:Project,surface:Surface)=>void;
-export type LibraryPage={project?:string;citation?:Citation;tab?:"sources"|"settings"|"decisions"|"history";draft?:DecisionDraft;decision?:string};
+export type LibraryPage={project?:string;citation?:Citation;tab?:"sources"|"overview"|"settings"|"decisions"|"history";draft?:DecisionDraft;decision?:string};
 
 export function useProjects(scope:string) {
   const [memoryEnabled,setMemoryEnabled]=useState<boolean>();
@@ -164,6 +165,7 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
   const initial=library.page?.project===p.id?library.page:undefined;
   const live=useRef(false);
   useEffect(()=>{live.current=true;return ()=>{live.current=false;};},[]);
+  const [record,focusRecord]=useState(initial?.decision);
   const [tab,setTab]=useState(draft?"decisions":initial?.tab??"sources");
   const [subset,setSubset]=useState(!!p.accessFolder);
   useEffect(()=>setSubset(!!p.accessFolder),[p.id,p.accessFolder,owner?.id]);
@@ -243,6 +245,7 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
     </div>
     <nav className="library-tabs" aria-label="项目页面">
       <button aria-current={tab==="sources"} onClick={()=>{setTab("sources");setFocus(undefined);}}>资料</button>
+      <button data-testid="brief-tab" aria-current={tab==="overview"} onClick={()=>{setNotice("");setTab("overview");}}>概览</button>
       <button data-testid="decision-tab" aria-current={tab==="decisions"} onClick={()=>setTab("decisions")}>决定</button>
       <button data-testid="history-tab" aria-current={tab==="history"} onClick={()=>setTab("history")}>历史</button>
       <button aria-current={tab==="settings"} onClick={()=>setTab("settings")}>范围和权限</button>
@@ -250,7 +253,12 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
     </nav>
     {!owner && <p>添加服务器后可从项目新建会话。本机搜索无需登录。</p>}
     {(error||notice||coverage?.error) && <div role="alert" className="library-error">{error||notice||coverage?.error}</div>}
-    {tab==="history" ? <PrivateHistoryList key={p.id+":"+owner?.id} project={p.id} canReview={canRead} tick={tick}/> : tab==="decisions" ? <ProjectDecisions p={p} draft={draft} edit={edit} act={act} busy={busy} tick={tick} focus={initial?.decision}
+    {tab==="overview" ? <ProjectOverview key={JSON.stringify([p.id,owner?.id,p.access,p.accessFolder])}
+      project={p} owner={owner?.id} connection={owner?.name} tick={tick} busy={busy} act={act} editing={!!draft}
+      open={c=>{setNotice("");setTab("sources");setFocus(c);}}
+      manage={id=>{focusRecord(id);setTab("decisions");}}
+      add={()=>{edit({statement:"",section:"stage",status:"proposal"});setTab("decisions");}}/>
+    : tab==="history" ? <PrivateHistoryList key={p.id+":"+owner?.id} project={p.id} canReview={canRead} tick={tick}/> : tab==="decisions" ? <ProjectDecisions p={p} draft={draft} edit={edit} act={act} busy={busy} tick={tick} focus={record}
       view={c=>{setNotice("");setTab("sources");setFocus(c);}}/> : tab==="settings" ? <div className="project-settings">
       <h3>本地目录</h3><p className="library-path">{p.root}</p>
       <div className="library-buttons">{formats.map(k=><label key={k}><input type="checkbox" checked={p.formats.includes(k)} disabled={busy||!canRead||p.formats.length===1&&p.formats.includes(k)}
@@ -273,7 +281,7 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
         <div className="access-level">{(["local","excerpts","full"] as AccessLevel[]).map(level=><button key={level} aria-pressed={level===p.access}
           disabled={busy || (!canRead && level!=="local")} data-testid={"access-"+level}
           onClick={()=>void act(()=>api.allowProject(p.id,owner.id,level,subset))}>{accessLabel[level]}</button>)}</div>
-        <p>授权只对本次应用运行有效，最长 24 小时。摘录用于自动参考。按需阅读还允许模型搜索并分段查看获准正文，可能增加输入和推理费用。实际发送取决于服务器能力和会话开关。</p>
+        <p>授权只对本次应用运行有效，最长 24 小时。摘录可含项目背景和进展，「概览」页可关闭。按需阅读还允许搜索、读原文及补查决定和已纳入的历史，可能增加费用。</p>
         <p>限定子文件夹会跳过独立声明和对话历史。手动引用会随消息发送。选择「仅本机」立即停止后续自动读取。已发送内容可能仍在远端会话中。修改范围会重置发送授权。</p></>}
       <h3>表达偏好</h3>
       <MemoryPreferences project={p.id}/>

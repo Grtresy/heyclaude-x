@@ -1,3 +1,4 @@
+import { briefLabels } from "../../../shared/knowledge";
 import { useEffect, useRef, useState } from "react";
 import type { HistoryView,DecisionInput,DecisionView,Decisions,DecisionOperation,MemorySettings,MemoryOptions } from "../../../shared/knowledge";
 import type { Citation,Project } from "../../../shared/projects";
@@ -112,8 +113,12 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
     {replaces&&<p className="replaces">将替代　{replaces.statement}</p>}
     {expired?<p role="alert">记录已变化。请取消后重新核对依据，或保留文字作为未绑定的提议。
       <button type="button" className="link" disabled={busy} onClick={()=>edit({statement:draft.statement,
-        topic:draft.topic,asOf:draft.asOf,status:"proposal",basis:"未绑定原文，请重新核实。"})}>改为提议</button>
+        section:draft.section,topic:draft.topic,asOf:draft.asOf,status:"proposal",basis:"未绑定原文，请重新核实。"})}>改为提议</button>
     </p>:draft.basis&&<p className="replaces">{draft.basis}</p>}
+    {!external&&<label>概览用途 <select data-testid="decision-section" value={draft.section??"decision"}
+      onChange={e=>edit({...draft,section:e.target.value as DecisionInput["section"]})}>
+      {Object.entries(briefLabels).map(([k,name])=><option key={k} value={k}>{name}</option>)}
+    </select></label>}
     <label>主题 <input data-testid="decision-topic" value={draft.topic??""} placeholder="例如　第三站住宿" maxLength={64} onChange={e=>edit({...draft,topic:e.target.value})}/></label>
     <label>{external?"资料位置与核验范围":"保存到项目的内容"}
       <textarea autoFocus value={draft.statement} rows={4} data-testid="decision-text" required onChange={e=>edit({...draft,statement:e.target.value})}/>
@@ -145,7 +150,7 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
         const old=items.find(r=>r.id===d.supersedes);
         const available=ready&&!busy;
         return <article key={d.id} data-testid="decision" className={focus===d.id?"marked":""}>
-          <header><b className={d.status}>{d.kind==="external"?"外部指引":labels[d.status]}</b>
+          <header><b className={d.status}>{d.kind==="external"?"外部指引":labels[d.status]}</b>{d.section&&<b>{briefLabels[d.section]}</b>}
             {d.topic&&<strong>{d.topic}</strong>}
             {!d.enabled&&<span>已停用</span>}{d.stale&&<span>依据已变化 · 待核验</span>}{d.conflict&&<span>同主题多条确认 · 请核对</span>}</header>
           <div>{d.statement}</div>
@@ -163,7 +168,7 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
             {d.kind==="decision"&&d.enabled&&d.status==="proposal"&&<button className="link" disabled={!available||!!d.stale}
               onClick={()=>mutate({op:"confirm",id:d.id})}>确认采用</button>}
             {d.enabled&&d.status==="confirmed"&&<button className="link" disabled={!available}
-              onClick={()=>edit({status:"confirmed",topic:d.topic,statement:d.statement,supersedes:d.id})}>更正并替代</button>}
+              onClick={()=>edit({status:"confirmed",section:d.section,topic:d.topic,statement:d.statement,supersedes:d.id})}>更正并替代</button>}
             <button className="link" disabled={busy||!d.enabled&&(!ready||!!d.stale)} onClick={()=>mutate({op:"toggle",id:d.id,enabled:!d.enabled})}>{d.enabled?"停用":"启用"}</button>
             <button className="link danger" disabled={busy} onClick={()=>{deleting(d);alsoExclude(false);}}>删除…</button>
           </div>}

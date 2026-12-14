@@ -20,6 +20,7 @@ import { ReviewDesk } from "./custom/memory/review";
 import type { ReviewAction,HistoryLink } from "../shared/knowledge";
 import { ConversationEvidence } from "./custom/memory/delivery";
 import { Knowledge } from "./custom/memory/knowledge";
+import { previewBrief } from "./custom/memory/brief";
 import type { DecisionRequest, MemoryOptions } from "../shared/knowledge";
 import { Projects, type ProjectChange } from "./custom/memory/service";
 import { allowed, grantFolder, sha, sourceKind, verifyRoot } from "./custom/memory/paths";
@@ -2140,6 +2141,17 @@ if (primaryInstance) app.whenReady().then(async () => {
     checkReview(owner,project);
     return {...reviews.view(project,page),outcome};
   });
+  handle("projectOverview",async(id:string,owner?:string)=>{
+    const db=projectService(),book=knowledgeService();
+    if(owner===undefined)return previewBrief(db,book,{local:id});
+    checkOrigin(owner);
+    const auth=db.catalog.access(id,owner);
+    if(!auth)throw new Error("此连接尚未获准，或其授权已失效");
+    const value=await previewBrief(db,book,auth);
+    checkOrigin(owner);
+    db.authorize(auth);
+    return value;
+  });
   handle("projectDecisions",(id:string)=>knowledgeService().list(id));
   function invalidateProject(id:string) {
     for(const session of live)if(session.meta.projectId===id)session.invalidateMemory();
@@ -2205,7 +2217,8 @@ if (primaryInstance) app.whenReady().then(async () => {
       message:"允许「"+c.name+"」使用「"+p.name+"」的资料？",
       detail:[targets.label(c),c.apiBaseUrl,
         folder?"只包括子目录 "+folder.rel+" 及其有依据的决定。":"整个项目的获准资料及共享决定。",
-        level==="full"?"发送相关摘录，并允许模型按需分页读取获准的正文。":"仅发送相关摘录，不允许按需读取全文。",
+        "允许发送相关摘录。开启项目概览时，新 Chat 还会参考背景和进展，即使你没有提及它们。",
+        level==="full"?"模型还可分页读取原文、查概览和决定。"+(folder?"":"只有启用历史并手动纳入的对话可查。"):"不允许按需查阅。",
         "资料将到达服务器和模型提供方。关闭应用或 24 小时后失效。撤销无法收回已经发出的内容。"].filter(Boolean).join("\n"),
       buttons:["取消","允许"],defaultId:0,cancelId:0});
     if(answer.response!==1) return;

@@ -206,3 +206,25 @@ button.evidence-mark:hover { color:var(--surface); background:var(--accent); }
 .evidence-check button.caution span:last-of-type { color: var(--warn); }
 .evidence-check .more { font-size: 12px; color: var(--accent); }
 .evidence-check svg { flex-shrink: 0; }
+
+/* The first Chat handoff is a source list. Its rows can wrap in a narrow project window. */
+.project-brief { min-height:0; overflow:auto; flex:1; padding:2px 8px 8px 1px; overflow-wrap:anywhere; }
+.project-brief > header,.project-brief > header label,.brief-origin { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.project-brief > header { justify-content:space-between; font-weight:540; }
+.project-brief > p,.brief-guide p { font-size:13px; line-height:1.65; color:var(--ink-2); margin:8px 0 12px; }
+.project-brief dl,.brief-row dd,.brief-row p { margin:0; }
+.brief-row { display:grid; grid-template-columns:80px minmax(0,1fr); gap:10px; padding:14px 0; border-top:1px solid var(--line); }
+.brief-row dt { color:var(--ink-2); font-size:13px; line-height:1.8; }
+.brief-row p { line-height:1.65; white-space:pre-wrap; }
+.brief-origin { font-size:12px; color:var(--ink-2); margin-top:4px; gap:4px 12px; }
+.brief-origin .link { text-align:left; font-size:12px; line-height:1.5; min-width:0; overflow-wrap:anywhere; }
+.brief-origin .confirmed { color:light-dark(#2a6b48,#abdcc6); }
+.project-brief .brief-alert { color:var(--warn); }
+.brief-guide { background:var(--panel); padding:14px 18px; border-radius:12px; margin-top:20px; }
+.brief-guide h3 { font-size:14px; font-weight:550; margin:0; }
+.brief-guide p { margin-bottom:0; }
+@media(max-width:800px) {
+  .brief-row { grid-template-columns:minmax(0,1fr); gap:3px; }
+  .brief-row dt { color:var(--accent); }
+  .library-tabs { column-gap:13px; }
+}

@@ -51,6 +51,8 @@ function scriptSteps(text) {
   catch { return ["（模拟）脚本不是有效的 JSON"]; }
 }
 const SCENARIOS = {
+  "继续上次的工作":["Read the actual handoff"],
+  "我们接下来应该做什么":["Check the current handoff"],
   SCENARIO_PROJECT_OVERVIEW:["Inspect the current project with the negotiated read-only tool"],
   SCENARIO_PROJECT_READ:["Read using current temporary IDs"],
   SCENARIO_PROJECT_CHECK:["Check reference metadata"],
@@ -459,7 +461,7 @@ const server = http.createServer((req, res) => {
     const blocks = msgs.flatMap((m) => (typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content));
     let at = -1;
     for (let i = blocks.length - 1; i >= 0; i--) if (blocks[i].type === "text"
-      && (isSubagent ? blocks[i].text.includes(agentMarker) : /SCENARIO_/.test(blocks[i].text))) { at = i; break; }
+      && (isSubagent ? blocks[i].text.includes(agentMarker) : /SCENARIO_|^(?:继续上次的工作|我们接下来应该做什么)(?:\s|$)/.test(blocks[i].text))) { at = i; break; }
     const key = isSubagent ? permissionAgent ? "SCENARIO_PERMISSION_AGENT" : "SCENARIO_AGENT" : at >= 0 ? Object.keys(SCENARIOS).sort((a, b) => b.length - a.length).find((k) => blocks[at].text.includes(k)) : undefined;
     const results = blocks.slice(at + 1).filter((c) => c.type === "tool_result");
     // An <event> text after the scenario prompt, with no tool results after it yet: answer the event.
@@ -490,6 +492,21 @@ const server = http.createServer((req, res) => {
         events=text(["matrix","tools="+projectTools,"images="+images,"skill="+info.includes("compat-skill-marker"),
           "slash="+(prompt.includes("invoked their local skill trip-check:")&&prompt.includes("\n/trip-check SCENARIO_FORK_MATRIX ")),"text="+prompt.includes("第三站住宿"),
           "context="+prompt.includes("<desktop_reference>"),"evidence="+prompt.includes("ONLY_NEW_MATRIX")].join(" "));
+      } else if(key==="继续上次的工作"||key==="我们接下来应该做什么") {
+        // A data-driven transport check. The fixture has no access to the corpus or the expected answer.
+        const take=str=>{try{return JSON.parse(str);}catch{return {};}};
+        const refs=take(blocks[at].text.split("<desktop_reference>")[1]?.split("</desktop_reference>")[0]);
+        const read=key==="我们接下来应该做什么"&&refs.overviewRead;
+        if(read&&!results.length)events=toolUse("mcp__local__project_overview",{view:"brief"});
+        else {
+          const rows=(read?take(last.split("\n")[0]).items:refs.overview?.items)??[];
+          const output=rows.map(r=>{
+            const source=r.conflict?"有冲突":r.status==="confirmed"?"已确认":r.status==="proposal"?"提议":"原文";
+            return "- "+source+" · "+r.excerpt+" ["+r.ref+"]";
+          });
+          if(!rows.some(r=>r.section==="next"&&!r.conflict&&r.status!=="proposal"))output.push("没有下一步安排的可靠依据。");
+          events=text(output.join("\n"));
+        }
       } else if(key==="SCENARIO_PROJECT_OVERVIEW") {
         const take=str=>{try{return JSON.parse(str);}catch{return {};}};
         const refs=take(blocks[at].text.split("<desktop_reference>")[1]?.split("</desktop_reference>")[0]);

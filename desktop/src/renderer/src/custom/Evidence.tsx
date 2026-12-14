@@ -1,5 +1,6 @@
 import {useEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import type {EvidenceReceipt,LocalEvidence} from "../../../shared/projects";
+import {briefLabels} from "../../../shared/knowledge";
 import type {HistoryLink} from "../../../shared/knowledge";
 import type {LibraryPage} from "./Projects";
 import type {TurnBlock} from "../presentation";
@@ -25,7 +26,7 @@ type Properties={
 };
 const kinds={user:"用户原话",assistant:"助手历史 · 待核实",decision:"项目决定",external:"外部指引",file:"项目原文"};
 const states={confirmed:"已确认",superseded:"已被替代",proposal:"提议"};
-const label=(r:LocalEvidence)=>[r.kind==="file"?r.name||"项目原文":kinds[r.kind],r.locator,r.status&&states[r.status],
+const label=(r:LocalEvidence)=>[r.section&&r.section!=="history"&&((r.overview?"概览":"补查")+" · "+briefLabels[r.section]),r.kind==="file"?r.name||"项目原文":kinds[r.kind],r.locator,r.status&&states[r.status],
   r.conflict&&"有冲突",r.asOf,r.limited&&"部分内容",r.previous&&"已核对旧摘录"].filter(Boolean).join(" · ");
 const time=(n:number)=>new Date(n).toLocaleString("zh-CN",{year:"numeric",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 
@@ -133,7 +134,7 @@ function Receipt({receipt,answer,project,open,used,missing,statement:cleaned,val
   const caution=missing||!one||one.limited||receipt.changed||
     !(one.kind==="file"||one.kind==="decision"&&one.status==="confirmed")||
     rows.some(r=>r.conflict||r.kind==="external"||r.status==="superseded");
-  const details=receipt.coverage==="partial"||receipt.changed||receipt.calls>0||receipt.preferences;
+  const details=receipt.overview||receipt.coverage==="partial"||receipt.changed||receipt.calls>0||receipt.preferences;
   if(!rows.length&&!details&&!missing)return <span className="evidence-empty">未找到可用依据</span>;
   const draft=async()=>{
     if(!project||checking)return;
@@ -153,7 +154,8 @@ function Receipt({receipt,answer,project,open,used,missing,statement:cleaned,val
       <button className="evidence-toggle" aria-expanded={expanded} data-testid="show-evidence" onClick={()=>expand(!expanded)}>
         <Icon name={rows.length?"folder":"info"} size={14}/>
         {rows.length?"依据 "+used.length+" · 已提供 "+rows.length+" 条":receipt.preferences?"已使用表达偏好":"本轮资料"}
-        <Icon name={expanded?"down":"right"} size={13}/>
+        {!!receipt.overview?.count&&<span data-testid="brief-count">含概览 {receipt.overview.count} 条</span>}
+        <Icon name={expanded?"down":"right"}  size={13}/>
       </button>
       {!!project&&!!rows.length&&<>
         <button data-testid="adopt-answer" disabled={checking} onClick={()=>void draft()}>{checking?"正在核对…":caution?"核对并记录":"确认采用"}</button>
@@ -165,6 +167,8 @@ function Receipt({receipt,answer,project,open,used,missing,statement:cleaned,val
       {receipt.changed&&"旧依据可能已变，请重新核对。"}{receipt.coverage==="partial"&&"只提供了部分内容。"}
     </div>}
     {expanded&&<div className="evidence-list">
+      {receipt.overview&&<div>{receipt.overview.count?"项目概览 "+receipt.overview.count+" 条，共 "+receipt.overview.bytes+" 字节":"没有可引用的项目概览"}
+        {receipt.overview.partial&&" · 部分覆盖"}</div>}
       <div>{[receipt.calls?"按需查阅 "+receipt.calls+" 次，共 "+receipt.bytes+" 字节":"",
         receipt.preferences?"已提供表达偏好":"",receipt.refs.some(r=>r.catalogue)?"目录条目不计作依据":""].filter(Boolean).join(" · ")}</div>
       {order.map(r=>{
