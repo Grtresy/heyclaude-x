@@ -1,0 +1,55 @@
+{
+  "cpu": "Apple M5",
+  "memoryGiB": 32,
+  "electron": "45.3.2",
+  "coldMs": 459,
+  "indexMs": 6408,
+  "mix": {
+    "md": {
+      "files": 80,
+      "bytes": 59759,
+      "ready": 80
+    },
+    "txt": {
+      "files": 80,
+      "bytes": 39306,
+      "ready": 80
+    },
+    "docx": {
+      "files": 80,
+      "bytes": 168250,
+      "ready": 80
+    },
+    "pdf": {
+      "files": 80,
+      "bytes": 53900,
+      "ready": 80
+    }
+  },
+  "processBaselineMiB": 502,
+  "processPeakMiB": 689,
+  "databaseBytes": 5193544,
+  "typingMs": {
+    "n": 79,
+    "p50": 4,
+    "p95": 5,
+    "max": 9
+  },
+  "previewMs": {
+    "n": 20,
+    "p50": 15,
+    "p95": 16,
+    "max": 19
+  },
+  "coverage": {
+    "total": 320,
+    "complete": 320,
+    "partial": 0,
+    "skipped": 0,
+    "failed": 0,
+    "pending": 0,
+    "ignored": 0,
+    "clipped": false,
+    "scanning": false
+  }
+}

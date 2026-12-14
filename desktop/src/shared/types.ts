@@ -281,10 +281,10 @@ export interface ConversationScope {
   projectId?: string;
   memoryOff?: boolean;
 }
-export interface ChatTarget { draftId: string; connectionId: string }
+export interface ChatTarget { draftId: string; connectionId: string; projectId?:string }
 export type DraftOptions = Pick<FirstMessage,"model" | "mode" | "effort">;
 export interface ChatDraft extends ChatTarget {
-  imports: string[]; projectId?: string; options?: DraftOptions;
+  imports: string[]; options?: DraftOptions;
   files: { name: string; bytes?: number }[]; revision: string; unavailable?: boolean;
   others?: { id: string; updatedAt: number }[]; offline?: boolean;
 }
@@ -494,7 +494,7 @@ export interface TaskRecord {
   key?: string; tail?: string; previous?: boolean; unknown?: boolean;
 }
 
-export interface StartRestore { options?: DraftOptions; chat?: ChatTarget; key: string; workspace: string; text: string; images: Uint8Array[]; error: string }
+export interface StartRestore { projectId?:string; options?: DraftOptions; chat?: ChatTarget; key: string; workspace: string; text: string; images: Uint8Array[]; error: string }
 
 /** A file shown through the private preview protocol (main/file-preview.ts). */
 export interface FilePreview { kind: "image" | "pdf" | "html"; url: string; mime: string; path: string; size: number }
@@ -611,7 +611,7 @@ export interface Bridge extends ProjectApi {
   startChat(target: ChatDraft, requestId: string, first: FirstMessage, memoryOff?: boolean): Promise<void>;
   retainedWorkspaces(connectionId: string): Promise<RetainedWorkspace[]>;
   manageWorkspace(connectionId: string, id: string, action: "show" | "trash"): Promise<boolean>;
-  newSession(workspace: string, connectionId: string, first?: FirstMessage, originScope?:string): Promise<void>;
+  newSession(workspace: string, connectionId: string, first?: FirstMessage, originScope?:string, projectId?:string, memoryOff?:boolean): Promise<void>;
   spaceActivity(): Promise<SpaceActivity[]>;
   openAttention(owner: string): Promise<void>;
   archivedSessions(): Promise<Array<{ owner: string; meta: SessionMeta }>>;

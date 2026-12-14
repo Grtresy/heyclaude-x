@@ -13,8 +13,8 @@ export const folderName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() 
 /** Issue #84: a new conversation still starting, or one that did not start (not a saved session). */
 const isStart = (s: SessionMeta) => !!s.starting || s.startError !== undefined;
 
-export function Sidebar({ surface, onDismiss, sessions, connections = [], states = [], selectedConnectionId, activity = [], onSelect, selected, ready, searchRef, onStart, onSettings, onTasks, onError, prefs = DEFAULT_SIDEBAR, onPrefs, onNotice, footer, update }: {
-  surface?: "chat" | "code"; onDismiss?: () => void;
+export function Sidebar({ projectLinks, surface, onDismiss, sessions, connections = [], states = [], selectedConnectionId, activity = [], onSelect, selected, ready, searchRef, onStart, onSettings, onTasks, onError, prefs = DEFAULT_SIDEBAR, onPrefs, onNotice, footer, update }: {
+  projectLinks?: ReactNode; surface?: "chat" | "code"; onDismiss?: () => void;
   states?: RemoteState[]; selectedConnectionId?: string; activity?: SpaceActivity[]; onSelect?: (id: string) => void;
   sessions: SessionMeta[]; connections?: Connection[]; selected?: string; ready: boolean; searchRef: RefObject<HTMLInputElement | null>;
   onStart: () => void; onSettings: () => void; onTasks: () => void; onError: (e: unknown) => void;
@@ -135,6 +135,7 @@ export function Sidebar({ surface, onDismiss, sessions, connections = [], states
         onClick={() => { if (searchOpen) { setSearchOpen(false); setSearch(""); } else openSearch(); }}>
         <Icon name="search" size={19} />搜索<kbd>{shortcutLabel}K</kbd>
       </button>
+      {projectLinks}
     </div>
     <div className="sidebar-tools">
       <span className="sidebar-section-label">最近使用</span>

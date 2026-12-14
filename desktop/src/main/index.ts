@@ -13,7 +13,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { draftScope } from "../shared/types";
 import { ChatWorkspaces, managedRoots, assertExternalSource, type ChatLaunch } from "./custom/chat-workspaces";
 import { Projects, type ProjectChange } from "./custom/memory/service";
-import { allowed, sourceKind } from "./custom/memory/paths";
+import { allowed, sourceKind, verifyRoot } from "./custom/memory/paths";
 import type { AccessLevel, Citation, Format } from "../shared/projects";
 import { saveCopy } from "./custom/save-copy";
 import type { FirstMessage, ChatTarget, DraftOptions, ChatDraft, ConversationScope, FilesTarget } from "../shared/types";
@@ -304,12 +304,12 @@ function listSessions() { return selectedId ? sessionsFor(selectedId, store.getS
  * Issue #84: new conversations sent from the start page that are not sessions yet: connecting, or failed after the
  * user had moved on (their message is kept here, in memory, until they open the entry or discard it).
  */
-interface PendingStart { origin:string; chat?: ChatTarget; key: string; connectionId: string; workspace: string; first: FirstMessage; title: string; at: number; error?: string }
+interface PendingStart { projectId?:string; origin:string; chat?: ChatTarget; key: string; connectionId: string; workspace: string; first: FirstMessage; title: string; at: number; error?: string }
 const pendingStarts = new Map<string, PendingStart>();
 let startCounter = 0;
 function startPlaceholders(owner: string): SessionMeta[] {
   return [...pendingStarts.values()].filter(p => p.connectionId === owner && p.origin === draftScope(connectionById(owner))).map(p => ({
-    id: p.key, surface: p.chat ? "chat" : "code", title: p.title, workspace: p.workspace, model: p.first.model, createdAt: p.at, updatedAt: p.at, connectionId: p.connectionId,
+    id: p.key, projectId:p.projectId, surface: p.chat ? "chat" : "code", title: p.title, workspace: p.workspace, model: p.first.model, createdAt: p.at, updatedAt: p.at, connectionId: p.connectionId,
     ...(p.error === undefined ? { starting: true } : { startError: p.error }),
   }));
 }
@@ -1089,7 +1089,7 @@ function userImageBlocks(images: unknown) {
 }
 
 function startInteractive(workspace: string, connectionId: string, first?: FirstMessage,
-  managed?: { target: ChatTarget; launch: ChatLaunch }) {
+  managed?: { target: ChatTarget; launch: ChatLaunch }, codeScope?:ConversationScope) {
   return interactiveRequest(async () => {
     if (connectionId !== selectedId) throw new Error("当前服务器已切换");
     const images = first ? userImageBlocks(first.images) : [];
@@ -1099,7 +1099,13 @@ function startInteractive(workspace: string, connectionId: string, first?: First
     const origin = view;
     // Issue #84: the sidebar lists the conversation at once, titled by its first message, while it connects; the user
     // may go elsewhere meanwhile, and the message is still sent to it (or kept, when it cannot start).
-    const pending: PendingStart | undefined = first && { origin:draftScope(connectionById(connectionId)), chat: managed?.target, key: `start:${++startCounter}`, connectionId, workspace, first, at: Date.now(),
+    const sessionScope=managed?.launch.scope??codeScope;
+    if(codeScope?.projectId) {
+      const scope=projectService().catalog.get(codeScope.projectId,true);
+      verifyRoot(scope);
+      if(scope.root!==workspace) throw new Error("请从项目页重新打开 Code");
+    }
+    const pending: PendingStart | undefined = first && { projectId:sessionScope?.projectId, origin:draftScope(connectionById(connectionId)), chat: managed?.target, key: `start:${++startCounter}`, connectionId, workspace, first, at: Date.now(),
       title: first.text.replace(/\s+/g, " ").trim().slice(0, 40) || "图片" };
     if (managed && first) {
       const drafts = space(connectionId).drafts;
@@ -1111,7 +1117,7 @@ function startInteractive(workspace: string, connectionId: string, first?: First
     if (pending) { pendingStarts.set(pending.key, pending); pushSessions(); }
     const stayed = () => selectedId === connectionId && origin === view;
     let session: LiveSession;
-    try { session = await openInteractive(workspace, connectionById(connectionId), { first, scope: managed?.launch.scope }); }
+    try { session = await openInteractive(workspace, connectionById(connectionId), { first, scope: sessionScope }); }
     catch (error) {
       if (!pending || !pendingStarts.has(pending.key)) throw error;
       if (stayed()) { pendingStarts.delete(pending.key); pushSessions(); throw error; } // the start page puts the message back
@@ -1165,7 +1171,7 @@ function openPendingStart(key: string): boolean {
   pendingStarts.delete(key);
   resetView();
   const { model, effort, mode } = pending.first;
-  view.startRestore = { key, options:{ model, effort, mode }, chat: pending.chat, workspace: pending.workspace, text: pending.first.text, images: pending.first.images ?? [], error: pending.error };
+  view.startRestore = { key, projectId:pending.projectId, options:{ model, effort, mode }, chat: pending.chat, workspace: pending.workspace, text: pending.first.text, images: pending.first.images ?? [], error: pending.error };
   pushView();
   delete view.startRestore; // given once: a later view update must not put the message back again
   pushSessions();
@@ -1697,7 +1703,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("restartService", async (id: string) => { sshConnection(id); await remote.restartService(id); return remote.getState(id); });
   handle("projects",()=>projectService().catalog.list(selectedId));
   handle("pickProject",async()=>{
-    const selected=await dialog.showOpenDialog(win!,{title:"选择仅在本机索引的项目目录",properties:["openDirectory"]});
+    const selected=await dialog.showOpenDialog(win!,{title:"选择仅在本机索引的项目目录",properties:["openDirectory","createDirectory"]});
     if(selected.canceled || !selected.filePaths[0]) return;
     return projectService().pick(selected.filePaths[0]);
   });
@@ -1751,11 +1757,12 @@ if (primaryInstance) app.whenReady().then(async () => {
   function prepareChat(owner:string, projectId?:string, existingId?:string, fresh?:boolean) {
     if (!selectedId || owner !== selectedId) throw new Error("当前服务器已切换");
     connectionById(owner);
-    if(projectId!==undefined) projectService().catalog.get(projectId,true);
+    if(projectId!==undefined && !existingId) projectService().catalog.get(projectId,true);
     const skip = new Set([...pendingStarts.values()].flatMap(p => p.chat ? [p.chat.draftId] : []));
     if (existingId && skip.has(existingId)) throw new Error("请从侧栏打开未完成的消息");
     if (existingId) chats(owner).touchDraft(existingId);
     const draft = existingId ? chats(owner).info(existingId,skip) : chats(owner).prepare(projectId,skip,fresh);
+    if (draft.projectId!==projectId) throw new Error("草稿与项目不匹配，请重新打开");
     const offline = space(UNASSIGNED).drafts;
     draft.offline = !!offline.get("offline-chat") || !!offline.getImages("offline-chat").length;
     return draft;
@@ -1787,7 +1794,9 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (!first || !target?.revision) throw new Error("请先检查草稿和附件");
     return fromChat(target).launch(target.draftId, requestId, launch => {
       if (memoryOff === true) launch.scope.memoryOff = true;
-      return startInteractive(launch.workspace,target.connectionId,first,{target,launch});
+      if (target.projectId!==launch.scope.projectId) throw new Error("草稿与项目不匹配");
+      return startInteractive(launch.workspace,target.connectionId,first,{
+        target:{draftId:target.draftId,connectionId:target.connectionId,projectId:launch.scope.projectId},launch});
     },target.revision);
   });
   handle("retainedWorkspaces", (owner: string) => {
@@ -1807,9 +1816,10 @@ if (primaryInstance) app.whenReady().then(async () => {
     await registry.trash(id, refs, dir => shell.trashItem(dir));
     return true;
   });
-  handle("newSession", (workspace:string,id:string,first?:FirstMessage,originScope?:string) => {
+  handle("newSession", (workspace:string,id:string,first?:FirstMessage,originScope?:string,projectId?:string,memoryOff?:boolean) => {
     if (originScope !== undefined && draftScope(connectionById(id)) !== originScope) throw new Error("连接配置已变化，请检查后重新发送");
-    return startInteractive(workspace,id,first);
+    return startInteractive(workspace,id,first,undefined,
+      projectId || memoryOff===true ? {surface:"code",conversationKey:randomUUID(),projectId,memoryOff:memoryOff===true} : undefined);
   });
   function selectSession(id: string) {
     if (autoResume?.saved.meta.id === id) return;

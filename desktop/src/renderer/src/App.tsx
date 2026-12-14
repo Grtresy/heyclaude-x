@@ -17,6 +17,8 @@ import { SettingsDialog } from "./SettingsDialog";
 import { TasksDialog } from "./TasksDialog";
 import { Icon, QueueClock } from "./Icon";
 import { useNavigation } from "./custom/navigation";
+import { ProjectLibrary, ProjectLinks, useProjects } from "./custom/Projects";
+import type { Project } from "../../shared/projects";
 import { DraftFiles, type LoadDraft, StartScope, SurfaceSwitch, RetainedFiles, WelcomeTitle } from "./custom/Surfaces";
 import { draftScope } from "../../shared/types";
 import type { DraftOptions, ChatDraft, Surface, FirstMessage, StartRestore } from "../../shared/types";
@@ -73,6 +75,18 @@ export function App() {
   const surface: Surface = view.meta ? view.meta.surface ?? "code" : view.recoveredChat ? "chat" : view.startRestore ? view.startRestore.chat ? "chat" : "code" : homeSurface;
   const newDraft = useRef<(() => void) | null>(null);
   const scope = draftScope(selected);
+  const library=useProjects(scope);
+  const [homes,setHomes]=useState<Record<string,{projectId?:string;token?:string}>>({});
+  const home=homes[scope+":"+surface];
+  const returning=view.recoveredChat??view.startRestore;
+  const projectId=view.meta ? view.meta.projectId : returning ? returning.projectId : home?.projectId;
+  const project=library.records.find(p=>p.id===projectId);
+  const choiceKey=projectId?scope+":"+projectId:scope;
+  const setHome=(mode:Surface,id?:string,token?:string)=>setHomes(prev=>({...prev,[scope+":"+mode]:{projectId:id,token}}));
+  function openLibrary(id?:string) {
+    nav.dismiss();
+    library.open({project:id});
+  }
   const consumedRestore = useRef<string | undefined>(undefined);
   const codeChoices = useRef(new Map<string,DraftOptions>());
   const positions = useRef(new Map<string, string>());
@@ -160,7 +174,25 @@ export function App() {
     if (selected) setFolders(prev => ({ ...prev, [scope]: dir }));
   }
   // Issue #84: a new conversation that did not start reopens the start page in its own folder.
-  useEffect(() => { if (view.startRestore && !view.startRestore.chat) chooseFolder(view.startRestore.workspace); }, [view.startRestore?.key]);
+  useEffect(() => {
+    if (returning) setHome(surface,returning.projectId);
+    if (view.startRestore && !view.startRestore.chat) chooseFolder(view.startRestore.workspace);
+  }, [view.startRestore?.key,view.recoveredChat?.draftId]);
+  async function fromProject(p:Project,mode:Surface) {
+    if(!selected || startLock.current) return;
+    startLock.current=true;
+    try {
+      const token=mode==="chat" ? (await api.prepareChat(selected.id,p.id,undefined,true)).draftId : undefined;
+      positions.current.delete(scope+":"+mode);
+      setHomeSurface(mode);
+      setHome(mode,p.id,token);
+      setPane(null);
+      if(mode==="code") chooseFolder(p.root);
+      library.open(undefined);
+      await api.showStart();
+      setFocusRequest(v=>v+1);
+    } finally { startLock.current=false; }
+  }
   async function start(first: FirstMessage, chat?: ChatDraft) {
     if (!selected || startLock.current) throw new Error("请稍候再试");
     startLock.current = true;
@@ -173,7 +205,7 @@ export function App() {
       }
       const dir = defaultWorkspace ?? await api.pickWorkspace();
       if (!dir) throw new Error("请选择工作文件夹");
-      await api.newSession(dir, selected.id, first, scope);
+      await api.newSession(dir, selected.id, first, scope, projectId);
       chooseFolder(dir);
     } finally { startLock.current = false; setStarting(false); }
   }
@@ -187,7 +219,7 @@ export function App() {
   // Plugins only: "创建插件" opens the start page in the plugin folder with the guide in the composer.
   const pluginOwner = useRef<string>("");
   const consumedPlugin = useRef<number | undefined>(undefined);
-  const draftRequest = useCreatePluginRequests(dir => { pluginOwner.current = scope; setHomeSurface("code"); chooseFolder(dir); setSettingsDialog(null); setShowTasks(false); void api.showStart().catch(fail); });
+  const draftRequest = useCreatePluginRequests(dir => { pluginOwner.current = scope; setHome("code"); setHomeSurface("code"); chooseFolder(dir); setSettingsDialog(null); setShowTasks(false); void api.showStart().catch(fail); });
   function changeSurface(next: Surface) {
     if (next === surface) return;
     setHomeSurface(next);
@@ -201,11 +233,12 @@ export function App() {
     nav.dismiss();
     if (startLock.current) return;
     codeChoices.current.delete(scope);
-    if (surface === "chat" && !view.meta && newDraft.current && !startLock.current) {
+    if (!projectId && surface === "chat" && !view.meta && newDraft.current && !startLock.current) {
       newDraft.current();
       setFocusRequest(n => n + 1);
       return;
     }
+    setHome(surface);
     positions.current.delete(scope + ":" + surface);
     setHomeSurface(surface);
     if (defaultWorkspace) chooseFolder(defaultWorkspace);
@@ -228,18 +261,22 @@ export function App() {
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [defaultWorkspace, scope, view.meta?.id, view.live, view.status, view.archive, surface, nav.drawer]);
+  }, [defaultWorkspace, scope, view.meta?.id, view.live, view.status, view.archive, surface, nav.drawer, projectId]);
   useEffect(() => { nav.dismiss(); }, [view.meta?.id, view.startRestore?.key, selected?.id, settingsDialog, showTasks]);
 
   return <div data-surface={surface} className={["app", compactChat && "compact-chat", !nav.visible && "nav-closed", nav.drawer && "nav-drawer"].filter(Boolean).join(" ")} ref={appRoot} style={sidebarWidth ? { ["--sidebar-width" as string]: `${sidebarWidth}px` } : undefined}>
     {nav.drawer && <button className="nav-backdrop" aria-label="关闭侧栏" onClick={nav.closeDrawer} />}
     <SidebarResizer root={appRoot} width={sidebarWidth} onWidth={setSidebarWidth} />
-    <Sidebar surface={surface} onDismiss={nav.drawer ? nav.closeDrawer : undefined} key={"sidebar:" + selected?.id} selectedConnectionId={selected?.id} activity={activity} onSelect={selectConnection} sessions={sessions} selected={view.meta?.id} ready={!!settings} searchRef={searchRef}
+    <Sidebar projectLinks={<ProjectLinks library={library} open={openLibrary}/>} surface={surface} onDismiss={nav.drawer ? nav.closeDrawer : undefined} key={"sidebar:" + selected?.id} selectedConnectionId={selected?.id} activity={activity} onSelect={selectConnection} sessions={sessions} selected={view.meta?.id} ready={!!settings} searchRef={searchRef}
       onStart={showStart} states={remoteStates} connections={connections} onSettings={() => setSettingsDialog({})} onTasks={() => setShowTasks(true)} onError={fail}
       prefs={settings?.sidebar} onNotice={setToast} footer={<UpdateLine status={updateStatus} />} update={<UpdateButton status={updateStatus} onError={fail} />}
       onPrefs={settings ? (sidebar) => { setSettings({ ...settings, sidebar }); api.saveSettings({ sidebar }).then(setSettings).catch(fail); } : undefined} />
     <main className="main" inert={nav.drawer}>
-      <SurfaceSwitch onWaiting={() => {
+      <SurfaceSwitch project={projectId && <button data-testid="project-chip" className="project-chip" title={project?.name}
+        onClick={()=>openLibrary(project?.id)}><Icon name="folder" size={15}/><span>{project?.name??"项目不可用"}</span>
+        <small>{project && (project.enabled&&!project.unavailable
+          ? project.access==="local" ? "仅本机" : view.meta ? "仅本机 · 服务未协商" : "已授权 · 待连接"
+          : "已暂停")}</small></button>} onWaiting={() => {
         const local = sessions.find(s => s.needsInput);
         const remote = activity.find(a => a.id !== selected?.id && a.waiting);
         if (local) void api.openSession(local.id).catch(fail);
@@ -251,16 +288,19 @@ export function App() {
         onClose={id => api.disconnectSession(id, selected.id)} onRetry={() => api.retrySession(selected.id)} onError={fail} />}
       {view.meta ? <Conversation key={JSON.stringify([view.archive, view.meta.connectionId, view.meta.localId ?? view.meta.id])} view={view} serverName={visibleConnection?.name ?? view.meta.connectionName} authMode={visibleConnection?.authMode} mode={view.aux?.mode ?? settings?.mode ?? "auto"}
         onMode={setMode} onError={fail} onRestart={showStart} pane={pane} setPane={setPane} onNotice={setToast} />
-        : <StartScope newDraft={newDraft} key={JSON.stringify([surface, scope, view.startRestore?.key])}
+        : <StartScope newDraft={newDraft} projectId={projectId} key={JSON.stringify([surface, scope, projectId, home?.token, view.startRestore?.key])}
           owner={selected?.id} surface={surface} existingId={view.recoveredChat?.draftId ?? view.startRestore?.chat?.draftId} onError={fail}>
-          {(load,chat) => <Welcome key={chat?.draftId ?? scope} chat={chat} load={load} choices={codeChoices.current} scope={scope}
+          {(load,chat) => <Welcome project={project} openLibrary={openLibrary} key={chat?.draftId ?? choiceKey} chat={chat} load={load} choices={codeChoices.current} scope={choiceKey}
             consumePlugin={n => { consumedPlugin.current = n; }} surface={surface} focusRequest={focusRequest} draftRequest={pluginOwner.current === scope && consumedPlugin.current !== draftRequest?.n ? draftRequest : undefined}
           consumeRestore={key => { consumedRestore.current = key; }}
-          restore={consumedRestore.current === view.startRestore?.key || (chat && chat.draftId !== view.startRestore?.chat?.draftId) ? undefined : view.startRestore} recent={recent} onFolder={chooseFolder} model={settings?.model ?? ""} effort={settings?.effort} mode={settings?.mode ?? "auto"} aux={view.aux} onError={fail} connections={connections} selected={selected} states={remoteStates} workspace={defaultWorkspace} starting={starting}
+          restore={consumedRestore.current === view.startRestore?.key || (chat && chat.draftId !== view.startRestore?.chat?.draftId) ? undefined : view.startRestore} recent={recent} onFolder={dir=>{setHome("code");chooseFolder(dir);}} model={settings?.model ?? ""} effort={settings?.effort} mode={settings?.mode ?? "auto"} aux={view.aux} onError={fail} connections={connections} selected={selected} states={remoteStates} workspace={defaultWorkspace} starting={starting}
           needsSetup={!!settings && settingsNeedSetup(settings)} onStart={start} onSettings={() => openServerSettings(selected?.id)}
           onSelect={selectConnection} onLogin={login} onRetry={retryAuth} />}
         </StartScope>}
     </main>
+    {library.page && <ProjectLibrary key={JSON.stringify([scope,view.meta?.id,surface,projectId])} library={library} owner={selected}
+      start={(p,s)=>{void fromProject(p,s).catch(fail);}}
+      canQuote={!starting && !view.archive && (!view.meta || view.live)} currentProject={projectId}/>}
     {settingsDialog && settings && <SettingsDialog compactChat={compactChat} onSettings={setSettings} onCompactChat={enabled => {
       setCompactChat(enabled);
       storage()?.setItem(COMPACT_CHAT_KEY, String(enabled));
@@ -280,7 +320,8 @@ const pickerStatus = (state?: RemoteState) => {
   }
 };
 
-function Welcome({ surface, chat, load, choices, scope, consumeRestore, consumePlugin, connections, selected, states, workspace, recent, onFolder, starting, needsSetup, onStart, onSettings, onSelect, onLogin, onRetry, model, effort, mode, aux, focusRequest, draftRequest, restore, onError }: {
+function Welcome({ project, openLibrary, surface, chat, load, choices, scope, consumeRestore, consumePlugin, connections, selected, states, workspace, recent, onFolder, starting, needsSetup, onStart, onSettings, onSelect, onLogin, onRetry, model, effort, mode, aux, focusRequest, draftRequest, restore, onError }: {
+  project?:Project; openLibrary:(id?:string)=>void;
   load:LoadDraft; choices:Map<string,DraftOptions>; scope:string; consumeRestore:(key:string)=>void; consumePlugin:(n:number)=>void;
   chat?: ChatDraft; surface: Surface; connections: Connection[]; selected?: Connection; states: RemoteState[]; workspace?: string; recent: string[];
   /** Issue #84: a new conversation that did not start, opened from the sidebar: its message goes back in the box. */
@@ -361,10 +402,11 @@ function Welcome({ surface, chat, load, choices, scope, consumeRestore, consumeP
         environment={<div className="environment" ref={root} onKeyDown={e => { if (e.key === "Escape") setMenu(false); }}>
           {isChat ? <button className="environment-trigger" aria-expanded={menu} aria-label="对话范围"
             title="文件工具使用独立目录。Shell 命令可能访问其他目录，请检查审批。"
-            onClick={() => { setMenu(!menu); setServers(false); }}>无项目 <Icon name="down" size={14} /></button>
+            onClick={() => { setMenu(!menu); setServers(false); }}>{project?.name??"无项目"} <Icon name="down" size={14} /></button>
             : <button className="environment-trigger" aria-expanded={menu} aria-label="工作文件夹" title={workspace}
             onClick={() => { setMenu(!menu); setServers(false); }}><Icon name="folder" size={15} />{workspace ? folderName(workspace) : "选择文件夹"}</button>}
           {menu && <div className="environment-menu" role="dialog" aria-label="选择环境">
+            <button onClick={()=>{setMenu(false);openLibrary(project?.id);}}><Icon name="folder" size={16}/>{project?"查看项目资料和权限":"从项目开始…"}</button>
             {isChat ? <>
               <p className="scope-info">独立目录 · 文件工具仅操作此对话的文件。Shell 命令可能访问其他目录。</p>
               {chat?.offline && <button onClick={() => { setMenu(false); void api.importOffline(chat).then(value =>

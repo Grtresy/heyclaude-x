@@ -5,6 +5,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import "katex/dist/katex.min.css";
 import "./styles.css";
 import "./custom/desktop.css";
+import "./custom/projects.css";
 
 // Issue #72 D: going back to the start page also stops the next launch from reopening the conversation that failed.
 createRoot(document.getElementById("root")!).render(

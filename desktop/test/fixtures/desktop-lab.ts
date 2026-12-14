@@ -72,8 +72,17 @@ export async function desktopLab() {
       await page.evaluate(async p => window.heyclaude.saveSettings({ connections: [{...p, testLoopback:true, kind:"direct", authMode:"api-key", apiKey:"mock-api-key", token:"lab"}], selectedConnectionId:p.id }),profile);
       return page;
     },
-    async shot(name:string) {
-      if (shots) { mkdirSync(shots, { recursive:true }); await page.screenshot({ scale:"css", path:path.join(shots,name + ".png") }); }
+    async shot(name:string,native=false) {
+      if(!shots) return;
+      mkdirSync(shots,{recursive:true});
+      const file=path.join(shots,name+".png");
+      if(native) {
+        const png=await app.evaluate(async({BrowserWindow})=>{
+          const image=await BrowserWindow.getAllWindows()[0].webContents.capturePage();
+          return image.toPNG().toString("base64");
+        });
+        writeFileSync(file,Buffer.from(png,"base64"));
+      } else await page.screenshot({scale:"css",path:file});
     },
     async close() {
       await app?.close().catch(() => {});

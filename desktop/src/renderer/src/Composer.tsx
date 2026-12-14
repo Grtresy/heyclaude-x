@@ -92,6 +92,17 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
   const restoreDraft = (text: string) => setDraft([text, latestDraft.current].filter(Boolean).join("\n"));
+  useEffect(()=>{
+    const quote=(event:Event)=>{
+      const message=(event as CustomEvent<string>).detail;
+      if(!input.current || input.current.disabled || typeof message!=="string") return;
+      setDraft([latestDraft.current,message].filter(Boolean).join("\n")+"\n");
+      event.preventDefault();
+      requestAnimationFrame(()=>input.current?.focus());
+    };
+    window.addEventListener("heyclaude:quote",quote);
+    return ()=>window.removeEventListener("heyclaude:quote",quote);
+  },[]);
   const insertedFiles = useRef<{before:string;after:string;names:string[];start:number;end:number} | undefined>(undefined);
   useImperativeHandle(ref, () => ({ setDraft, restoreDraft, focus: () => input.current?.focus(),
     forgetImported: name => {

@@ -6,7 +6,7 @@ import type { ChatDraft, RetainedWorkspace, Surface } from "../../../shared/type
 
 const api = window.heyclaude;
 
-export function SurfaceSwitch({ surface, onChange, nav, waiting, onWaiting }: { surface: Surface; nav: ReturnType<typeof useNavigation>; waiting: number; onWaiting: () => void; onChange: (surface: Surface) => void }) {
+export function SurfaceSwitch({ project, surface, onChange, nav, waiting, onWaiting }: { project?: ReactNode; surface: Surface; nav: ReturnType<typeof useNavigation>; waiting: number; onWaiting: () => void; onChange: (surface: Surface) => void }) {
   return <nav className="surface-bar" aria-label="工作模式">
     <button className="icon-button nav-toggle" ref={nav.button} onClick={nav.toggle} aria-expanded={nav.visible}
       aria-label={nav.visible ? "收起侧栏" : "打开侧栏"} data-testid="toggle-sidebar"><Icon name="panel" /></button>
@@ -14,6 +14,7 @@ export function SurfaceSwitch({ surface, onChange, nav, waiting, onWaiting }: { 
       {(["chat", "code"] as const).map(mode => <button key={mode} data-testid={"surface-" + mode}
         aria-pressed={surface === mode} onClick={() => onChange(mode)}><Icon name={mode} size={16} />{mode === "chat" ? "Chat" : "Code"}</button>)}
     </div>
+    {project}
     {waiting > 0 && <button className="pending-link" onClick={onWaiting}>{waiting} 待确认</button>}
   </nav>;
 }
