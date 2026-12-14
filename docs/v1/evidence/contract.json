@@ -1,0 +1,19 @@
+{
+  "mode": "scripted, no model",
+  "sourcesVisible": 32,
+  "listPages": 2,
+  "search": "过夜",
+  "read": "F2",
+  "pages": 2,
+  "followUp": "住宿",
+  "denied": [
+    "rawPath",
+    "otherTurn",
+    "otherProject",
+    "otherConnection",
+    "background",
+    "wrongCursor",
+    "oldVersion",
+    "revoked"
+  ]
+}

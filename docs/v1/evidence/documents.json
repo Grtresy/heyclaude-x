@@ -1,0 +1,38 @@
+{
+  "exposure": {
+    "xlsx": [
+      "HiddenRow",
+      "HiddenSheet",
+      "HiddenColumn"
+    ],
+    "pptx": [
+      "SpeakerNotes",
+      "HiddenSlide"
+    ],
+    "docx": [
+      "HiddenRun"
+    ]
+  },
+  "burst": {
+    "sent": 24,
+    "refused": 8
+  },
+  "index": {
+    "counts": {
+      "md": 120,
+      "docx": 100,
+      "pdf": 40,
+      "xlsx": 40
+    },
+    "bytes": 564851,
+    "elapsedMs": 7881,
+    "byKindMs": {
+      "md": 60,
+      "docx": 2652,
+      "pdf": 4115,
+      "xlsx": 1054
+    },
+    "sampledPeakMiB": 122,
+    "update100KiBms": 21
+  }
+}

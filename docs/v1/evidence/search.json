@@ -1,0 +1,1037 @@
+{
+  "caseSha256": "768743a43f275d9a76e6a8d3025b5ac3213d6874743ab678b0dae9a66ece651e",
+  "node": "24.24.0",
+  "icu": "78.3",
+  "models": {
+    "bge-small-zh-v1.5": {
+      "revision": "75c43b069aac4d136ba6bc1122f995fedcfd2781",
+      "dimension": 512,
+      "filesBytes": 24449967,
+      "loadMs": 48.06,
+      "docsMs": 45,
+      "search10kP95ms": 3.86,
+      "followups": [
+        {
+          "query": "第三站晚上住哪？",
+          "removed": "第三站晚上",
+          "retry": "住哪？",
+          "top5": [
+            "F3",
+            "F28",
+            "F1",
+            "F13",
+            "F2"
+          ]
+        },
+        {
+          "query": "第三站的过夜安排及后来变动提议",
+          "removed": "第三站",
+          "retry": "的过夜安排及后来变动提议",
+          "top5": [
+            "F2",
+            "F1",
+            "F18",
+            "F4",
+            "F11"
+          ]
+        }
+      ]
+    },
+    "multilingual-e5-small": {
+      "revision": "761b726dd34fb83930e26aab4e9ac3899aa1fa78",
+      "dimension": 384,
+      "filesBytes": 135390915,
+      "loadMs": 506.61,
+      "docsMs": 103.52,
+      "search10kP95ms": 4.34,
+      "followups": [
+        {
+          "query": "第三站晚上住哪？",
+          "removed": "第三站晚上",
+          "retry": "住哪？",
+          "top5": [
+            "F3",
+            "F23",
+            "F28",
+            "F1",
+            "F16"
+          ]
+        },
+        {
+          "query": "第三站的过夜安排及后来变动提议",
+          "removed": "第三站",
+          "retry": "的过夜安排及后来变动提议",
+          "top5": [
+            "F4",
+            "F1",
+            "F2",
+            "F8",
+            "F21"
+          ]
+        }
+      ]
+    }
+  },
+  "metrics": {
+    "pairs": {
+      "key": {
+        "n": 4,
+        "allAt5": 2,
+        "failures": [
+          1,
+          2
+        ]
+      },
+      "phrase": {
+        "n": 8,
+        "allAt5": 1,
+        "failures": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          12
+        ]
+      },
+      "cross": {
+        "n": 4,
+        "allAt5": 0,
+        "failures": [
+          13,
+          14,
+          15,
+          16
+        ]
+      },
+      "multi": {
+        "n": 4,
+        "allAt5": 1,
+        "failures": [
+          17,
+          18,
+          19
+        ]
+      }
+    },
+    "lexical": {
+      "key": {
+        "n": 4,
+        "allAt5": 4,
+        "failures": []
+      },
+      "phrase": {
+        "n": 8,
+        "allAt5": 1,
+        "failures": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          12
+        ]
+      },
+      "cross": {
+        "n": 4,
+        "allAt5": 0,
+        "failures": [
+          13,
+          14,
+          15,
+          16
+        ]
+      },
+      "multi": {
+        "n": 4,
+        "allAt5": 1,
+        "failures": [
+          17,
+          18,
+          19
+        ]
+      }
+    },
+    "bge-small-zh-v1.5": {
+      "key": {
+        "n": 4,
+        "allAt5": 4,
+        "failures": []
+      },
+      "phrase": {
+        "n": 8,
+        "allAt5": 7,
+        "failures": [
+          5
+        ]
+      },
+      "cross": {
+        "n": 4,
+        "allAt5": 2,
+        "failures": [
+          14,
+          16
+        ]
+      },
+      "multi": {
+        "n": 4,
+        "allAt5": 3,
+        "failures": [
+          17
+        ]
+      }
+    },
+    "hybrid-bge-small-zh-v1.5": {
+      "key": {
+        "n": 4,
+        "allAt5": 4,
+        "failures": []
+      },
+      "phrase": {
+        "n": 8,
+        "allAt5": 7,
+        "failures": [
+          5
+        ]
+      },
+      "cross": {
+        "n": 4,
+        "allAt5": 2,
+        "failures": [
+          14,
+          16
+        ]
+      },
+      "multi": {
+        "n": 4,
+        "allAt5": 3,
+        "failures": [
+          17
+        ]
+      }
+    },
+    "multilingual-e5-small": {
+      "key": {
+        "n": 4,
+        "allAt5": 4,
+        "failures": []
+      },
+      "phrase": {
+        "n": 8,
+        "allAt5": 7,
+        "failures": [
+          5
+        ]
+      },
+      "cross": {
+        "n": 4,
+        "allAt5": 4,
+        "failures": []
+      },
+      "multi": {
+        "n": 4,
+        "allAt5": 2,
+        "failures": [
+          17,
+          19
+        ]
+      }
+    },
+    "hybrid-multilingual-e5-small": {
+      "key": {
+        "n": 4,
+        "allAt5": 4,
+        "failures": []
+      },
+      "phrase": {
+        "n": 8,
+        "allAt5": 7,
+        "failures": [
+          5
+        ]
+      },
+      "cross": {
+        "n": 4,
+        "allAt5": 4,
+        "failures": []
+      },
+      "multi": {
+        "n": 4,
+        "allAt5": 2,
+        "failures": [
+          17,
+          19
+        ]
+      }
+    }
+  },
+  "runtime": {
+    "onnxruntime": "1.32.0",
+    "tokenizers": "0.23.3",
+    "numpy": "2.5.5"
+  },
+  "topFive": [
+    [
+      "H-01",
+      {
+        "pairs": [],
+        "lexical": [
+          "F5"
+        ],
+        "bge-small-zh-v1.5": [
+          "F32",
+          "F5",
+          "F6",
+          "F14",
+          "F11"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F5"
+        ],
+        "multilingual-e5-small": [
+          "F6",
+          "F5",
+          "F32",
+          "F14",
+          "F28"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F5"
+        ]
+      }
+    ],
+    [
+      "H-010",
+      {
+        "pairs": [],
+        "lexical": [
+          "F6"
+        ],
+        "bge-small-zh-v1.5": [
+          "F6",
+          "F14",
+          "F5",
+          "F32",
+          "F11"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F6"
+        ],
+        "multilingual-e5-small": [
+          "F6",
+          "F5",
+          "F32",
+          "F14",
+          "F11"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F6"
+        ]
+      }
+    ],
+    [
+      "D-12 负责人",
+      {
+        "pairs": [
+          "F14"
+        ],
+        "lexical": [
+          "F14"
+        ],
+        "bge-small-zh-v1.5": [
+          "F14",
+          "F5",
+          "F32",
+          "F6",
+          "F11"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F14"
+        ],
+        "multilingual-e5-small": [
+          "F14",
+          "F5",
+          "F30",
+          "F31",
+          "F32"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F14"
+        ]
+      }
+    ],
+    [
+      "E-07 要求",
+      {
+        "pairs": [
+          "F11"
+        ],
+        "lexical": [
+          "F11"
+        ],
+        "bge-small-zh-v1.5": [
+          "F11",
+          "F5",
+          "F14",
+          "F6",
+          "F32"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F11"
+        ],
+        "multilingual-e5-small": [
+          "F11",
+          "F12",
+          "F19",
+          "F6",
+          "F5"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F11"
+        ]
+      }
+    ],
+    [
+      "第三站晚上住哪？",
+      {
+        "pairs": [
+          "F21",
+          "F24",
+          "F25",
+          "F26",
+          "F27"
+        ],
+        "lexical": [
+          "F21",
+          "F24",
+          "F25",
+          "F26",
+          "F27"
+        ],
+        "bge-small-zh-v1.5": [
+          "F24",
+          "F21",
+          "F27",
+          "F25",
+          "F26"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F21",
+          "F24",
+          "F25",
+          "F27",
+          "F26"
+        ],
+        "multilingual-e5-small": [
+          "F27",
+          "F21",
+          "F26",
+          "F24",
+          "F25"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F21",
+          "F27",
+          "F24",
+          "F26",
+          "F25"
+        ]
+      }
+    ],
+    [
+      "遇到下雨怎么调整活动？",
+      {
+        "pairs": [],
+        "lexical": [],
+        "bge-small-zh-v1.5": [
+          "F16",
+          "F31",
+          "F18",
+          "F19",
+          "F32"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F16",
+          "F31",
+          "F18",
+          "F19",
+          "F32"
+        ],
+        "multilingual-e5-small": [
+          "F16",
+          "F19",
+          "F8",
+          "F21",
+          "F24"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F16",
+          "F19",
+          "F8",
+          "F21",
+          "F24"
+        ]
+      }
+    ],
+    [
+      "访谈对象能否在对外报道中实名出现？",
+      {
+        "pairs": [],
+        "lexical": [],
+        "bge-small-zh-v1.5": [
+          "F30",
+          "F9",
+          "F15",
+          "F11",
+          "F31"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F30",
+          "F9",
+          "F15",
+          "F11",
+          "F31"
+        ],
+        "multilingual-e5-small": [
+          "F30",
+          "F9",
+          "F15",
+          "F13",
+          "F31"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F30",
+          "F9",
+          "F15",
+          "F13",
+          "F31"
+        ]
+      }
+    ],
+    [
+      "飞机停飞以后怎么走？",
+      {
+        "pairs": [],
+        "lexical": [],
+        "bge-small-zh-v1.5": [
+          "F8",
+          "F20",
+          "F18",
+          "F16",
+          "F13"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F8",
+          "F20",
+          "F18",
+          "F16",
+          "F13"
+        ],
+        "multilingual-e5-small": [
+          "F8",
+          "F20",
+          "F19",
+          "F5",
+          "F7"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F8",
+          "F20",
+          "F19",
+          "F5",
+          "F7"
+        ]
+      }
+    ],
+    [
+      "借来的器材何时要还？",
+      {
+        "pairs": [],
+        "lexical": [],
+        "bge-small-zh-v1.5": [
+          "F20",
+          "F11",
+          "F4",
+          "F9",
+          "F13"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F20",
+          "F11",
+          "F4",
+          "F9",
+          "F13"
+        ],
+        "multilingual-e5-small": [
+          "F20",
+          "F19",
+          "F8",
+          "F11",
+          "F5"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F20",
+          "F19",
+          "F8",
+          "F11",
+          "F5"
+        ]
+      }
+    ],
+    [
+      "国外看病的费用靠什么保障？",
+      {
+        "pairs": [],
+        "lexical": [],
+        "bge-small-zh-v1.5": [
+          "F7",
+          "F10",
+          "F17",
+          "F13",
+          "F5"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F7",
+          "F10",
+          "F17",
+          "F13",
+          "F5"
+        ],
+        "multilingual-e5-small": [
+          "F7",
+          "F8",
+          "F10",
+          "F5",
+          "F20"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F7",
+          "F8",
+          "F10",
+          "F5",
+          "F20"
+        ]
+      }
+    ],
+    [
+      "学术交流有翻译吗？",
+      {
+        "pairs": [
+          "F17"
+        ],
+        "lexical": [
+          "F17"
+        ],
+        "bge-small-zh-v1.5": [
+          "F17",
+          "F15",
+          "F31",
+          "F11",
+          "F29"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F17",
+          "F15",
+          "F31",
+          "F11",
+          "F29"
+        ],
+        "multilingual-e5-small": [
+          "F17",
+          "F31",
+          "F13",
+          "F9",
+          "F30"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F17",
+          "F31",
+          "F13",
+          "F9",
+          "F30"
+        ]
+      }
+    ],
+    [
+      "交通开支如何拿回钱？",
+      {
+        "pairs": [],
+        "lexical": [],
+        "bge-small-zh-v1.5": [
+          "F10",
+          "F8",
+          "F20",
+          "F7",
+          "F11"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F10",
+          "F8",
+          "F20",
+          "F7",
+          "F11"
+        ],
+        "multilingual-e5-small": [
+          "F10",
+          "F8",
+          "F20",
+          "F7",
+          "F5"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F10",
+          "F8",
+          "F20",
+          "F7",
+          "F5"
+        ]
+      }
+    ],
+    [
+      "Why was the visit called off?",
+      {
+        "pairs": [],
+        "lexical": [],
+        "bge-small-zh-v1.5": [
+          "F28",
+          "F13",
+          "F1",
+          "F11",
+          "F32"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F28",
+          "F13",
+          "F1",
+          "F11",
+          "F32"
+        ],
+        "multilingual-e5-small": [
+          "F13",
+          "F11",
+          "F7",
+          "F27",
+          "F3"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F13",
+          "F11",
+          "F7",
+          "F27",
+          "F3"
+        ]
+      }
+    ],
+    [
+      "What adapter should I pack?",
+      {
+        "pairs": [],
+        "lexical": [],
+        "bge-small-zh-v1.5": [
+          "F6",
+          "F11",
+          "F5",
+          "F14",
+          "F15"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F6",
+          "F11",
+          "F5",
+          "F14",
+          "F15"
+        ],
+        "multilingual-e5-small": [
+          "F12",
+          "F19",
+          "F20",
+          "F7",
+          "F10"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F12",
+          "F19",
+          "F20",
+          "F7",
+          "F10"
+        ]
+      }
+    ],
+    [
+      "When is the CV due?",
+      {
+        "pairs": [],
+        "lexical": [],
+        "bge-small-zh-v1.5": [
+          "F6",
+          "F15",
+          "F17",
+          "F32",
+          "F1"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F6",
+          "F15",
+          "F17",
+          "F32",
+          "F1"
+        ],
+        "multilingual-e5-small": [
+          "F32",
+          "F5",
+          "F14",
+          "F15",
+          "F30"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F32",
+          "F5",
+          "F14",
+          "F15",
+          "F30"
+        ]
+      }
+    ],
+    [
+      "How can I claim a travel reimbursement?",
+      {
+        "pairs": [],
+        "lexical": [],
+        "bge-small-zh-v1.5": [
+          "F7",
+          "F15",
+          "F28",
+          "F29",
+          "F8"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F7",
+          "F15",
+          "F28",
+          "F29",
+          "F8"
+        ],
+        "multilingual-e5-small": [
+          "F7",
+          "F8",
+          "F10",
+          "F20",
+          "F11"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F7",
+          "F8",
+          "F10",
+          "F20",
+          "F11"
+        ]
+      }
+    ],
+    [
+      "第三站的过夜安排及后来变动提议",
+      {
+        "pairs": [
+          "F1",
+          "F2",
+          "F28",
+          "F21",
+          "F22"
+        ],
+        "lexical": [
+          "F1",
+          "F2",
+          "F28",
+          "F21",
+          "F22"
+        ],
+        "bge-small-zh-v1.5": [
+          "F21",
+          "F2",
+          "F26",
+          "F1",
+          "F27"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F2",
+          "F1",
+          "F21",
+          "F26",
+          "F22"
+        ],
+        "multilingual-e5-small": [
+          "F2",
+          "F21",
+          "F24",
+          "F26",
+          "F1"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F2",
+          "F1",
+          "F21",
+          "F24",
+          "F26"
+        ]
+      }
+    ],
+    [
+      "去丙城那天住在哪里，为什么？",
+      {
+        "pairs": [
+          "F3",
+          "F1",
+          "F2"
+        ],
+        "lexical": [
+          "F3",
+          "F1",
+          "F2"
+        ],
+        "bge-small-zh-v1.5": [
+          "F3",
+          "F2",
+          "F1",
+          "F4",
+          "F28"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F3",
+          "F1",
+          "F2",
+          "F4",
+          "F28"
+        ],
+        "multilingual-e5-small": [
+          "F3",
+          "F2",
+          "F1",
+          "F4",
+          "F28"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F3",
+          "F1",
+          "F2",
+          "F4",
+          "F28"
+        ]
+      }
+    ],
+    [
+      "联系不上队员，应该查什么文件、先找谁？",
+      {
+        "pairs": [],
+        "lexical": [],
+        "bge-small-zh-v1.5": [
+          "F19",
+          "F18",
+          "F30",
+          "F9",
+          "F14"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F19",
+          "F18",
+          "F30",
+          "F9",
+          "F14"
+        ],
+        "multilingual-e5-small": [
+          "F19",
+          "F30",
+          "F9",
+          "F13",
+          "F31"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F19",
+          "F30",
+          "F9",
+          "F13",
+          "F31"
+        ]
+      }
+    ],
+    [
+      "确认两件事，做英文履历的截止时间和研讨语言。",
+      {
+        "pairs": [
+          "F30",
+          "F15",
+          "F17"
+        ],
+        "lexical": [
+          "F30",
+          "F15",
+          "F17"
+        ],
+        "bge-small-zh-v1.5": [
+          "F15",
+          "F17",
+          "F30",
+          "F5",
+          "F31"
+        ],
+        "hybrid-bge-small-zh-v1.5": [
+          "F15",
+          "F30",
+          "F17",
+          "F5",
+          "F31"
+        ],
+        "multilingual-e5-small": [
+          "F15",
+          "F17",
+          "F5",
+          "F9",
+          "F30"
+        ],
+        "hybrid-multilingual-e5-small": [
+          "F15",
+          "F17",
+          "F30",
+          "F5",
+          "F9"
+        ]
+      }
+    ]
+  ],
+  "manualRewrites": [
+    [
+      "丙城 过夜",
+      [
+        "F2",
+        "F3",
+        "F1"
+      ]
+    ],
+    [
+      "乙城 过夜",
+      [
+        "F2",
+        "F4"
+      ]
+    ],
+    [
+      "住宿 提议",
+      [
+        "F1",
+        "F3"
+      ]
+    ]
+  ],
+  "performance": [
+    {
+      "n": 1000,
+      "insertMs": 15,
+      "p95ms": 0.6
+    },
+    {
+      "n": 10000,
+      "insertMs": 121,
+      "p95ms": 2.25
+    }
+  ]
+}

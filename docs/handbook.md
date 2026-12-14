@@ -2,6 +2,8 @@
 
 [简体中文首页](../README.md) · [English](../README.en.md) · [实现细节](details.md) · [安全模型](threat-model.md) · [开发约定](../CONTRIBUTING.md) · [桌面端改造调研与验收](desktop-roadmap.md)
 
+**Fork 开发入口**　[首版设计基线](v1/README.md) · [批次 0 实测](v1/batch0.md) · [产品验收计划](v1/acceptance.md) · [版本管理](fork-workflow.md)。下文介绍当前程序，设计稿中的功能尚待实现。
+
 ## 架构
 
 下面以桌面端部署容器的方式为例。新建连接默认使用[预装服务器](#预装服务器平台管理)。

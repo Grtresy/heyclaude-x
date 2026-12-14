@@ -1,0 +1,11 @@
+{
+  "electron": "45.3.2",
+  "packed": true,
+  "asar": true,
+  "node": "24.22.2",
+  "sqlite": "3.53.4",
+  "match": 1,
+  "journal": "wal",
+  "readerSnapshot": "before",
+  "afterCommit": "after"
+}
