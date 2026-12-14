@@ -175,3 +175,47 @@ test("an interrupted replacement never pairs the previous text with a different 
   assert.deepEqual(recovered.getImages("id").map(b=>[...b]),[[3]]);
   assert.equal((await readdir(path.join(dir,"draft-images"))).length,1);
 });
+
+test("resume admission, cancellation, cycling a concurrent picture draft, scoped restart and deletion",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"drafts.json"),store=new DraftStore({file});
+  const id="s",scope="A",image=Uint8Array.of(1);
+  const fail=store.reserveReply(id,scope,"发出时的输入",[image]);
+  assert.equal(store.openReply(id,scope,true).images.length,0);
+  store.set(id,"后来写的正文");
+  store.setImages(id,[Uint8Array.of(2)]);
+  assert(fail(false));
+  assert(!fail(true));
+  store.flushChecked();
+  const again=new DraftStore({file});
+  assert(!again.openReply(id,"B").additional);
+  const current=again.openReply(id,scope);
+  assert.equal(current.text,"后来写的正文");
+  assert(current.additional&&!current.recovered);
+  const other=again.openReply(id,scope,true);
+  assert.equal(other.text,"发出时的输入");
+  assert.deepEqual(other.images,[image]);
+  assert.deepEqual(again.openReply(id,scope,true).images,[Uint8Array.of(2)]);
+  const accepted=again.reserveReply(id,scope,"后来写的正文",[Uint8Array.of(2)]);
+  accepted(true);
+  const recovered=new DraftStore({file}).openReply(id,scope);
+  assert(recovered.recovered&&!recovered.additional);
+  assert.equal(recovered.text,"发出时的输入");
+  const last=new DraftStore({file});
+  const late=last.reserveReply(id,scope,"待取消",[image]);
+  last.forgetReplies(id);
+  last.flushChecked();
+  assert(!late(false));
+  assert.deepEqual(new DraftStore({file}).openReply(id,scope).images,[]);
+});
+
+test("at the picture cap a pending reply cannot lose its bytes to a later draft",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const store=new DraftStore({file:path.join(dir,"drafts.json")});
+  const finish=store.reserveReply("s","A","先写的",[Uint8Array.of(9)]);
+  for(let i=0;i<24;i++)store.setImages("doc"+i,[Uint8Array.of(i)]);
+  finish(false);
+  assert.deepEqual(store.openReply("s","A").images,[Uint8Array.of(9)]);
+});

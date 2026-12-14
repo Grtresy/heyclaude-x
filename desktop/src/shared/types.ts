@@ -535,6 +535,7 @@ export type MainEvent =
   | { type: "view"; view: SessionView }
   | { type: "connection_restored" }
   | { type: "link_notice"; message: string }
+  | {type:"draft_waiting";owner:string;session:string}
   | { type: "state_warning"; message: string }
   | { type: "item"; item: ChatItem }
   // Issue #19: a status change carries the header data, not the whole transcript again.
@@ -667,7 +668,7 @@ export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi, ReviewApi 
   listChanges(sessionId: string): Promise<FileChange[]>;
   taskOutput(sessionId: string, taskId: string): Promise<string>;
   /** Text and images of one local draft. Writes omit unchanged fields. */
-  readComposerDraft(id:string,owner?:string):Promise<{text:string;images:Uint8Array[]}>;
+  readComposerDraft(id:string,owner?:string,cycle?:boolean):Promise<{text:string;images:Uint8Array[];additional?:boolean;recovered?:boolean}>;
   writeComposerDraft(id:string,owner:string|undefined,text?:string,images?:Uint8Array[]):Promise<void>;
   /** Issue #20: open a workspace file in an editor, show it in Finder, or copy its path. Checked against the workspace first. */
   fileAction(sessionId: string, path: string, action: FileAction, line?: number): Promise<string | undefined>;
@@ -680,7 +681,7 @@ export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi, ReviewApi 
   /** Issue #20: save a session as Markdown (asks where). Resolves to the file written, or null if cancelled. */
   exportSession(sessionId: string): Promise<string | null>;
   /** images (issue #21): bytes the user pasted or dropped; the main process checks them again. */
-  send(text: string, images?: Uint8Array[], localId?: string, nextStepId?: string): Promise<void>;
+  send(text: string, images?: Uint8Array[], localId?: string, nextStepId?: string, composer?:boolean): Promise<void>;
   /** Issue #21: check pasted or dropped bytes before showing them in the composer: an image's type and size, or an error. */
   inspectImage(bytes: Uint8Array): Promise<ImageMeta & { bytes: number }>;
   /** Issue #21: start a new conversation from part of this one; edit also puts the message back in the new composer. */

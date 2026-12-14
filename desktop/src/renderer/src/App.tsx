@@ -606,9 +606,10 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
   const flushDraft = draft.flush;
   const send = useCallback((text: string, images: Uint8Array[]) => {
     follow.resume(scroller.current);
-    // Sending clears the box (an empty draft removes the saved one); a failed send puts the text back, and saves it again.
-    return api.send(text, images.length ? images : undefined, view.meta?.localId);
-  }, []);
+    // Queue any pending local edits ahead of the admission request on the same IPC channel.
+    void flushDraft();
+    return api.send(text, images.length ? images : undefined, view.meta?.localId,undefined,true);
+  }, [view.meta?.localId,flushDraft]);
 
   // ---- issue #20: find in the conversation (⌘F) ----
   const [find, setFind] = useState<string | null>(null);
@@ -706,6 +707,8 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
         {view.live && view.aux?.side && <SideQuestionCard card={view.aux.side} localId={view.meta?.localId} onError={onError} />}
         <SessionCost items={view.items} authMode={authMode} cache={cache} />
         <CacheExpiry view={view} lastTurn={cache.lastTurn} ttl={ttl} price={cache.latestPrice} onNew={onRestart} onError={onError} />
+        {draft.additional&&draft.seed&&<div className="draft-files">还有一份待核对的草稿。
+          <button className="link" data-testid="cycle-reply" onClick={draft.cycle}>切换草稿</button></div>}
         {!draft.seed?<DraftLoading draft={draft}/>:<Composer {...draft.seed} ref={composer} view={view} mode={mode}
           onRecovered={async token=>{await flushDraft();await api.completeRestore(view.meta!.localId!,token);}}
           onMode={view.live ? onMode : () => {}} onError={onError} files={files} onSend={send}

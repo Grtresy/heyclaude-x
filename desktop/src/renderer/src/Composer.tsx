@@ -82,7 +82,7 @@ export async function composerSeed(text:string,images:Uint8Array[]){
 /**
  * The draft lives here, not in the conversation (issue #19): a keystroke re-renders the composer alone, never the
  * message list. `initialDraft` and `onDraftChange` are the seam for keeping a draft per session (issue #20).
- * `onSend` gets the text; the box is cleared at once and the text put back if sending fails.
+ * Wait for local admission before clearing replies. A delayed rejection must never replace a new draft.
  */
 export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, onContinue, initialDraft = "", initialAttachments = [], onDraftChange, onImagesChange, onRecovered, ref, welcome, environment, onEnvironment, onModel, filesTarget, onFilesChange }: {
   view: SessionView; mode: Mode; onMode: (m: Mode) => void; onError: (e: unknown) => void;
@@ -134,6 +134,8 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
     restoreMessage }), []);
   const mounted = useRef(true);
   const processing = useRef(0);
+  const admitting=useRef(false);
+  const [locked,lock]=useState(false);
   const [preparing,setPreparing] = useState(false);
   async function prepare(action:Promise<unknown>, refresh = false) {
     processing.current++;
@@ -203,21 +205,29 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   const canQueueNext = !preparing && !!onQueue && view.live && busy && view.aux?.queueAhead === undefined && (!!draft.trim() || attachments.length > 0);
   const timing = !!onQueue && view.live && busy;
   function send(how: "now" | "next" = "now") {
-    if (processing.current || importing || copying || (how === "now" ? !canSend : !canQueueNext)) return;
+    if (admitting.current || processing.current || importing || copying || (how === "now" ? !canSend : !canQueueNext)) return;
     const deliver = how === "now" ? onSend : onQueue!;
     const text = draft;
     const images = attachments;
-    setDraft("");
-    setAttachments([]);
-    Promise.resolve().then(() => deliver(text, images.map((a) => a.bytes))).catch((e) => {
-      if (mounted.current) { setDraft(text); setAttachments(images); }
+    admitting.current=true;
+    lock(true);
+    if(welcome){setDraft("");setAttachments([]);}
+    Promise.resolve().then(()=>deliver(text,images.map(a=>a.bytes))).then(()=>{
+      if(!welcome&&mounted.current&&latestDraft.current===text&&attached.current===images){
+        setDraft("");setAttachments([]);
+      }
+    },e=>{
+      if(welcome&&mounted.current&&!latestDraft.current&&!attached.current.length){setDraft(text);setAttachments(images);}
       onError(e);
+    }).finally(()=>{
+      admitting.current=false;
+      if(mounted.current)lock(false);
     });
   }
   /** Issue #21: pasted or dropped images. A server that cannot take them gets none: say so instead of attaching. */
   async function attach(images: File[]) {
     if (!images.length) return;
-    if (view.aux?.images !== true) { onError(new Error("图片没有添加：这个服务器不支持随消息发送图片，请升级服务器。")); return; }
+    if (view.aux?.images !== true && !view.autoResuming && !view.resumeOnSend) { onError(new Error("图片没有添加：这个服务器不支持随消息发送图片，请升级服务器。")); return; }
     for (const file of images) {
       try {
         if (attached.current.length >= MAX_USER_IMAGES) { onError(new Error(`图片没有添加：一条消息最多带 ${MAX_USER_IMAGES} 张图片`)); return; }
@@ -364,7 +374,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
     <div className={`composer ${dragging ? "dragging" : ""}`}
     onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); if (!reconnecting) { e.dataTransfer.dropEffect = "copy"; setDragging(true); } } }}
     onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
-    onDrop={(e) => { e.preventDefault(); setDragging(false); if (!reconnecting) void prepare(drop(Array.from(e.dataTransfer.files))); }}>
+    onDrop={(e) => { e.preventDefault(); setDragging(false); if (!reconnecting&&!admitting.current) void prepare(drop(Array.from(e.dataTransfer.files))); }}>
     {outside.length > 0 && <div className="import-bar" data-testid="import-bar" role="status">
       <span title={outside.join("\n")}>{outside.length === 1 ? `${outside[0].split(/[\\/]/).pop()} 不在工作区里` : `${outside.length} 个文件不在工作区里`}</span>
       <button className="link" data-testid="import-confirm" disabled={importing} onClick={() => void prepare(importOutside(),true)}>{importing ? "正在复制…" : target && typeof target !== "string" && "draftId" in target ? "复制到此对话" : "复制到工作区"}</button>
@@ -392,7 +402,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
     </div>}
     <div className="composer-line">
     <button className="icon-button attach-button" popoverTarget={welcome && !target ? undefined : "attachment-menu"} onClick={welcome && !target ? onEnvironment : undefined}
-      title={welcome && !target ? "选择工作环境" : "添加文件或图片"} aria-label={welcome && !target ? "选择工作环境" : "添加文件或图片"} disabled={reconnecting}><Icon name="plus" /></button>
+      title={welcome && !target ? "选择工作环境" : "添加文件或图片"} aria-label={welcome && !target ? "选择工作环境" : "添加文件或图片"} disabled={reconnecting||locked}><Icon name="plus" /></button>
     <div popover="auto" className="header-menu" id="attachment-menu" ref={attachMenu}>
       {!welcome && <button onClick={() => {
         attachMenu.current?.hidePopover();
@@ -408,13 +418,13 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
     <input hidden ref={imagePicker} type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp" onChange={e => {
       const selected = Array.from(e.target.files ?? []); e.target.value = ""; void prepare(attach(selected));
     }} />
-    <textarea ref={input} data-testid="composer-input" aria-label="发送消息" value={draft} disabled={reconnecting} placeholder={suggestion ?? (welcome ? "描述任务或提出问题…" : reconnecting ? "重新连接中… 草稿已保留" : timing ? (canQueue ? `Enter 排到下一轮 · ${shortcutLabel}Enter 插入本轮` : "Enter 排到下一轮发送") : canQueue ? "补充一句… Claude 会在下一步读到" : view.status === "ready" || busy || view.autoResuming || view.resumeOnSend ? "回复 Claude… 输入 @ 引用文件" : "正在连接…")} rows={1}
+    <textarea ref={input} data-testid="composer-input" aria-label="发送消息" value={draft} readOnly={locked} disabled={reconnecting} placeholder={suggestion ?? (welcome ? "描述任务或提出问题…" : reconnecting ? "重新连接中… 草稿已保留" : timing ? (canQueue ? `Enter 排到下一轮 · ${shortcutLabel}Enter 插入本轮` : "Enter 排到下一轮发送") : canQueue ? "补充一句… Claude 会在下一步读到" : view.status === "ready" || busy || view.autoResuming || view.resumeOnSend ? "回复 Claude… 输入 @ 引用文件" : "正在连接…")} rows={1}
       aria-controls={slashQuery !== null ? "slash-command-options" : query !== null ? "workspace-file-options" : undefined}
       aria-activedescendant={slashQuery !== null && commandMatches.length ? `command-option-${selection}` : query !== null && matches.length ? `file-option-${selection}` : undefined}
       onChange={(e) => { setDraft(e.target.value); setCaret(e.target.selectionStart); setDismissed(false); setSlashDismissed(false); }}
       onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
       onPaste={(e) => {
-        if (reconnecting) return;
+        if (reconnecting||admitting.current) return;
         // Files copied in Finder or Explorer behave like dropped ones; pasted pictures are attached as before.
         const pasted = pastedFiles(e.clipboardData, (file) => api.droppedFilePath(file));
         if (!pasted.images.length && !pasted.files.length) return;
@@ -423,7 +433,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
         if (pasted.files.length) void prepare(drop(pasted.files));
       }}
       onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (admitting.current||e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (suggestion && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey &&
             (e.key === "Tab" || e.key === "ArrowRight" && e.currentTarget.selectionEnd === draft.length)) {
           e.preventDefault();

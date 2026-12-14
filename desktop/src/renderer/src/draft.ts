@@ -14,17 +14,25 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
   target.current={key,owner,onError};
   const [retrying,retry]=useState(0);
   const [failed,setFailed]=useState(false);
+  const [additional,showOthers]=useState(false);
+  const cycling=useRef(false);
   const [seed,load]=useState<Seed|undefined>(()=>enabled&&skipRestore?empty:undefined);
   const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const changes=useRef<{text?:string;images?:Uint8Array[]}>({});
+  const inflight=useRef<Promise<boolean>|undefined>(undefined);
   const flush=useCallback(async()=>{
     clearTimeout(timer.current);
     const {key,owner,onError}=target.current;
     const {text,images}=changes.current;
-    if(text===undefined&&images===undefined)return;
+    if(text===undefined&&images===undefined)return inflight.current??true;
     changes.current={};
-    try {await api.writeComposerDraft(key,owner,text,images);}
-    catch(error){onError(error);}
+    const write=api.writeComposerDraft(key,owner,text,images).then(()=>true,error=>{
+      if(inflight.current===write)changes.current={text,images,...changes.current};
+      onError(error);
+      return false;
+    });
+    inflight.current=write;
+    return write;
   },[]);
   const later=useCallback(()=>{clearTimeout(timer.current);timer.current=setTimeout(flush,300);},[flush]);
   const onText=useCallback((value:string)=>{changes.current.text=value;later();},[later]);
@@ -33,20 +41,34 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
     if(!enabled){load(undefined);return;}
     let active=true;
     if(skipRestore)load(empty);
-    else void api.readComposerDraft(key,owner).then(({text,images})=>active?composerSeed(text,images):undefined)
+    else void api.readComposerDraft(key,owner,cycling.current).then(({text,images,additional,recovered})=>{
+      if(!active)return;
+      cycling.current=false;
+      showOthers(!!additional);
+      if(recovered)target.current.onError(Error("已取回一份草稿，请先核对原会话再发送。"));
+      return composerSeed(text,images);
+    })
       .then(value=>{if(active)load(value);})
       .catch(error=>{if(active){setFailed(true);target.current.onError(error);}});
+    const unsubscribe=api.onEvent?.(e=>{if(e.type==="draft_waiting"&&e.session===target.current.key&&e.owner===owner)showOthers(true);});
     const hidden=()=>{if(document.visibilityState==="hidden")void flush();};
     document.addEventListener("visibilitychange",hidden);
     window.addEventListener("pagehide",flush);
     window.addEventListener("beforeunload",flush);
     return ()=>{
       active=false;
+      unsubscribe?.();
       void flush();
       document.removeEventListener("visibilitychange",hidden);
       window.removeEventListener("pagehide",flush);
       window.removeEventListener("beforeunload",flush);
     };
   },[enabled,retrying]);
-  return {onText,onImages,flush,seed,failed,retry:()=>{setFailed(false);retry(n=>n+1);}};
+  const cycle=async()=>{
+    if(!await flush()||changes.current.text!==undefined||changes.current.images!==undefined||cycling.current)return;
+    cycling.current=true;
+    load(undefined);showOthers(false);
+    retry(n=>n+1);
+  };
+  return {onText,onImages,flush,seed,failed,additional,cycle,retry:()=>{setFailed(false);retry(n=>n+1);}};
 }

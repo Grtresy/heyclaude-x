@@ -3,7 +3,7 @@
 // closed, quitting). A draft is keyed by the session's ID as the session list knows it ("start": the start page).
 // Issue #83: a draft's images go to their own file in draft-images/ beside it (0600, written at once); the list says
 // which file is whose. At most DRAFT_MAX_IMAGE_SETS drafts keep images: older ones lose theirs, not their text.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID, createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { MAX_USER_IMAGES, MAX_USER_IMAGE_TOTAL_BYTES } from "../../../src/limits";
@@ -12,6 +12,9 @@ import { isObject, readStateFile, writePrivateAtomic } from "./state-files";
 export const DRAFT_MAX_CHARS = 100_000;
 export const DRAFT_MAX_SESSIONS = 200;
 export const DRAFT_MAX_IMAGE_SETS = 20;
+const replyPrefix=(id:string)=>"reply:"+createHash("sha256").update(id).digest("hex")+":";
+const scoped=(id:string,scope:string)=>replyPrefix(id)+createHash("sha256").update(scope).digest("hex")+":";
+const reserved=(key:string)=>key.startsWith("reply:");
 const IMAGE_FILE = /^[0-9a-f]{32}\.json$/;
 
 export interface DraftStoreOptions {
@@ -31,6 +34,7 @@ export class DraftStore {
   private dirty = false;
   // Immutable files in the last published manifest must outlive a failed replacement.
   private committed=new Set<string>();
+  private pending=new Set<string>();
   private readonly delayMs: number;
   private readonly write: (file: string, data: string) => void;
   private readonly now: () => number;
@@ -53,6 +57,59 @@ export class DraftStore {
     }
     this.committed=this.imageNames();
     this.removeStrayImages();
+  }
+
+  /** Leave room for a subsequent ordinary draft; never evict an in-flight attachment. */
+  private checkRoom(images:boolean){
+    const held=[...this.drafts].filter(([key])=>reserved(key));
+    if(held.length>=DRAFT_MAX_SESSIONS-1||images&&held.filter(([,row])=>row.images).length>=DRAFT_MAX_IMAGE_SETS-1)
+      throw Error("待取回的草稿较多，请先处理后再发送");
+  }
+
+  /** Reserve only for the original reconnect. No saved entry is ever automatically replayed. */
+  reserveReply(id:string,scope:string,text:string,images:Uint8Array[]) {
+    if(!id||!scope||text.length>DRAFT_MAX_CHARS||!text.trim()&&!images.length)
+      throw Error("请等接续成功后再发送这条消息");
+    this.checkRoom(!!images.length);
+    const key=scoped(id,scope)+randomUUID();
+    this.setImages(id,images);
+    this.set(id,text);
+    this.rename(id,key);
+    try {this.flushChecked();}
+    catch(e){
+      // Keep the editor's message on failure. Never leave a failed admission marked as in flight.
+      this.rename(key,id);
+      throw e;
+    }
+    this.pending.add(key);
+    return (accepted:boolean)=>{
+      if(!this.pending.delete(key))return false;
+      if(accepted){this.delete(key);this.flushChecked();}
+      return !accepted&&this.drafts.has(key);
+    };
+  }
+
+  openReply(id:string,scope:string,cycle=false) {
+    const prefix=scoped(id,scope);
+    const other=[...this.drafts.keys()].find(k=>k.startsWith(prefix)&&!this.pending.has(k));
+    const before=this.drafts.get(id);
+    const recovered=!!other&&(cycle||!before);
+    if(recovered) {
+      this.snapshot(other); // Do not replace a usable draft with an unreadable one.
+      if(before)this.rename(id,prefix+randomUUID());
+      this.rename(other,id);
+      this.flushChecked();
+    }
+    const additional=[...this.drafts.keys()].some(k=>k.startsWith(prefix)&&!this.pending.has(k));
+    return {...this.snapshot(id),additional,recovered};
+  }
+
+  forgetReplies(id:string){
+    const prefix=replyPrefix(id);
+    for(const key of this.drafts.keys())if(key.startsWith(prefix)){
+      this.pending.delete(key);
+      this.delete(key);
+    }
   }
 
   entriesWithPrefix(prefix:string) {
@@ -129,7 +186,7 @@ export class DraftStore {
     if (entry?.images && entry.images !== name) this.removeImageFile(entry.images);
     this.put(id, { ...entry, text: entry?.text ?? "", at: this.now(), images: name });
     const withImages = [...this.drafts].filter(([, e]) => e.images);
-    for (const [other] of withImages.slice(0, Math.max(0, withImages.length - DRAFT_MAX_IMAGE_SETS))) this.setImages(other, []);
+    for (const [other] of withImages.filter(([key])=>!reserved(key)).slice(0, Math.max(0, withImages.length - DRAFT_MAX_IMAGE_SETS))) this.setImages(other, []);
   }
 
   delete(id: string): void {
@@ -143,7 +200,7 @@ export class DraftStore {
   private put(id: string, entry: Entry) {
     this.drafts.delete(id); // re-insert so the newest are kept when trimming
     this.drafts.set(id, entry);
-    while (this.drafts.size > DRAFT_MAX_SESSIONS) this.delete(this.drafts.keys().next().value!);
+    while (this.drafts.size>DRAFT_MAX_SESSIONS)this.delete([...this.drafts.keys()].find(key=>!reserved(key))??id);
     this.schedule();
   }
 

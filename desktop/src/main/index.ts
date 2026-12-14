@@ -1106,7 +1106,7 @@ function openSaved(saved: SavedSession, startup = false) {
   }
   let finish!: AutoResume["finish"];
   const done = new Promise<LiveSession>((resolve, reject) => {
-    finish = session => session ? resolve(session) : reject(new Error("会话没能接上，消息没有发出，已放回输入框"));
+    finish = session => session ? resolve(session) : reject(new Error("会话没能接上，消息没有发出"));
   });
   done.catch(() => { /* only a message sent while reconnecting waits on it */ });
   const attempt: AutoResume = { saved, startup, controller: new AbortController(), done, finish };
@@ -2251,7 +2251,11 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (removed?.surface === "chat") chats(local.id).release(removed);
     if (lastSession.value?.connectionId === local.id && lastSession.value.sessionId === id) lastSession.update(null);
     fileBrowsers.delete(id);
-    for (const key of draftKeys) local.drafts.delete(key);
+    for (const key of draftKeys) {
+      local.drafts.delete(key);
+      local.drafts.forgetReplies(key);
+    }
+    local.drafts.flush();
     const sidebar = store.getSettings().sidebar;
     if (local.id === selectedId && sidebar?.pinnedSessions.includes(id)) emit({ type: "settings", settings: store.saveSettings({ sidebar: { ...sidebar, pinnedSessions: sidebar.pinnedSessions.filter((p) => p !== id) } }) });
     if (!view.archive && local.id === selectedId && view.meta?.id === id) {
@@ -2312,13 +2316,17 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (!saved) throw new Error("找不到这个会话");
     return (saved.changes ?? []).map(({ undoId: _, ...change }) => change);
   });
-  handle("readComposerDraft",(id:string,owner?:string)=>{
-    if(typeof id!=="string" || (owner||"")!==(selectedId||"") || view.archive ||
+  handle("readComposerDraft",(id:string,owner?:string,cycle?:boolean)=>{
+    if(typeof id!=="string" || id.startsWith("reply:") || (owner||"")!==(selectedId||"") || view.archive ||
         !owner && id!=="offline-chat" && id!=="start")throw Error("请在对应连接下取回草稿");
-    return space(owner||UNASSIGNED).drafts.snapshot(draftKey(id,owner));
+    const drafts=space(owner||UNASSIGNED).drafts,key=draftKey(id,owner);
+    if(owner&&view.meta?.id===key&&view.meta.connectionId===owner)
+      return drafts.openReply(key,draftScope(connectionById(owner)),cycle===true);
+    if(cycle)throw Error("请回到原会话取回草稿");
+    return drafts.snapshot(key);
   });
   handle("writeComposerDraft",(id:string,owner?:string,text?:string,images?:unknown)=>{
-    if(typeof id!=="string"||!id||text!==undefined&&typeof text!=="string"||
+    if(typeof id!=="string"||!id||id.startsWith("reply:")||text!==undefined&&typeof text!=="string"||
         images!==undefined&&!Array.isArray(images))throw Error("草稿格式无效");
     if(owner?!schedulers.has(owner):id!=="offline-chat"&&id!=="start")throw Error("找不到所属连接，草稿没有保存");
     if(id.startsWith("chat:") && !chats(owner!).writable(id.slice(5)))return;
@@ -2372,7 +2380,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (!running) throw new Error("后台任务所属会话已结束");
     return running.bg.output(taskId, 40);
   });
-  handle("send", async (text: string, images?: unknown, localId?: string, nextStepId?: string) => {
+  handle("send", async (text: string, images?: unknown, localId?: string, nextStepId?: string, composer?:boolean) => {
     const ticket=memoryTicket();
     // Issue #21: pasted or dropped images arrive as bytes and are checked again here (header, size, count).
     const blocks = Array.isArray(images) ? images.map((bytes) => userImageFromBytes(imageBytes(bytes))) : [];
@@ -2386,15 +2394,42 @@ if (primaryInstance) app.whenReady().then(async () => {
     }
     const attempt = !s && view.autoResuming ? autoResume : undefined;
     if (attempt && (localId === undefined || localId === attempt.saved.meta.localId)) {
+      if(composer===true&&localId&&nextStepId===undefined) {
+        const profile=savedProfile(attempt.saved),owner=profile.id,session=attempt.saved.meta.id;
+        const scope=draftScope(profile);
+        const finish=space(owner).drafts.reserveReply(session,scope,text,blocks.map(b=>Buffer.from(b.data,"base64")));
+        // Resolve the IPC after durable local admission. The editor can now hold the next draft.
+        void attempt.done.then(resumed=>{
+          if(currentLive()!==resumed||resumed.meta.id!==session||owner!==selectedId||
+              draftScope(connectionById(owner))!==scope)throw Error("会话或连接已变化");
+          if(blocks.length&&!resumed.aux().images)throw Error("当前服务器不支持带图消息");
+          if(!sendSideQuestion(resumed,text,blocks.length))
+            resumed.sendUser(text.trim(),blocks,undefined,undefined,true,ticket===memoryEpoch);
+        }).then(()=>{
+          try {finish(true);}
+          catch {reportStateWarning("draft-reply","送达状态可能未同步到本机草稿，重新发送前请核对会话。");}
+        },error=>{
+          if(!finish(false)||owner!==selectedId)return;
+          emit({type:"draft_waiting",owner,session});
+          emit({type:"link_notice",message:(error instanceof Error?error.message+"。":"")+"草稿已保留，回到原会话后请先核对再发送。"});
+        });
+        return;
+      }
       const resumed = await attempt.done;
-      if (currentLive() !== resumed || resumed.meta.id !== attempt.saved.meta.id) throw new Error("当前会话已更改，消息没有发出，已放回输入框");
+      if (currentLive() !== resumed || resumed.meta.id !== attempt.saved.meta.id) throw new Error("当前会话已更改，消息没有发出");
       s = resumed;
       localId = resumed.meta.localId;
     }
     if (!s || (localId !== undefined && localId !== s.meta.localId)) throw new Error("当前会话已更改，请重新查看输入框");
     // `/btw <问题>` goes to the side (side-question.ts), never into the conversation.
-    if (nextStepId === undefined && sendSideQuestion(s, text, blocks.length)) return;
-    s.sendUser(text.trim(), blocks, nextStepId, undefined, true,ticket===memoryEpoch);
+    if(composer===true&&blocks.length&&!s.aux().images)throw Error("当前服务器不支持带图消息，未发送。请检查草稿。");
+    if(nextStepId!==undefined || !sendSideQuestion(s,text,blocks.length))
+      s.sendUser(text.trim(),blocks,nextStepId,undefined,true,ticket===memoryEpoch);
+    if(composer===true&&localId&&nextStepId===undefined) {
+      const drafts=space(s.meta.connectionId).drafts;
+      drafts.delete(s.meta.id);
+      drafts.flush();
+    }
   });
   // Issue #93: messages for after the running turn, on the conversation on screen only (as with "send").
   const queueSession = (localId: unknown) => {
