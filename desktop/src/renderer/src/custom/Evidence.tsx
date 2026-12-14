@@ -7,8 +7,10 @@ import {markOf,referencePlugin,ReferenceDisplay,type Summary} from "./reference-
 import {Icon} from "../Icon";
 
 export function delivered(block:TurnBlock) {
-  if(!block.settled)return;
-  const users=block.entries.flatMap(e=>e.kind==="item"&&e.item.kind==="user"&&!e.item.appended?[e.item]:[]);
+  const last=block.entries.at(-1);
+  if(!block.settled||last?.kind!=="item"||last.item.kind!=="turn"||last.item.subtype!=="success")return;
+  const users=block.entries.flatMap(e=>e.kind==="item"&&e.item.kind==="user"&&!e.item.appended&&
+    !(e.item.delivery==="cancelled"&&e.item.memoryReceipt?.phase==="cancelled")?[e.item]:[]);
   if(users.length!==1)return;
   const {memoryReceipt:r,id,delivery}=users[0];
   if(r?.id===id&&r.phase==="received"&&delivery==="delivered")return r;
@@ -68,15 +70,16 @@ export function rowsFor(receipt:EvidenceReceipt,project?:string) {
   return {valid,alias,counts};
 }
 type Sources={valid:Map<string,LocalEvidence>;counts:Map<string,number>;show:(r:LocalEvidence)=>void};
-function Receipt({receipt,answer,project,open,used,missing,valid,counts,show}:Properties&Summary&Sources) {
+function Receipt({receipt,answer,project,open,used,missing,statement:cleaned,valid,counts,show}:Properties&Summary&Sources) {
   const [expanded,expand]=useState(false);
   const rows=[...valid.values()];
   const order=[...used.map(key=>valid.get(key)!),...rows.filter(r=>!used.includes(r.ref))];
-  const active=order.find(r=>r.record)?.record;
+  const records=new Set(used.flatMap(id=>valid.get(id)?.record??[]));
+  const active=records.size===1?[...records][0]:undefined;
   const details=receipt.coverage==="partial"||receipt.changed||receipt.calls>0||receipt.preferences;
   if(!rows.length&&!details&&!missing)return <span className="evidence-empty">未找到可用依据</span>;
   const draft=()=>{
-    const statement=answer.replace(/\[R\d{1,16}\]/g,"").trim();
+    const statement=(cleaned??answer).trim();
     if(!project)return;
     open({project,tab:"decisions",draft:{statement,status:"confirmed",
       basis:"由本轮回答预填。请核对、精简后再保存。要绑定原件，请从项目资料打开原文并确认采用。"}});
@@ -121,7 +124,7 @@ export function AnswerEvidence({receipt,owner,project,answer,open,children}:Prop
       else if(r.citation)open({project,citation:r.citation});
     };
     return {
-      plugin:referencePlugin(alias),
+      plugin:referencePlugin(alias,answer),
       components:{
         sup:({node,children})=>{
           const m=markOf(node)?.mark;

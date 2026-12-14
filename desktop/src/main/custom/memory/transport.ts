@@ -125,7 +125,7 @@ export class MemoryTransport {
       const {job,item}=active;
       if(!job.valid) {respond(denied);return;}
       if(!respond(result)||this.active!==active)return;
-      job.reported(result);
+      job.reported(result,m.input);
       item.memoryReceipt=job.receipt("received");
       this.emit(item);
     } finally {if(this.calls.get(m.id)===stop)this.calls.delete(m.id);}

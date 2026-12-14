@@ -384,3 +384,21 @@ test("failed source reads spend their allowance and never mint additional citati
     assert.deepEqual(a.user().memoryReceipt?.refs,original);
   }
 });
+
+test("a successful turn after a local interruption keeps its own clickable evidence",async t=>{
+  const {groupOperations,turnBlocks}=await import("../src/renderer/src/presentation");
+  const {delivered}=await import("../src/renderer/src/custom/Evidence");
+  const {make}=await setup(t);
+  const a=make();
+  a.send();a.s.interrupt();
+  const cancelled=a.user();
+  a.s.resend(cancelled.id);
+  await settle(()=>!!last(a.socket));
+  const turn=last(a.socket);
+  a.received();
+  const ref=turn.contextV1!.items[0].ref;
+  a.socket.receive({type:"text_delta",text:"乙城 ["+ref+"]"});
+  a.done();
+  const block=turnBlocks(groupOperations(a.s.items)).at(-1)!;
+  assert.equal(delivered(block)?.id,turn.id);
+});

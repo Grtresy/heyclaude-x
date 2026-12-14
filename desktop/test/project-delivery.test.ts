@@ -221,3 +221,22 @@ test("a selected history gap is partial even if the file index is complete, and 
   assert(!ctx.items.some(i=>i.kind==="user"));
   assert(ctx.items.some(i=>i.kind==="decision"));
 });
+
+test("delivery reports incomplete while a read cursor remains, then clears when that page chain is finished",async t=>{
+  const {next,file,index}=lab(t);
+  file("长文.txt","乙城过夜。"+"普通行程。".repeat(720)+"尾部安排");
+  await index.scan();
+  const job=next()!,packet=(await job.prepare())!;
+  job.received();
+  const ref=packet.contextV1.items[0].ref;
+  let cursor:string|undefined, count=0;
+  do {
+    const input={ref,...(cursor?{cursor}:{})};
+    const reply=await job.call(job.grant!,"read-"+(++count),"project_read_source",input,new AbortController().signal);
+    assert(!reply.isError);
+    job.reported(reply,input);
+    cursor=JSON.parse(reply.text).next;
+    assert.equal(job.receipt("received").coverage,cursor?"partial":"complete");
+  }while(cursor&&count<7);
+  assert(!cursor&&count>1);
+});

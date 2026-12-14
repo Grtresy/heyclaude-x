@@ -73,6 +73,7 @@ export class EvidenceJob {
   private initial:LocalEvidence[]=[];
   private issued:LocalEvidence[]=[];
   private incomplete=false;
+  private outstanding=new Set<string>();
   private replace=false;
   private context?:ProjectContext;
   constructor(
@@ -105,6 +106,7 @@ export class EvidenceJob {
     this.initial=[];
     this.previous=[];
     this.issued=[];
+    this.outstanding.clear();
     this.extras={};
     this.verifyHistory=undefined;
   }
@@ -172,10 +174,12 @@ export class EvidenceJob {
     }
   }
   /** Only the specific result handed to the live socket joins the answer's receipt. */
-  reported(result:ToolResult) {
+  reported(result:ToolResult,input?:Record<string,unknown>) {
     if(!this.delivered||!this.turn||!this.valid)return;
     if(result.isError){this.incomplete=true;return;}
     const data=JSON.parse(result.text) as {items:{ref:string;limited?:boolean}[];coverage:string;limit?:boolean;next?:string};
+    if(typeof input?.cursor==="string")this.outstanding.delete(input.cursor);
+    if(data.next)this.outstanding.add(data.next);
     if(data.coverage!=="complete"||data.limit||data.items.some(i=>i.limited))this.incomplete=true;
     const rows=data.items.flatMap(({ref})=>{
       const row=this.turn!.refs.get(ref);
@@ -186,7 +190,7 @@ export class EvidenceJob {
   }
   receipt(phase:EvidenceReceipt["phase"]):EvidenceReceipt {
     return {id:this.id,phase,refs:structuredClone([...this.initial,...this.issued]),
-      ...(this.turn?.usage??{calls:0,bytes:0}),coverage:this.incomplete?"partial":this.context?.coverage,preferences:!!this.context?.preferences,
+      ...(this.turn?.usage??{calls:0,bytes:0}),coverage:this.incomplete||this.outstanding.size?"partial":this.context?.coverage,preferences:!!this.context?.preferences,
       changed:this.context?.changed};
   }
   async call(grant:string,id:string,tool:ProjectTool,params:unknown,signal:AbortSignal):Promise<ToolResult> {
