@@ -702,7 +702,7 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
             view.aux?.backgroundAgents?.length ? `${view.aux.backgroundAgents.length} 个后台子任务` : "",
             running > 0 ? `${running} 个后台任务` : "", view.aux?.wakeup ? "已预约唤醒" : ""].filter(Boolean).join(" · ")}<span>↗</span></button>}
         </div>
-        {view.live && <PendingReview mode={mode} planBypass={view.aux?.planReturnsToBypass} items={view.items} onError={onError} />}
+        {view.live && <PendingReview key={view.meta?.localId} mode={mode} planBypass={view.aux?.planReturnsToBypass} items={view.items} onError={onError} />}
         {view.live && view.aux?.side && <SideQuestionCard card={view.aux.side} localId={view.meta?.localId} onError={onError} />}
         <SessionCost items={view.items} authMode={authMode} cache={cache} />
         <CacheExpiry view={view} lastTurn={cache.lastTurn} ttl={ttl} price={cache.latestPrice} onNew={onRestart} onError={onError} />
@@ -753,17 +753,19 @@ export function PendingReview({ items, mode, planBypass, onError }: { mode?: Mod
   // behind it, even when it comes earlier in the conversation, instead of taking its place under the pointer.
   const current = pending.find((item) => item.id === selected) ?? pending[0];
   const currentId = current?.id;
-  const [armedId, setArmedId] = useState<string | undefined>(undefined);
+  // An A → B → A transition must not inherit A's old timer, even if B disappeared before its timeout.
+  const appearance = useMemo(() => ({ currentId }), [currentId]);
+  const [armed, setArmed] = useState<typeof appearance>();
   useEffect(() => {
     if (!currentId) return;
     setSelected(currentId);
-    const timer = setTimeout(() => setArmedId(currentId), APPROVAL_ARM_MS);
+    const timer = setTimeout(() => setArmed(appearance), APPROVAL_ARM_MS);
     return () => clearTimeout(timer);
-  }, [currentId]);
+  }, [currentId, appearance]);
   if (!current) return null;
   const item = current;
   const index = pending.indexOf(item);
-  const arming = armedId !== item.id;
+  const arming = armed !== appearance;
   const parent = item.kind === "tool" && item.parentId ? items.find((i) => i.id === item.parentId && i.kind === "tool") as ToolItem | undefined : undefined;
   return <section className="approval-dock" data-testid="approval-dock" aria-label="需要确认">
     <div className="approval-dock-head"><span className="pending-dot" /><strong>需要确认 · {pending.length} 项</strong>{parent && <span className="dock-parent">子任务：{String(parent.input.description ?? "未命名")}</span>}<span className="dock-pages">{index + 1}/{pending.length}</span>

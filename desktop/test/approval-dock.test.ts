@@ -129,3 +129,26 @@ test("held messages show the complete escaped text and two desktop-only decision
     }
   } finally { await React.act(() => dock.root.unmount()); }
 });
+
+test("returning to A after B is withdrawn during its delay opens a fresh approval window", async () => {
+  decided.length = 0;
+  const dock = await mount();
+  try {
+    const a = card("A","echo first"), b = card("B","echo second");
+    await dock.render([a,b]);
+    await React.act(() => wait(APPROVAL_ARM_MS+50));
+    await React.act(() => dock.container.querySelector('[data-testid="approval-dock-next"]')!.dispatchEvent(new FakeEvent("click")));
+    assert.equal(dock.active()!.getAttribute("data-tool-id"),"B");
+    await dock.render([a]);
+    assert.equal(dock.active()!.getAttribute("data-tool-id"),"A");
+    await dock.allow();
+    assert.deepEqual(decided,[]);
+    await React.act(() => wait(APPROVAL_ARM_MS+50));
+    await dock.allow();
+    assert.deepEqual(decided,[["A","allow","local"]]);
+    await dock.render([]);
+    await dock.render([a]);
+    await dock.allow();
+    assert.equal(decided.length,1);
+  } finally { await React.act(() => dock.root.unmount()); }
+});
