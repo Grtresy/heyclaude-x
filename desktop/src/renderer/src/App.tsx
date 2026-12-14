@@ -388,11 +388,11 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
   const [servers, setServers] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
-  useEffect(() => { if (focusRequest) composer.current?.focus(); }, [focusRequest]);
   useEffect(() => { if (surface === "code" && draftRequest) { applyStartDraft(composer.current,draftRequest); consumePlugin(draftRequest.n); } }, [draftRequest?.n]);
   // Issue #83: the start page keeps one draft per server, text and images, like a conversation's.
   const isChat = surface === "chat";
-  const draft = useDraft(composer, chat ? "chat:" + chat.draftId : isChat ? "offline-chat" : scope ? "code:"+scope : "start", selected?.id, true, !!restore || !!draftRequest);
+  const draft = useDraft(chat ? "chat:" + chat.draftId : isChat ? "offline-chat" : scope ? "code:"+scope : "start", selected?.id,onError,true,!!restore||!!draftRequest);
+  useEffect(()=>{if(focusRequest&&draft.seed)composer.current?.focus();},[focusRequest,draft.seed]);
   useEffect(() => {
     if (!restore) return;
     consumeRestore(restore.key);
@@ -466,7 +466,7 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
       {missing && chat && <div className="draft-files" role="alert">原项目已移除或登记暂不可用。草稿和文件仍保留。
         <button className="link" onClick={()=>void api.recoverProjectDraft(chat!.connectionId,chat!.draftId).catch(onError)}>转为独立草稿</button></div>}
       {chat && <DraftFiles chat={chat} removed={name=>composer.current?.forgetImported?.(name)} load={load} onError={onError}/>}
-      <Composer ref={composer} welcome onFilesChange={refresh} filesTarget={chat ?? (workspace ? { workspace,projectId:boundId } : undefined)} onEnvironment={() => { setMenu(!menu); setServers(false); }} view={{ ...EMPTY, status: "ready", live: canStart, aux: {
+      {!draft.seed?<DraftLoading draft={draft}/>:<Composer {...draft.seed} ref={composer} welcome onFilesChange={refresh} filesTarget={chat ?? (workspace ? { workspace,projectId:boundId } : undefined)} onEnvironment={() => { setMenu(!menu); setServers(false); }} view={{ ...EMPTY, status: "ready", live: canStart, aux: {
         // Images go with the first message; a server too old for them gets the text and a note (LiveSession.sendPrompt).
         tasks: [], images: true, memory: aux?.memory, subscription: selected?.authMode === "claude-login" ? aux?.subscription : undefined, commands: aux?.commands, localSkills: aux?.localSkills,
         model: { model: options.model || "默认模型", effort: options.effort, models: aux?.model?.models, canSwitch: true } } }}
@@ -502,7 +502,7 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
             </> : <>
             {selected && <button onClick={() => {
               setMenu(false);
-              void Promise.all([api.getDraft("start"),api.getDraftImages("start")]).then(([text,images])=>{
+              void api.readComposerDraft("start",selected.id).then(({text,images})=>{
                 if (!text && !images.length) throw new Error("没有可取回的旧版草稿");
                 composer.current?.restoreMessage(text,images);
               }).catch(onError);
@@ -518,7 +518,7 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
             {servers && connections.map(c => <button key={c.id} title={connectionSummary(c)} onClick={() => { onSelect(c.id); setMenu(false); }}>
               <span>{c.name}<small>{connectionSummary(c)} · {pickerStatus(visibleRemoteState(states, c.id))}</small></span>{selected?.id === c.id && <Icon name="check" size={15} />}</button>)}
           </div>}
-        </div>} />
+        </div>} />}
     </fieldset>
     <div className="welcome-foot">
       {needsSetup ? <span role="status">尚未连接，消息未发送</span>
@@ -602,7 +602,7 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
   const canFork = view.live || view.resumeAvailable === true;
 
   // ---- issues #20, #83: the draft of this session (text and images), kept on this computer by the main process ----
-  const draft = useDraft(composer, sessionId, view.meta?.connectionId, !view.archive);
+  const draft=useDraft(sessionId,view.meta?.connectionId,onError,!view.archive&&!!(view.live||view.autoResuming||view.resumeOnSend));
   const flushDraft = draft.flush;
   const send = useCallback((text: string, images: Uint8Array[]) => {
     follow.resume(scroller.current);
@@ -706,12 +706,12 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
         {view.live && view.aux?.side && <SideQuestionCard card={view.aux.side} localId={view.meta?.localId} onError={onError} />}
         <SessionCost items={view.items} authMode={authMode} cache={cache} />
         <CacheExpiry view={view} lastTurn={cache.lastTurn} ttl={ttl} price={cache.latestPrice} onNew={onRestart} onError={onError} />
-        <Composer ref={composer} view={view} mode={mode}
+        {!draft.seed?<DraftLoading draft={draft}/>:<Composer {...draft.seed} ref={composer} view={view} mode={mode}
           onRecovered={async token=>{await flushDraft();await api.completeRestore(view.meta!.localId!,token);}}
           onMode={view.live ? onMode : () => {}} onError={onError} files={files} onSend={send}
           onDraftChange={draft.onText} onImagesChange={draft.onImages}
           onQueue={(text, images) => api.queueNext(text, images.length ? images : undefined, view.meta?.localId)}
-          onContinue={() => { follow.resume(scroller.current); api.continueTurn().catch(onError); }} />
+          onContinue={() => { follow.resume(scroller.current); api.continueTurn().catch(onError); }} />}
       </div> : <div className="readonly-footer"><SessionCost items={view.items} authMode={authMode} cache={cache} /><div className="readonly-bar">{view.archive ? "未归属的历史，仅供查看。" : "这是保存的对话记录。"}
         {view.resumeAvailable && !view.memoryLow && <button className="link" data-testid="continue-session" onClick={() => void api.continueSession(sessionId, view.meta?.connectionId).catch(onError)}>重试接续</button>}
         <button className="link" onClick={onRestart}>{view.meta?.surface === "chat" ? "新建独立对话" : "在这个文件夹新建会话"}</button></div></div>}
@@ -723,6 +723,11 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
     </ThumbnailWorkspace.Provider>
     {fileMenu && <FileMenu sessionId={sessionId} target={fileMenu} onClose={closeFileMenu} onError={onError} onNotice={notice} />}
   </div></TerminalRunner.Provider></ReviewSession.Provider>;
+}
+
+function DraftLoading({draft}:{draft:ReturnType<typeof useDraft>}){
+  return draft.failed?<div role="alert">未能读完整份草稿，原稿已保留。<button className="link" onClick={draft.retry}>重试</button></div>:
+    <div className="muted" role="status">正在读取草稿…</div>;
 }
 
 function sameList(a: string[], b: string[]) { return a.length === b.length && a.every((v, i) => v === b[i]); }

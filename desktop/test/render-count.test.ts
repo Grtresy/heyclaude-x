@@ -15,7 +15,7 @@ const api = {
   send: async (text: string) => { sent.push(text); },
   queueNext: async (text: string) => { queued.push(text); },
   setMode: async () => {}, interrupt: async () => {}, continueTurn: async () => {}, resendMessage: async () => {},
-  getDraft: async () => "", saveDraft: async () => {}, stopCommand: async () => {},
+  readComposerDraft: async () => ({text:"",images:[]}), writeComposerDraft: async () => {}, stopCommand: async () => {},
 };
 const { document } = installFakeDom(api);
 const React = await import("react");
@@ -220,8 +220,8 @@ test("small upward scrolls stop following at once; only the bottom or 回到底�
 test("issue #20: a session's draft comes back when its conversation opens, and typing is saved after a short pause", async () => {
   const saves: Array<[string, string]> = [];
   Object.assign(api, {
-    getDraft: async (id: string) => id === "session-1" ? "上次没发出去的话" : "",
-    saveDraft: async (id: string, text: string) => { saves.push([id, text]); },
+    readComposerDraft: async(id:string)=>({text:id==="session-1"?"上次没发出去的话":"",images:[]}),
+    writeComposerDraft: async (id:string,_owner:string,text:string) => { saves.push([id,text]); },
   });
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -325,4 +325,55 @@ test("the cost popover, turn badge and expiry bar reflect the same session and k
     assert.equal(banner(), null);
     assert.equal(container.querySelectorAll(".cache-loss-tag").length, 2);
   } finally { await React.act(() => root.unmount()); }
+});
+
+test("the editor waits for the whole draft, including image decoding, before accepting edits",async()=>{
+  const container=document.createElement("div");
+  document.body.appendChild(container);
+  const root=createRoot(container as unknown as Element);
+  const original={...api};
+  const writes:unknown[][]=[];
+  const errors:unknown[]=[];
+  let resume!:()=>void;
+  const picture=Uint8Array.of(4,5);
+  const decode=new Promise<void>(resolve=>{resume=resolve;});
+  let broken=false;
+  Object.assign(api,{
+    readComposerDraft:async()=>({text:"原来的一句",images:[picture]}),
+    inspectImage:async()=>{
+      await decode;
+      if(broken)throw Error("broken");
+      return {mimeType:"image/png",bytes:2};
+    },
+    writeComposerDraft:async(...args:unknown[])=>writes.push(args),
+  });
+  const show=async(live:boolean)=>{
+    const view:SessionView={meta:{...meta,connectionId:"test"},items:transcript(1),status:live?"ready":"closed",live,aux:{tasks:[]}};
+    await React.act(async()=>root.render(React.createElement(Conversation,{view,mode:"ask",pane:null,...stable,onError:(e:unknown)=>errors.push(e)})));
+  };
+  const input=()=>container.querySelector('[data-testid="composer-input"]');
+  try {
+    await show(true);
+    assert(!input());
+    await React.act(async()=>resume());
+    assert.equal(input()!.value,"原来的一句");
+    assert(container.querySelector('[data-testid="composer-attachments"]'));
+    assert.deepEqual(writes,[]);
+    await React.act(async()=>{input()!.value="改稿";input()!.dispatchEvent(new FakeEvent("input"));});
+    await show(false);
+    assert.deepEqual(writes,[["session-1","test","改稿",undefined]]);
+    broken=true;
+    await show(true);
+    assert.equal(errors.length,1);
+    assert(!input());
+    assert.equal(writes.length,1);
+    await show(false);
+    broken=false;
+    await show(true);
+    assert.equal(input()!.value,"原来的一句");
+    assert(container.querySelector('[data-testid="composer-attachments"]'));
+  }finally{
+    await React.act(()=>root.unmount());
+    Object.assign(api,original);
+  }
 });

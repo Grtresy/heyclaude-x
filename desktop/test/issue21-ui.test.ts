@@ -11,7 +11,7 @@ const api = {
   listWorkspaceFiles: async () => ["README.md"], listChanges: async () => [],
   send: async (...args: unknown[]) => { calls.send.push(args); },
   setMode: async () => {}, interrupt: async () => {}, continueTurn: async () => {}, resendMessage: async () => {},
-  getDraft: async () => "", saveDraft: async () => {}, stopCommand: async () => {},
+  readComposerDraft: async () => ({text:"",images:[]}), writeComposerDraft: async () => {}, stopCommand: async () => {},
   forkSession: async (...args: unknown[]) => { calls.fork.push(args); return { droppedImages: args[2] === "edit" ? 1 : 0 }; },
   inspectImage: async (bytes: Uint8Array) => { calls.inspect++; return { mimeType: "image/png", width: 1, height: 1, bytes: bytes.byteLength }; },
   droppedFilePath: () => "", resolveWorkspacePath: async () => { throw new Error("outside"); },

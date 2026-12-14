@@ -1,52 +1,52 @@
-import { useCallback, useEffect, useRef, type RefObject } from "react";
-import type { ComposerHandle } from "./Composer";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { composerSeed } from "./Composer";
 
-const api = window.heyclaude;
+const api=window.heyclaude;
+type Seed=Awaited<ReturnType<typeof composerSeed>>;
+const empty:Seed={initialDraft:"",initialAttachments:[]};
 
 /**
- * Issues #20 and #83: the unsent text and images of one composer, kept on this computer by the main process (0600
- * files). `key` is the session ID, or "start" for the start page of the current server. Saving waits 300 ms after the
- * last change and happens at once when the composer goes away or the window is hidden or closed.
+ * One instance per conversation or scoped start page. The server can rename a live session
+ * without replacing the mounted input. Hydrate once per mount and follow the key on writes.
  */
-export function useDraft(composer: RefObject<ComposerHandle | null>, key: string, owner: string | undefined, enabled = true, skipRestore = false) {
-  const target = useRef({ key, owner });
-  target.current = { key, owner };
-  const typed = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const text = useRef<string | null>(null);
-  const images = useRef<Uint8Array[] | null>(null);
-  const flush = useCallback(() => {
+export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>void,enabled=true,skipRestore=false){
+  const target=useRef({key,owner,onError});
+  target.current={key,owner,onError};
+  const [retrying,retry]=useState(0);
+  const [failed,setFailed]=useState(false);
+  const [seed,load]=useState<Seed|undefined>(()=>enabled&&skipRestore?empty:undefined);
+  const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const changes=useRef<{text?:string;images?:Uint8Array[]}>({});
+  const flush=useCallback(async()=>{
     clearTimeout(timer.current);
-    const { key, owner } = target.current;
-    const writes:Promise<unknown>[]=[];
-    if (text.current !== null) { writes.push(api.saveDraft(key, text.current, owner).catch(() => {})); text.current = null; }
-    if (images.current !== null) { const list = images.current; writes.push(Promise.resolve().then(() => api.saveDraftImages(key, list, owner)).catch(() => {})); images.current = null; }
-    return Promise.all(writes);
-  }, []);
-  const later = useCallback(() => { typed.current = true; clearTimeout(timer.current); timer.current = setTimeout(flush, 300); }, [flush]);
-  const onText = useCallback((value: string) => { text.current = value; later(); }, [later]);
-  const onImages = useCallback((value: Uint8Array[]) => { images.current = value; later(); }, [later]);
-  useEffect(() => {
-    if (!enabled) return;
-    let active = true;
-    if (!skipRestore) void Promise.all([api.getDraft(key), Promise.resolve().then(() => api.getDraftImages(key)).catch(() => [] as Uint8Array[])]).then(([saved, pictures]) => {
-      // Something typed or attached meanwhile wins: the saved draft is not merged into it.
-      if (!active || typed.current || (!saved && !pictures.length)) return;
-      composer.current?.restoreMessage(saved, pictures);
-      typed.current = false; // putting the draft back is not a change of it
-      text.current = null; images.current = null;
-    }).catch(() => {});
-    const hidden = () => { if (document.visibilityState === "hidden") flush(); };
-    document.addEventListener("visibilitychange", hidden);
-    window.addEventListener("pagehide", flush);
-    window.addEventListener("beforeunload", flush);
-    return () => {
-      active = false;
-      flush();
-      document.removeEventListener("visibilitychange", hidden);
-      window.removeEventListener("pagehide", flush);
-      window.removeEventListener("beforeunload", flush);
+    const {key,owner,onError}=target.current;
+    const {text,images}=changes.current;
+    if(text===undefined&&images===undefined)return;
+    changes.current={};
+    try {await api.writeComposerDraft(key,owner,text,images);}
+    catch(error){onError(error);}
+  },[]);
+  const later=useCallback(()=>{clearTimeout(timer.current);timer.current=setTimeout(flush,300);},[flush]);
+  const onText=useCallback((value:string)=>{changes.current.text=value;later();},[later]);
+  const onImages=useCallback((value:Uint8Array[])=>{changes.current.images=value;later();},[later]);
+  useEffect(()=>{
+    if(!enabled){load(undefined);return;}
+    let active=true;
+    if(skipRestore)load(empty);
+    else void api.readComposerDraft(key,owner).then(({text,images})=>active?composerSeed(text,images):undefined)
+      .then(value=>{if(active)load(value);})
+      .catch(error=>{if(active){setFailed(true);target.current.onError(error);}});
+    const hidden=()=>{if(document.visibilityState==="hidden")void flush();};
+    document.addEventListener("visibilitychange",hidden);
+    window.addEventListener("pagehide",flush);
+    window.addEventListener("beforeunload",flush);
+    return ()=>{
+      active=false;
+      void flush();
+      document.removeEventListener("visibilitychange",hidden);
+      window.removeEventListener("pagehide",flush);
+      window.removeEventListener("beforeunload",flush);
     };
-  }, []);
-  return { onText, onImages, flush };
+  },[enabled,retrying]);
+  return {onText,onImages,flush,seed,failed,retry:()=>{setFailed(false);retry(n=>n+1);}};
 }

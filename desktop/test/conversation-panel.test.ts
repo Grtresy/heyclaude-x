@@ -26,7 +26,7 @@ const { document } = installFakeDom({
     return { connections: [], model: "", mode: "ask", ...themeSaved };
   },
   listSessions: empty, spaceActivity: empty, updateStatus: async () => null, takeStateWarnings: empty,
-  getView: async () => view, getDraft: async () => "", remoteAliases: empty, sharedSshHosts: empty, mobileStatus: async () => undefined,
+  getView: async () => view, readComposerDraft: async () => ({text:"",images:[]}), writeComposerDraft: async () => {}, remoteAliases: empty, sharedSshHosts: empty, mobileStatus: async () => undefined,
 });
 const { act, createElement: h } = await import("react");
 const { createRoot } = await import("react-dom/client");

@@ -3,7 +3,7 @@
 // closed, quitting). A draft is keyed by the session's ID as the session list knows it ("start": the start page).
 // Issue #83: a draft's images go to their own file in draft-images/ beside it (0600, written at once); the list says
 // which file is whose. At most DRAFT_MAX_IMAGE_SETS drafts keep images: older ones lose theirs, not their text.
-import { createHash } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { MAX_USER_IMAGES, MAX_USER_IMAGE_TOTAL_BYTES } from "../../../src/limits";
@@ -29,6 +29,8 @@ export class DraftStore {
   private drafts = new Map<string, Entry>();
   private timer?: NodeJS.Timeout;
   private dirty = false;
+  // Immutable files in the last published manifest must outlive a failed replacement.
+  private committed=new Set<string>();
   private readonly delayMs: number;
   private readonly write: (file: string, data: string) => void;
   private readonly now: () => number;
@@ -49,6 +51,7 @@ export class DraftStore {
       const images = typeof entry.images === "string" && IMAGE_FILE.test(entry.images) ? entry.images : undefined;
       if (entry.text || images || entry.memoryOff===true) this.drafts.set(id, { ...(entry.memoryOff===true?{memoryOff:true}:{}), text: entry.text.slice(0, DRAFT_MAX_CHARS), at: entry.at, ...(images ? { images } : {}) });
     }
+    this.committed=this.imageNames();
     this.removeStrayImages();
   }
 
@@ -85,15 +88,27 @@ export class DraftStore {
     this.put(id, { ...entry, text: value, at: this.now() });
   }
 
+  snapshot(id:string) {
+    const images=this.getImages(id,true);
+    return {text:this.get(id),images:images.map(b=>new Uint8Array(b))};
+  }
+
   /** Issue #83: the images waiting in a draft's composer (nothing when they cannot be read back). */
-  getImages(id: string): Buffer[] {
+  getImages(id: string,strict=false): Buffer[] {
     const name = this.drafts.get(id)?.images;
     if (!name) return [];
     try {
       const value: unknown = JSON.parse(fs.readFileSync(path.join(this.imageDir, name), "utf8"));
-      if (!isObject(value) || !Array.isArray(value.images)) return [];
-      return value.images.filter((b): b is string => typeof b === "string").slice(0, MAX_USER_IMAGES).map(b => Buffer.from(b, "base64"));
-    } catch { return []; }
+      if (!isObject(value) || !Array.isArray(value.images) || !value.images.length ||
+          value.images.length>MAX_USER_IMAGES || !value.images.every(b=>typeof b==="string"))throw Error();
+      const decoded=value.images.map(b=>Buffer.from(b,"base64"));
+      if(decoded.some((b,i)=>!b.length||b.toString("base64")!==(value.images as string[])[i])||
+        decoded.reduce((sum,b)=>sum+b.length,0)>MAX_USER_IMAGE_TOTAL_BYTES)throw Error();
+      return decoded;
+    } catch {
+      if(strict)throw new Error("草稿图片无法完整读回，原稿已保留");
+      return [];
+    }
   }
 
   /** Issue #83: no images removes them (sent, or all removed). Within the limits of one message, or refused. */
@@ -109,7 +124,7 @@ export class DraftStore {
       return;
     }
     if (images.length > MAX_USER_IMAGES || images.reduce((n, i) => n + i.byteLength, 0) > MAX_USER_IMAGE_TOTAL_BYTES) throw new Error("草稿里的图片超出一条消息的上限");
-    const name = createHash("sha256").update(id).digest("hex").slice(0, 32) + ".json";
+    const name = randomBytes(16).toString("hex") + ".json";
     writePrivateAtomic(path.join(this.imageDir, name), JSON.stringify({ id, images: images.map(i => Buffer.from(i).toString("base64")) }));
     if (entry?.images && entry.images !== name) this.removeImageFile(entry.images);
     this.put(id, { ...entry, text: entry?.text ?? "", at: this.now(), images: name });
@@ -132,7 +147,10 @@ export class DraftStore {
     this.schedule();
   }
 
+  private imageNames(){return new Set([...this.drafts.values()].flatMap(e=>e.images?[e.images]:[]));}
+
   private removeImageFile(name: string) {
+    if(this.committed.has(name))return;
     try { fs.unlinkSync(path.join(this.imageDir, name)); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error("未能删除草稿图片"); }
   }
@@ -141,7 +159,7 @@ export class DraftStore {
   private removeStrayImages() {
     let names: string[];
     try { names = fs.readdirSync(this.imageDir); } catch { return; }
-    const used = new Set([...this.drafts.values()].map(e => e.images));
+    const used = this.committed;
     for (const name of names) if (IMAGE_FILE.test(name) && !used.has(name)) this.removeImageFile(name);
   }
 
@@ -151,6 +169,7 @@ export class DraftStore {
     const entry = this.drafts.get(from);
     if (!entry) return;
     this.drafts.delete(from);
+    this.delete(to);
     this.drafts.set(to, entry);
     this.schedule();
   }
@@ -163,6 +182,9 @@ export class DraftStore {
     this.dirty = false;
     try {
       this.write(this.options.file, JSON.stringify({ drafts: Object.fromEntries(this.drafts) }));
+      const previous=this.committed;
+      this.committed=this.imageNames();
+      for(const name of previous)this.removeImageFile(name);
     } catch {
       this.dirty = true;
       console.error("未能保存输入框草稿，内容仍在内存里");

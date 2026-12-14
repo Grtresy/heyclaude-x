@@ -61,12 +61,30 @@ const readPreview = (file: Blob) => new Promise<string | undefined>((resolve) =>
   reader.readAsDataURL(file);
 });
 
+async function decodeImage(bytes:Uint8Array){
+  const meta=await api.inspectImage(bytes);
+  const preview=await readPreview(new Blob([bytes as BlobPart],{type:meta.mimeType}));
+  return {id:crypto.randomUUID(),bytes,meta,preview};
+}
+
+/** Construct the entire seed before exposing an editable input. Do not drop a broken picture silently. */
+export async function composerSeed(text:string,images:Uint8Array[]){
+  const initialAttachments:Attachment[]=[];
+  for(const bytes of images) {
+    const attachment=await decodeImage(bytes);
+    const problem=attachmentProblem(initialAttachments,attachment.meta);
+    if(problem)throw Error(problem);
+    initialAttachments.push(attachment);
+  }
+  return {initialDraft:text,initialAttachments};
+}
+
 /**
  * The draft lives here, not in the conversation (issue #19): a keystroke re-renders the composer alone, never the
  * message list. `initialDraft` and `onDraftChange` are the seam for keeping a draft per session (issue #20).
  * `onSend` gets the text; the box is cleared at once and the text put back if sending fails.
  */
-export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, onContinue, initialDraft = "", onDraftChange, onImagesChange, onRecovered, ref, welcome, environment, onEnvironment, onModel, filesTarget, onFilesChange }: {
+export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, onContinue, initialDraft = "", initialAttachments = [], onDraftChange, onImagesChange, onRecovered, ref, welcome, environment, onEnvironment, onModel, filesTarget, onFilesChange }: {
   view: SessionView; mode: Mode; onMode: (m: Mode) => void; onError: (e: unknown) => void;
   files: string[]; onSend: (text: string, images: Uint8Array[]) => Promise<void>; onContinue?: () => void;
   /** Issue #93: sends the message after the running turn ends (onSend while busy joins the running turn). */
@@ -75,7 +93,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   /** Where dropped files resolve: the session (default), or on the start page the chosen folder (undefined: none chosen yet). */
   filesTarget?: FilesTarget; onFilesChange?: () => Promise<void>;
   onModel?: (choice: { model?: string; effort?: EffortLevel | null }) => void;
-  initialDraft?: string; onDraftChange?: (text: string) => void; ref?: Ref<ComposerHandle>;
+  initialAttachments?:Attachment[]; initialDraft?: string; onDraftChange?: (text: string) => void; ref?: Ref<ComposerHandle>;
   /** Issue #83: the attached images changed (added, removed, sent, put back). */
   onImagesChange?: (images: Uint8Array[]) => void;
   onRecovered?:(token:string)=>Promise<void>;
@@ -132,7 +150,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   const [dismissed, setDismissed] = useState(false);
   const [selection, setSelection] = useState(0);
   const [dragging, setDragging] = useState(false);
-  const [attachments, setAttachmentsState] = useState<Attachment[]>([]);
+  const [attachments, setAttachmentsState] = useState<Attachment[]>(initialAttachments);
   const attached = useRef<Attachment[]>([]);
   attached.current = attachments;
   const imagesChanged = useRef(onImagesChange);
@@ -154,11 +172,9 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
     const restored:Attachment[]=[];
     for (const bytes of list) {
       try {
-        const meta = await api.inspectImage(bytes);
-        if (!mounted.current || attachmentProblem([...attached.current,...restored], meta)) return;
-        const preview = await readPreview(new Blob([bytes as BlobPart], { type: meta.mimeType }));
-        if (!mounted.current) return;
-        restored.push({ id: `${Date.now()}-${Math.random()}`, bytes, meta, preview });
+        const image=await decodeImage(bytes);
+        if(!mounted.current || attachmentProblem([...attached.current,...restored],image.meta))return;
+        restored.push(image);
       } catch { if(atomic)return false; }
     }
     if(!mounted.current||!restored.length)return false;

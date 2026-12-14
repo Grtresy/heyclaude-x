@@ -51,7 +51,8 @@ try {
     const keys=[draft.draftId,...(draft.others??[]).map(r=>r.id)];
     return Promise.all(keys.map(async id=>{
       const key="chat:"+id;
-      return {text:await api.getDraft(key),images:(await api.getDraftImages(key)).map(i=>Array.from(i))};
+      const {text,images}=await api.readComposerDraft(key,"local");
+      return {text,images:images.map(i=>Array.from(i))};
     }));
   });
 
@@ -60,7 +61,7 @@ try {
   await page.locator(".composer img").first().waitFor();
   let cleaned=false;
   for(let i=0;i<60;i++){
-    const inSession=await page.evaluate(id=>window.heyclaude.getDraftImages(id),first.id);
+    const inSession=await page.evaluate(async id=>(await window.heyclaude.readComposerDraft(id,"local")).images,first.id);
     if(inSession.length===1&&Buffer.from(inSession[0]).equals(png)&&!(await readDrafts()).some(d=>d.images.length)){cleaned=true;break;}
     await page.waitForTimeout(50);
   }
@@ -97,7 +98,7 @@ try {
   assert(drafts.some(d=>d.text==="另一条被排队的首条"));
   assert(drafts.some(d=>!d.text&&d.images.length===1&&Buffer.from(d.images[0]).equals(png)));
   assert(drafts.some(d=>d.text==="后写的另一条"&&d.images.length===4));
-  assert.equal(await page.evaluate(id=>window.heyclaude.getDraft(id),first.id),"后写的另一条");
+  assert.equal(await page.evaluate(async id=>(await window.heyclaude.readComposerDraft(id,"local")).text,first.id),"后写的另一条");
   assert(!(await page.evaluate(()=>window.heyclaude.listSessions())).some(s=>s.id===parked));
   assert.equal(lab.events.filter(e=>e.type==="user_message").length,2);
   await lab.app.close();
@@ -105,7 +106,7 @@ try {
   const saved=await lab.page.evaluate(async()=>{
     const api=window.heyclaude;
     const draft=await api.prepareChat("local");
-    return Promise.all([draft.draftId,...(draft.others??[]).map(d=>d.id)].map(id=>api.getDraftImages("chat:"+id)));
+    return Promise.all([draft.draftId,...(draft.others??[]).map(d=>d.id)].map(async id=>(await api.readComposerDraft("chat:"+id,"local")).images));
   });
   assert.equal(saved.flat().length,5);
   assert(saved.flat().every(i=>Buffer.from(i).equals(png)));

@@ -666,12 +666,9 @@ export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi, ReviewApi 
   pickFiles(target: FilesTarget): Promise<PickedFiles | null>;
   listChanges(sessionId: string): Promise<FileChange[]>;
   taskOutput(sessionId: string, taskId: string): Promise<string>;
-  /** Issue #20: the unsent text of a session's composer, kept on this computer only. */
-  getDraft(sessionId: string): Promise<string>;
-  saveDraft(sessionId: string, text: string, owner?: string): Promise<void>;
-  /** Issue #83: the images of a composer's draft. */
-  getDraftImages(sessionId: string): Promise<Uint8Array[]>;
-  saveDraftImages(sessionId: string, images: Uint8Array[], owner?: string): Promise<void>;
+  /** Text and images of one local draft. Writes omit unchanged fields. */
+  readComposerDraft(id:string,owner?:string):Promise<{text:string;images:Uint8Array[]}>;
+  writeComposerDraft(id:string,owner:string|undefined,text?:string,images?:Uint8Array[]):Promise<void>;
   /** Issue #20: open a workspace file in an editor, show it in Finder, or copy its path. Checked against the workspace first. */
   fileAction(sessionId: string, path: string, action: FileAction, line?: number): Promise<string | undefined>;
   /** The embedded terminal: a shell in the session's working folder (its worktree when it is in one). */

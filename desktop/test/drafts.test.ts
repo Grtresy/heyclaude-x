@@ -148,3 +148,30 @@ test("Code memory opt-out follows its draft across edits, attachments, move and 
   again.memoryOff("project-code:other",false);
   assert(!new DraftStore({file}).memoryOff("project-code:other"));
 });
+
+test("an interrupted replacement never pairs the previous text with a different image",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"drafts.json");
+  const original=new DraftStore({file});
+  original.set("id","初稿");
+  original.setImages("id",[Uint8Array.of(1)]);
+  original.flushChecked();
+  for(const next of [[Uint8Array.of(2)],[]]) {
+    const broken=new DraftStore({file,write(){throw Error("磁盘已满");}});
+    broken.setImages("id",next);
+    broken.set("id","改稿");
+    assert.throws(()=>broken.flushChecked());
+    const recovered=new DraftStore({file});
+    assert.equal(recovered.get("id"),"初稿");
+    assert.deepEqual(recovered.getImages("id").map(b=>[...b]),[[1]]);
+  }
+  const saved=new DraftStore({file});
+  saved.setImages("id",[Uint8Array.of(3)]);
+  saved.set("id","第三稿");
+  saved.flushChecked();
+  const recovered=new DraftStore({file});
+  assert.equal(recovered.get("id"),"第三稿");
+  assert.deepEqual(recovered.getImages("id").map(b=>[...b]),[[3]]);
+  assert.equal((await readdir(path.join(dir,"draft-images"))).length,1);
+});
