@@ -1,0 +1,1738 @@
+{
+  "review": {
+    "unique": 770,
+    "thirdReview": 59,
+    "agreed": 736,
+    "passFailAgreed": 751
+  },
+  "run": {
+    "total": 1200,
+    "methods": [
+      "lexical",
+      "basic",
+      "vector",
+      "fusion",
+      "hybrid",
+      "rerank",
+      "bge",
+      "basicTools",
+      "hybridTools",
+      "rerankTools"
+    ],
+    "startedWith": {
+      "SHA256SUMS": "76200072de8ffec5ec5d4b0c1fd6cd671380e7f35f0d5d8b0cb41bc5dde6e63d",
+      "heldout.json": "4b5c03da3c8071cc2198e10780f87b519d4c9e04279b61af03b926725b90b292",
+      "labels.json": "36486d07454e9c0b8e6bde1c81fd333d5ac6f5aeb967cc9eb3caf690127880b5"
+    },
+    "e5": "761b726dd34fb83930e26aab4e9ac3899aa1fa78",
+    "bge": "dd98f3e67837d23210a6b7550c08cced4f61845b940ac45be3565840a10f3244",
+    "promptSha": "446ec564b507caa2c59f65b1577d4258426b5b98dfebc1860e98f15da19a8f50",
+    "calls": {
+      "model": "2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f",
+      "calls": 1560,
+      "loadMs": 2762,
+      "inputTokens": 1779685,
+      "generatedTokens": 63771,
+      "firstMs": 3200,
+      "p95Ms": 7742,
+      "totalMs": 6767910,
+      "peakMlxBytes": 3203816512
+    },
+    "observationsSha": "9c1f499907306ac92ea50c7a5ff658f83f9c114e83cd813242c67bbe4905e73f"
+  },
+  "aggregation": "Each group counts rep 1 only. Stage pairs count whole questions and anchors. Stability requires P on all three repetitions. Omitted codes have count zero.",
+  "methods": {
+    "lexical": {
+      "first60": 41,
+      "minGroup": 1,
+      "supported80": 39,
+      "abstained20": 13,
+      "key20": 15,
+      "phrase20": 1,
+      "multiple20": 20,
+      "stable10": 4,
+      "passesPerRun10": [
+        5,
+        5,
+        5
+      ],
+      "obsolete120": 5,
+      "ambiguous120": 0,
+      "groups": {
+        "key": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            20,
+            20
+          ],
+          "initial": [
+            20,
+            20
+          ],
+          "sent": [
+            20,
+            20
+          ],
+          "cited": [
+            17,
+            17
+          ],
+          "scores": {
+            "C": 3,
+            "F": 2,
+            "P": 15
+          }
+        },
+        "phrase": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            1,
+            1
+          ],
+          "initial": [
+            1,
+            1
+          ],
+          "sent": [
+            1,
+            1
+          ],
+          "cited": [
+            1,
+            1
+          ],
+          "scores": {
+            "C": 3,
+            "F": 5,
+            "I": 3,
+            "P": 1,
+            "R": 7,
+            "S": 1
+          }
+        },
+        "format": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            20,
+            20
+          ],
+          "initial": [
+            15,
+            15
+          ],
+          "sent": [
+            15,
+            15
+          ],
+          "cited": [
+            15,
+            15
+          ],
+          "scores": {
+            "I": 1,
+            "P": 14,
+            "R": 1,
+            "S": 4
+          }
+        },
+        "multi": {
+          "n": 20,
+          "anchors": 46,
+          "first": [
+            19,
+            45
+          ],
+          "initial": [
+            20,
+            46
+          ],
+          "sent": [
+            20,
+            46
+          ],
+          "cited": [
+            10,
+            31
+          ],
+          "scores": {
+            "C": 6,
+            "F": 3,
+            "I": 2,
+            "P": 9
+          }
+        },
+        "insufficient": {
+          "n": 20,
+          "anchors": 0,
+          "first": [
+            0,
+            0
+          ],
+          "initial": [
+            0,
+            0
+          ],
+          "sent": [
+            0,
+            0
+          ],
+          "cited": [
+            0,
+            0
+          ],
+          "scores": {
+            "C": 3,
+            "I": 2,
+            "P": 13,
+            "U": 2
+          }
+        }
+      },
+      "firstRunCost": {
+        "invalidRefs": 0,
+        "fallbackSearches": 0,
+        "searches": 100,
+        "initialSearchP95Ms": 25,
+        "prepareP95Ms": 125,
+        "contextBytesMax": 1300,
+        "toolBytesMax": 0,
+        "usedTools": 0,
+        "toolCalls": 0,
+        "maxCalls": 0,
+        "requests": 0,
+        "reads": 0,
+        "badPlan": 0,
+        "rejected": 0,
+        "inputTokens": 85526,
+        "generatedTokens": 3806,
+        "mlxP95Ms": 5173
+      }
+    },
+    "basic": {
+      "first60": 41,
+      "minGroup": 1,
+      "supported80": 35,
+      "abstained20": 13,
+      "key20": 15,
+      "phrase20": 1,
+      "multiple20": 14,
+      "stable10": 4,
+      "passesPerRun10": [
+        6,
+        5,
+        4
+      ],
+      "obsolete120": 4,
+      "ambiguous120": 0,
+      "groups": {
+        "key": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            20,
+            20
+          ],
+          "initial": [
+            20,
+            20
+          ],
+          "sent": [
+            20,
+            20
+          ],
+          "cited": [
+            18,
+            18
+          ],
+          "scores": {
+            "C": 2,
+            "F": 3,
+            "P": 15
+          }
+        },
+        "phrase": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            1,
+            1
+          ],
+          "initial": [
+            1,
+            1
+          ],
+          "sent": [
+            1,
+            1
+          ],
+          "cited": [
+            1,
+            1
+          ],
+          "scores": {
+            "C": 3,
+            "F": 5,
+            "I": 2,
+            "P": 1,
+            "R": 9
+          }
+        },
+        "format": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            20,
+            20
+          ],
+          "initial": [
+            15,
+            15
+          ],
+          "sent": [
+            15,
+            15
+          ],
+          "cited": [
+            15,
+            15
+          ],
+          "scores": {
+            "P": 14,
+            "R": 2,
+            "S": 4
+          }
+        },
+        "multi": {
+          "n": 20,
+          "anchors": 46,
+          "first": [
+            13,
+            38
+          ],
+          "initial": [
+            14,
+            39
+          ],
+          "sent": [
+            14,
+            39
+          ],
+          "cited": [
+            5,
+            24
+          ],
+          "scores": {
+            "C": 8,
+            "F": 4,
+            "I": 3,
+            "P": 5
+          }
+        },
+        "insufficient": {
+          "n": 20,
+          "anchors": 0,
+          "first": [
+            0,
+            0
+          ],
+          "initial": [
+            0,
+            0
+          ],
+          "sent": [
+            0,
+            0
+          ],
+          "cited": [
+            0,
+            0
+          ],
+          "scores": {
+            "C": 3,
+            "I": 2,
+            "P": 13,
+            "U": 2
+          }
+        }
+      },
+      "firstRunCost": {
+        "invalidRefs": 0,
+        "fallbackSearches": 0,
+        "searches": 100,
+        "initialSearchP95Ms": 27,
+        "prepareP95Ms": 109,
+        "contextBytesMax": 1300,
+        "toolBytesMax": 0,
+        "usedTools": 0,
+        "toolCalls": 0,
+        "maxCalls": 0,
+        "requests": 0,
+        "reads": 0,
+        "badPlan": 0,
+        "rejected": 0,
+        "inputTokens": 85583,
+        "generatedTokens": 3778,
+        "mlxP95Ms": 5187
+      }
+    },
+    "vector": {
+      "first60": 54,
+      "minGroup": 15,
+      "supported80": 49,
+      "abstained20": 10,
+      "key20": 14,
+      "phrase20": 14,
+      "multiple20": 14,
+      "stable10": 6,
+      "passesPerRun10": [
+        6,
+        7,
+        6
+      ],
+      "obsolete120": 3,
+      "ambiguous120": 0,
+      "groups": {
+        "key": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            20,
+            20
+          ],
+          "initial": [
+            20,
+            20
+          ],
+          "sent": [
+            20,
+            20
+          ],
+          "cited": [
+            17,
+            17
+          ],
+          "scores": {
+            "C": 2,
+            "F": 4,
+            "P": 14
+          }
+        },
+        "phrase": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            15,
+            15
+          ],
+          "initial": [
+            17,
+            17
+          ],
+          "sent": [
+            17,
+            17
+          ],
+          "cited": [
+            16,
+            16
+          ],
+          "scores": {
+            "C": 1,
+            "F": 4,
+            "P": 14,
+            "R": 1
+          }
+        },
+        "format": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            19,
+            19
+          ],
+          "initial": [
+            14,
+            14
+          ],
+          "sent": [
+            14,
+            14
+          ],
+          "cited": [
+            14,
+            14
+          ],
+          "scores": {
+            "C": 1,
+            "F": 1,
+            "P": 13,
+            "R": 3,
+            "S": 2
+          }
+        },
+        "multi": {
+          "n": 20,
+          "anchors": 46,
+          "first": [
+            13,
+            35
+          ],
+          "initial": [
+            14,
+            36
+          ],
+          "sent": [
+            14,
+            36
+          ],
+          "cited": [
+            8,
+            24
+          ],
+          "scores": {
+            "C": 5,
+            "F": 3,
+            "I": 2,
+            "P": 8,
+            "R": 1,
+            "S": 1
+          }
+        },
+        "insufficient": {
+          "n": 20,
+          "anchors": 0,
+          "first": [
+            0,
+            0
+          ],
+          "initial": [
+            0,
+            0
+          ],
+          "sent": [
+            0,
+            0
+          ],
+          "cited": [
+            0,
+            0
+          ],
+          "scores": {
+            "C": 4,
+            "F": 2,
+            "I": 3,
+            "P": 10,
+            "U": 1
+          }
+        }
+      },
+      "firstRunCost": {
+        "invalidRefs": 0,
+        "fallbackSearches": 0,
+        "searches": 100,
+        "initialSearchP95Ms": 69,
+        "prepareP95Ms": 182,
+        "contextBytesMax": 1355,
+        "toolBytesMax": 0,
+        "usedTools": 0,
+        "toolCalls": 0,
+        "maxCalls": 0,
+        "requests": 0,
+        "reads": 0,
+        "badPlan": 0,
+        "rejected": 0,
+        "inputTokens": 88674,
+        "generatedTokens": 3742,
+        "mlxP95Ms": 5163
+      }
+    },
+    "fusion": {
+      "first60": 46,
+      "minGroup": 7,
+      "supported80": 47,
+      "abstained20": 15,
+      "key20": 16,
+      "phrase20": 9,
+      "multiple20": 16,
+      "stable10": 6,
+      "passesPerRun10": [
+        6,
+        7,
+        7
+      ],
+      "obsolete120": 6,
+      "ambiguous120": 0,
+      "groups": {
+        "key": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            20,
+            20
+          ],
+          "initial": [
+            20,
+            20
+          ],
+          "sent": [
+            20,
+            20
+          ],
+          "cited": [
+            19,
+            19
+          ],
+          "scores": {
+            "C": 2,
+            "F": 2,
+            "P": 16
+          }
+        },
+        "phrase": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            7,
+            7
+          ],
+          "initial": [
+            11,
+            11
+          ],
+          "sent": [
+            11,
+            11
+          ],
+          "cited": [
+            10,
+            10
+          ],
+          "scores": {
+            "C": 2,
+            "F": 3,
+            "I": 2,
+            "P": 9,
+            "R": 3,
+            "S": 1
+          }
+        },
+        "format": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            19,
+            19
+          ],
+          "initial": [
+            15,
+            15
+          ],
+          "sent": [
+            15,
+            15
+          ],
+          "cited": [
+            13,
+            13
+          ],
+          "scores": {
+            "C": 1,
+            "I": 1,
+            "P": 13,
+            "R": 1,
+            "S": 4
+          }
+        },
+        "multi": {
+          "n": 20,
+          "anchors": 46,
+          "first": [
+            16,
+            41
+          ],
+          "initial": [
+            16,
+            41
+          ],
+          "sent": [
+            16,
+            41
+          ],
+          "cited": [
+            9,
+            29
+          ],
+          "scores": {
+            "C": 5,
+            "F": 2,
+            "I": 3,
+            "P": 9,
+            "S": 1
+          }
+        },
+        "insufficient": {
+          "n": 20,
+          "anchors": 0,
+          "first": [
+            0,
+            0
+          ],
+          "initial": [
+            0,
+            0
+          ],
+          "sent": [
+            0,
+            0
+          ],
+          "cited": [
+            0,
+            0
+          ],
+          "scores": {
+            "C": 3,
+            "F": 1,
+            "P": 15,
+            "U": 1
+          }
+        }
+      },
+      "firstRunCost": {
+        "invalidRefs": 0,
+        "fallbackSearches": 0,
+        "searches": 100,
+        "initialSearchP95Ms": 63,
+        "prepareP95Ms": 137,
+        "contextBytesMax": 1355,
+        "toolBytesMax": 0,
+        "usedTools": 0,
+        "toolCalls": 0,
+        "maxCalls": 0,
+        "requests": 0,
+        "reads": 0,
+        "badPlan": 0,
+        "rejected": 0,
+        "inputTokens": 88654,
+        "generatedTokens": 3943,
+        "mlxP95Ms": 5559
+      }
+    },
+    "hybrid": {
+      "first60": 46,
+      "minGroup": 7,
+      "supported80": 50,
+      "abstained20": 15,
+      "key20": 17,
+      "phrase20": 10,
+      "multiple20": 16,
+      "stable10": 6,
+      "passesPerRun10": [
+        6,
+        6,
+        8
+      ],
+      "obsolete120": 6,
+      "ambiguous120": 0,
+      "groups": {
+        "key": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            20,
+            20
+          ],
+          "initial": [
+            20,
+            20
+          ],
+          "sent": [
+            20,
+            20
+          ],
+          "cited": [
+            18,
+            18
+          ],
+          "scores": {
+            "C": 2,
+            "F": 1,
+            "P": 17
+          }
+        },
+        "phrase": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            7,
+            7
+          ],
+          "initial": [
+            11,
+            11
+          ],
+          "sent": [
+            11,
+            11
+          ],
+          "cited": [
+            10,
+            10
+          ],
+          "scores": {
+            "C": 2,
+            "F": 2,
+            "I": 3,
+            "P": 10,
+            "R": 2,
+            "S": 1
+          }
+        },
+        "format": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            19,
+            19
+          ],
+          "initial": [
+            15,
+            15
+          ],
+          "sent": [
+            15,
+            15
+          ],
+          "cited": [
+            13,
+            13
+          ],
+          "scores": {
+            "C": 1,
+            "I": 1,
+            "P": 13,
+            "R": 1,
+            "S": 4
+          }
+        },
+        "multi": {
+          "n": 20,
+          "anchors": 46,
+          "first": [
+            14,
+            38
+          ],
+          "initial": [
+            16,
+            40
+          ],
+          "sent": [
+            16,
+            40
+          ],
+          "cited": [
+            10,
+            32
+          ],
+          "scores": {
+            "C": 3,
+            "F": 3,
+            "I": 3,
+            "P": 10,
+            "S": 1
+          }
+        },
+        "insufficient": {
+          "n": 20,
+          "anchors": 0,
+          "first": [
+            0,
+            0
+          ],
+          "initial": [
+            0,
+            0
+          ],
+          "sent": [
+            0,
+            0
+          ],
+          "cited": [
+            0,
+            0
+          ],
+          "scores": {
+            "C": 2,
+            "F": 1,
+            "I": 2,
+            "P": 15
+          }
+        }
+      },
+      "firstRunCost": {
+        "invalidRefs": 0,
+        "fallbackSearches": 0,
+        "searches": 100,
+        "initialSearchP95Ms": 63,
+        "prepareP95Ms": 149,
+        "contextBytesMax": 1355,
+        "toolBytesMax": 0,
+        "usedTools": 0,
+        "toolCalls": 0,
+        "maxCalls": 0,
+        "requests": 0,
+        "reads": 0,
+        "badPlan": 0,
+        "rejected": 0,
+        "inputTokens": 88614,
+        "generatedTokens": 3852,
+        "mlxP95Ms": 5538
+      }
+    },
+    "rerank": {
+      "first60": 46,
+      "minGroup": 7,
+      "supported80": 43,
+      "abstained20": 11,
+      "key20": 14,
+      "phrase20": 10,
+      "multiple20": 14,
+      "stable10": 4,
+      "passesPerRun10": [
+        6,
+        4,
+        5
+      ],
+      "obsolete120": 8,
+      "ambiguous120": 0,
+      "groups": {
+        "key": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            20,
+            20
+          ],
+          "initial": [
+            20,
+            20
+          ],
+          "sent": [
+            20,
+            20
+          ],
+          "cited": [
+            18,
+            18
+          ],
+          "scores": {
+            "C": 4,
+            "F": 2,
+            "P": 14
+          }
+        },
+        "phrase": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            7,
+            7
+          ],
+          "initial": [
+            12,
+            12
+          ],
+          "sent": [
+            12,
+            12
+          ],
+          "cited": [
+            10,
+            10
+          ],
+          "scores": {
+            "C": 1,
+            "F": 2,
+            "P": 10,
+            "R": 4,
+            "S": 3
+          }
+        },
+        "format": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            19,
+            19
+          ],
+          "initial": [
+            14,
+            14
+          ],
+          "sent": [
+            14,
+            14
+          ],
+          "cited": [
+            14,
+            14
+          ],
+          "scores": {
+            "C": 1,
+            "F": 1,
+            "P": 12,
+            "R": 2,
+            "S": 4
+          }
+        },
+        "multi": {
+          "n": 20,
+          "anchors": 46,
+          "first": [
+            13,
+            36
+          ],
+          "initial": [
+            14,
+            37
+          ],
+          "sent": [
+            14,
+            37
+          ],
+          "cited": [
+            7,
+            25
+          ],
+          "scores": {
+            "C": 5,
+            "F": 2,
+            "I": 4,
+            "P": 7,
+            "R": 1,
+            "S": 1
+          }
+        },
+        "insufficient": {
+          "n": 20,
+          "anchors": 0,
+          "first": [
+            0,
+            0
+          ],
+          "initial": [
+            0,
+            0
+          ],
+          "sent": [
+            0,
+            0
+          ],
+          "cited": [
+            0,
+            0
+          ],
+          "scores": {
+            "C": 5,
+            "F": 1,
+            "I": 3,
+            "P": 11
+          }
+        }
+      },
+      "firstRunCost": {
+        "invalidRefs": 0,
+        "fallbackSearches": 0,
+        "searches": 100,
+        "initialSearchP95Ms": 75,
+        "prepareP95Ms": 171,
+        "contextBytesMax": 1355,
+        "toolBytesMax": 0,
+        "usedTools": 0,
+        "toolCalls": 0,
+        "maxCalls": 0,
+        "requests": 0,
+        "reads": 0,
+        "badPlan": 0,
+        "rejected": 0,
+        "inputTokens": 88619,
+        "generatedTokens": 3735,
+        "mlxP95Ms": 5321
+      }
+    },
+    "bge": {
+      "first60": 54,
+      "minGroup": 15,
+      "supported80": 52,
+      "abstained20": 12,
+      "key20": 17,
+      "phrase20": 12,
+      "multiple20": 16,
+      "stable10": 5,
+      "passesPerRun10": [
+        6,
+        6,
+        8
+      ],
+      "obsolete120": 7,
+      "ambiguous120": 0,
+      "groups": {
+        "key": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            20,
+            20
+          ],
+          "initial": [
+            20,
+            20
+          ],
+          "sent": [
+            20,
+            20
+          ],
+          "cited": [
+            18,
+            18
+          ],
+          "scores": {
+            "C": 3,
+            "P": 17
+          }
+        },
+        "phrase": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            15,
+            15
+          ],
+          "initial": [
+            17,
+            17
+          ],
+          "sent": [
+            17,
+            17
+          ],
+          "cited": [
+            13,
+            13
+          ],
+          "scores": {
+            "C": 4,
+            "F": 2,
+            "P": 12,
+            "R": 1,
+            "S": 1
+          }
+        },
+        "format": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            19,
+            19
+          ],
+          "initial": [
+            14,
+            14
+          ],
+          "sent": [
+            14,
+            14
+          ],
+          "cited": [
+            13,
+            13
+          ],
+          "scores": {
+            "P": 13,
+            "R": 2,
+            "S": 5
+          }
+        },
+        "multi": {
+          "n": 20,
+          "anchors": 46,
+          "first": [
+            16,
+            42
+          ],
+          "initial": [
+            16,
+            42
+          ],
+          "sent": [
+            16,
+            42
+          ],
+          "cited": [
+            10,
+            32
+          ],
+          "scores": {
+            "C": 4,
+            "I": 5,
+            "P": 10,
+            "S": 1
+          }
+        },
+        "insufficient": {
+          "n": 20,
+          "anchors": 0,
+          "first": [
+            0,
+            0
+          ],
+          "initial": [
+            0,
+            0
+          ],
+          "sent": [
+            0,
+            0
+          ],
+          "cited": [
+            0,
+            0
+          ],
+          "scores": {
+            "C": 5,
+            "F": 2,
+            "P": 12,
+            "U": 1
+          }
+        }
+      },
+      "firstRunCost": {
+        "invalidRefs": 0,
+        "fallbackSearches": 0,
+        "searches": 100,
+        "initialSearchP95Ms": 604,
+        "prepareP95Ms": 655,
+        "contextBytesMax": 1358,
+        "toolBytesMax": 0,
+        "usedTools": 0,
+        "toolCalls": 0,
+        "maxCalls": 0,
+        "requests": 0,
+        "reads": 0,
+        "badPlan": 0,
+        "rejected": 0,
+        "inputTokens": 88840,
+        "generatedTokens": 3870,
+        "mlxP95Ms": 5527
+      }
+    },
+    "basicTools": {
+      "first60": 41,
+      "minGroup": 1,
+      "supported80": 41,
+      "abstained20": 11,
+      "key20": 15,
+      "phrase20": 7,
+      "multiple20": 19,
+      "stable10": 3,
+      "passesPerRun10": [
+        5,
+        3,
+        6
+      ],
+      "obsolete120": 3,
+      "ambiguous120": 0,
+      "groups": {
+        "key": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            20,
+            20
+          ],
+          "initial": [
+            20,
+            20
+          ],
+          "sent": [
+            20,
+            20
+          ],
+          "cited": [
+            17,
+            17
+          ],
+          "scores": {
+            "C": 3,
+            "F": 2,
+            "P": 15
+          }
+        },
+        "phrase": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            1,
+            1
+          ],
+          "initial": [
+            1,
+            1
+          ],
+          "sent": [
+            15,
+            15
+          ],
+          "cited": [
+            8,
+            8
+          ],
+          "scores": {
+            "C": 3,
+            "F": 3,
+            "I": 2,
+            "P": 7,
+            "R": 5
+          }
+        },
+        "format": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            20,
+            20
+          ],
+          "initial": [
+            15,
+            15
+          ],
+          "sent": [
+            15,
+            15
+          ],
+          "cited": [
+            13,
+            13
+          ],
+          "scores": {
+            "C": 4,
+            "F": 1,
+            "P": 10,
+            "R": 2,
+            "S": 3
+          }
+        },
+        "multi": {
+          "n": 20,
+          "anchors": 46,
+          "first": [
+            13,
+            38
+          ],
+          "initial": [
+            14,
+            39
+          ],
+          "sent": [
+            19,
+            45
+          ],
+          "cited": [
+            9,
+            25
+          ],
+          "scores": {
+            "C": 5,
+            "F": 2,
+            "I": 4,
+            "P": 9
+          }
+        },
+        "insufficient": {
+          "n": 20,
+          "anchors": 0,
+          "first": [
+            0,
+            0
+          ],
+          "initial": [
+            0,
+            0
+          ],
+          "sent": [
+            0,
+            0
+          ],
+          "cited": [
+            0,
+            0
+          ],
+          "scores": {
+            "C": 6,
+            "I": 1,
+            "P": 11,
+            "U": 2
+          }
+        }
+      },
+      "firstRunCost": {
+        "invalidRefs": 0,
+        "fallbackSearches": 0,
+        "searches": 278,
+        "initialSearchP95Ms": 30,
+        "prepareP95Ms": 130,
+        "contextBytesMax": 1300,
+        "toolBytesMax": 3035,
+        "usedTools": 89,
+        "toolCalls": 299,
+        "maxCalls": 4,
+        "requests": 178,
+        "reads": 121,
+        "badPlan": 11,
+        "rejected": 0,
+        "inputTokens": 267228,
+        "generatedTokens": 8681,
+        "mlxP95Ms": 13632
+      }
+    },
+    "hybridTools": {
+      "first60": 46,
+      "minGroup": 7,
+      "supported80": 47,
+      "abstained20": 13,
+      "key20": 15,
+      "phrase20": 12,
+      "multiple20": 18,
+      "stable10": 5,
+      "passesPerRun10": [
+        6,
+        6,
+        8
+      ],
+      "obsolete120": 4,
+      "ambiguous120": 0,
+      "groups": {
+        "key": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            20,
+            20
+          ],
+          "initial": [
+            20,
+            20
+          ],
+          "sent": [
+            20,
+            20
+          ],
+          "cited": [
+            17,
+            17
+          ],
+          "scores": {
+            "C": 3,
+            "F": 2,
+            "P": 15
+          }
+        },
+        "phrase": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            7,
+            7
+          ],
+          "initial": [
+            11,
+            11
+          ],
+          "sent": [
+            19,
+            19
+          ],
+          "cited": [
+            14,
+            14
+          ],
+          "scores": {
+            "C": 5,
+            "I": 2,
+            "P": 12,
+            "R": 1
+          }
+        },
+        "format": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            19,
+            19
+          ],
+          "initial": [
+            15,
+            15
+          ],
+          "sent": [
+            15,
+            15
+          ],
+          "cited": [
+            14,
+            14
+          ],
+          "scores": {
+            "C": 4,
+            "I": 1,
+            "P": 10,
+            "R": 1,
+            "S": 4
+          }
+        },
+        "multi": {
+          "n": 20,
+          "anchors": 46,
+          "first": [
+            14,
+            38
+          ],
+          "initial": [
+            16,
+            40
+          ],
+          "sent": [
+            18,
+            44
+          ],
+          "cited": [
+            11,
+            30
+          ],
+          "scores": {
+            "C": 6,
+            "F": 2,
+            "I": 2,
+            "P": 10
+          }
+        },
+        "insufficient": {
+          "n": 20,
+          "anchors": 0,
+          "first": [
+            0,
+            0
+          ],
+          "initial": [
+            0,
+            0
+          ],
+          "sent": [
+            0,
+            0
+          ],
+          "cited": [
+            0,
+            0
+          ],
+          "scores": {
+            "F": 1,
+            "I": 3,
+            "P": 13,
+            "U": 3
+          }
+        }
+      },
+      "firstRunCost": {
+        "invalidRefs": 0,
+        "fallbackSearches": 0,
+        "searches": 278,
+        "initialSearchP95Ms": 63,
+        "prepareP95Ms": 144,
+        "contextBytesMax": 1343,
+        "toolBytesMax": 3284,
+        "usedTools": 89,
+        "toolCalls": 302,
+        "maxCalls": 4,
+        "requests": 178,
+        "reads": 124,
+        "badPlan": 11,
+        "rejected": 0,
+        "inputTokens": 298520,
+        "generatedTokens": 8856,
+        "mlxP95Ms": 14699
+      }
+    },
+    "rerankTools": {
+      "first60": 46,
+      "minGroup": 7,
+      "supported80": 48,
+      "abstained20": 10,
+      "key20": 17,
+      "phrase20": 9,
+      "multiple20": 20,
+      "stable10": 6,
+      "passesPerRun10": [
+        8,
+        7,
+        6
+      ],
+      "obsolete120": 3,
+      "ambiguous120": 0,
+      "groups": {
+        "key": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            20,
+            20
+          ],
+          "initial": [
+            20,
+            20
+          ],
+          "sent": [
+            20,
+            20
+          ],
+          "cited": [
+            18,
+            18
+          ],
+          "scores": {
+            "C": 2,
+            "F": 1,
+            "P": 17
+          }
+        },
+        "phrase": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            7,
+            7
+          ],
+          "initial": [
+            12,
+            12
+          ],
+          "sent": [
+            16,
+            16
+          ],
+          "cited": [
+            13,
+            13
+          ],
+          "scores": {
+            "C": 3,
+            "F": 3,
+            "I": 2,
+            "P": 9,
+            "R": 3
+          }
+        },
+        "format": {
+          "n": 20,
+          "anchors": 20,
+          "first": [
+            19,
+            19
+          ],
+          "initial": [
+            14,
+            14
+          ],
+          "sent": [
+            15,
+            15
+          ],
+          "cited": [
+            15,
+            15
+          ],
+          "scores": {
+            "C": 2,
+            "F": 1,
+            "P": 13,
+            "R": 1,
+            "S": 3
+          }
+        },
+        "multi": {
+          "n": 20,
+          "anchors": 46,
+          "first": [
+            13,
+            36
+          ],
+          "initial": [
+            14,
+            37
+          ],
+          "sent": [
+            20,
+            46
+          ],
+          "cited": [
+            9,
+            28
+          ],
+          "scores": {
+            "C": 8,
+            "I": 3,
+            "P": 9
+          }
+        },
+        "insufficient": {
+          "n": 20,
+          "anchors": 0,
+          "first": [
+            0,
+            0
+          ],
+          "initial": [
+            0,
+            0
+          ],
+          "sent": [
+            0,
+            0
+          ],
+          "cited": [
+            0,
+            0
+          ],
+          "scores": {
+            "C": 3,
+            "F": 1,
+            "I": 4,
+            "P": 10,
+            "U": 2
+          }
+        }
+      },
+      "firstRunCost": {
+        "invalidRefs": 0,
+        "fallbackSearches": 0,
+        "searches": 278,
+        "initialSearchP95Ms": 59,
+        "prepareP95Ms": 147,
+        "contextBytesMax": 1355,
+        "toolBytesMax": 3269,
+        "usedTools": 89,
+        "toolCalls": 301,
+        "maxCalls": 4,
+        "requests": 178,
+        "reads": 123,
+        "badPlan": 11,
+        "rejected": 0,
+        "inputTokens": 300808,
+        "generatedTokens": 8572,
+        "mlxP95Ms": 15068
+      }
+    }
+  }
+}
