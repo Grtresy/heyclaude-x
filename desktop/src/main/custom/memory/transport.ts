@@ -118,7 +118,18 @@ export class MemoryTransport {
     this.seen.add(m.id);
     const stop=new AbortController();
     this.calls.set(m.id,stop);
-    stop.signal.addEventListener("abort",()=>{if(stop.signal.reason==="revoked")respond(denied);},{once:true});
+    let settled=false;
+    const interrupted=()=>{
+      if(settled)return;
+      settled=true;
+      active.job.interrupted();
+      active.item.memoryReceipt=active.job.receipt("received");
+      this.emit(active.item);
+    };
+    stop.signal.addEventListener("abort",()=>{
+      interrupted();
+      if(stop.signal.reason==="revoked")respond(denied);
+    },{once:true});
     try {
       const result=await active.job.call(m.projectReadGrant,m.id,m.name,m.input,stop.signal).catch(()=>denied);
       if(stop.signal.aborted||this.active!==active)return;
@@ -126,8 +137,12 @@ export class MemoryTransport {
       if(!job.valid) {respond(denied);return;}
       if(!respond(result)||this.active!==active)return;
       job.reported(result,m.input);
+      settled=true;
       item.memoryReceipt=job.receipt("received");
       this.emit(item);
-    } finally {if(this.calls.get(m.id)===stop)this.calls.delete(m.id);}
+    } finally {
+      if(this.calls.get(m.id)===stop)this.calls.delete(m.id);
+      if(!settled)interrupted();
+    }
   }
 }

@@ -73,6 +73,7 @@ export class EvidenceJob {
   private initial:LocalEvidence[]=[];
   private issued:LocalEvidence[]=[];
   private incomplete=false;
+  private reportedBytes=0;
   private outstanding=new Set<string>();
   private replace=false;
   private context?:ProjectContext;
@@ -174,10 +175,12 @@ export class EvidenceJob {
       this.delivered=true;
     }
   }
+  interrupted(){this.incomplete=true;}
   /** Only the specific result handed to the live socket joins the answer's receipt. */
   reported(result:ToolResult,input?:Record<string,unknown>) {
     if(!this.delivered||!this.turn||!this.valid)return;
     if(result.isError){this.incomplete=true;return;}
+    this.reportedBytes+=Buffer.byteLength(result.text);
     const data=JSON.parse(result.text) as {items:{ref:string;limited?:boolean}[];coverage:string;limit?:boolean;next?:string};
     if(typeof input?.cursor==="string")this.outstanding.delete(input.cursor);
     if(data.next)this.outstanding.add(data.next);
@@ -191,7 +194,7 @@ export class EvidenceJob {
   }
   receipt(phase:EvidenceReceipt["phase"]):EvidenceReceipt {
     return {id:this.id,phase,refs:structuredClone([...this.initial,...this.issued]),
-      ...(this.turn?.usage??{calls:0,bytes:0}),coverage:this.incomplete||this.outstanding.size?"partial":this.context?.coverage,preferences:!!this.context?.preferences,
+      calls:this.turn?.usage.calls??0,bytes:this.reportedBytes,coverage:this.incomplete||this.outstanding.size?"partial":this.context?.coverage,preferences:!!this.context?.preferences,
       changed:this.context?.changed};
   }
   async call(grant:string,id:string,tool:ProjectTool,params:unknown,signal:AbortSignal):Promise<ToolResult> {

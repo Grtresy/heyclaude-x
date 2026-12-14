@@ -790,3 +790,38 @@ test("the first-turn owner can distinguish explicit deletion from a routine clos
     assert(!last(b.socket));
   }
 });
+
+test("cancelled and revoked reads spend a call but no delivery bytes, and never claim complete coverage again",async t=>{
+  for(const exit of ["timeout","revoke","disconnect"]){
+    const {make,db,catalog,scope}=await setup(t);
+    const {socket,s,send,user,received}=make();
+    send();await settle(()=>!!last(socket));received();
+    const msg=last(socket),refs=user().memoryReceipt!.refs;
+    const request={type:"tool_call" as const,id:"after",messageId:msg.id!,name:"project_search" as const,
+      projectReadGrant:msg.projectReadGrant!,input:{query:q}};
+    let release!:()=>void,entered=false;
+    const gate=new Promise<void>(r=>release=r);
+    const search=db.search;
+    db.search=async(...args)=>{entered=true;await gate;return search(...args);};
+    socket.receive(request);await settle(()=>entered);
+    if(exit==="timeout")socket.receive({type:"cancel",target:"tool_call",id:"after",reason:"timeout"});
+    if(exit==="revoke"){catalog.revoke(scope.id);s.invalidateMemory();}
+    if(exit==="disconnect")socket.emit("close");
+    const r=user().memoryReceipt!;
+    assert.equal(r.coverage,"partial",exit);
+    assert.equal(r.calls,1);
+    assert.equal(r.bytes,0);
+    assert.deepEqual(r.refs,refs);
+    release();
+    await delay(15);
+    assert(!socket.sent.some(m=>m.type==="tool_result"&&m.id==="after"&&!m.isError));
+    if(exit==="timeout"){
+      socket.receive({...request,id:"next"});
+      await settle(()=>socket.sent.some(m=>m.type==="tool_result"&&m.id==="next"));
+      const current=user().memoryReceipt!;
+      assert.equal(current.coverage,"partial");
+      assert.equal(current.calls,2);
+      assert(current.bytes>0&&current.refs.length>refs.length);
+    }
+  }
+});
