@@ -4,8 +4,13 @@ import {createHash} from "node:crypto";
 import {mkdir,open,rename} from "node:fs/promises";
 import path from "node:path";
 
-const revision="50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b";
-const manifest=[
+const ranker=process.argv[3]==="--ranker";
+const repository=ranker?"Xenova/bge-reranker-base":"mlx-community/Qwen3-4B-Instruct-2507-4bit";
+const revision=ranker?"280bcc27a84e0b898c251e06fddb25171bd9b101":"50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b";
+const manifest=ranker?[
+  ["tokenizer.json",17098079,"48564c5c7d3fa64d85d95e65414a542385f88b0f128fd8d4163fd7a57f2be05c"],
+  ["model_quantized.onnx",279301077,"dd98f3e67837d23210a6b7550c08cced4f61845b940ac45be3565840a10f3244"],
+]:[
   ["config.json",938,"ce8b8eccd1cdf6d8a30767f58e8ff858dd15eab5"],
   ["generation_config.json",238,"432531a002c181a19de338313d2375e9d7494d7e"],
   ["model.safetensors.index.json",63964,"4741a210f9920c2949ca73bbb2a7ce9583e7fd83"],
@@ -15,7 +20,7 @@ const manifest=[
   ["model.safetensors",2263022417,"2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f"],
 ];
 const directory=process.argv[2];
-if(!directory||process.argv.length!==3)throw Error("Supply a new disposable directory for the optional 2.3 GB MLX benchmark.");
+if(!directory||process.argv.length!==(ranker?4:3))throw Error("Supply a new disposable directory and optionally --ranker.");
 await mkdir(directory,{mode:0o700});
 for(const [name,size,hash] of manifest){
   const target=path.join(directory,name);
@@ -24,7 +29,7 @@ for(const [name,size,hash] of manifest){
   if(hash.length===40)digest.update("blob "+size+"\0");
   let bytes=0;
   async function download(){
-    let url=new URL("https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit/resolve/"+revision+"/"+name);
+    let url=new URL("https://huggingface.co/"+repository+"/resolve/"+revision+"/"+(name.endsWith(".onnx")?"onnx/":"")+name);
     for(let i=0;i<6;i++){
       if(url.protocol!=="https:"||!/(^|\.)(huggingface\.co|hf\.co)$/.test(url.hostname)||url.username||url.password)
         throw Error("Unexpected source");
