@@ -290,9 +290,12 @@ test("forgotten intermediate evidence leaves no identity behind and marks revers
   for(const target of [book,new Knowledge(db)]){
     const now=await target.select(full,"丙地");
     assert(!now.partial&&now.records[0].local.record===last.id);
-    const earlier=await target.select(full,"之前为什么改到丙地？");
-    assert(earlier.partial);
-    assert.deepEqual(earlier.records.map(r=>r.item.excerpt),["丙地"]);
+    for(const question of ["之前为什么改到丙地？","怎么改到丙地的？","改到丙地的原因是什么？",
+      "丙地最初是怎么定下来的？","原定丙地吗？","What was the reason for switching to 丙地?"]){
+      const earlier=await target.select(full,question);
+      assert(earlier.partial,question);
+      assert.deepEqual(earlier.records.map(r=>r.item.excerpt),["丙地"]);
+    }
   }
   await record({status:"confirmed",statement:"丁城",supersedes:last.id});
   const later=await book.select(full,"丁城原来怎么定的？");
@@ -305,4 +308,33 @@ test("forgotten intermediate evidence leaves no identity behind and marks revers
   const search=await turn.call(turn.grant,"1","project_search",{query:"丁城原来怎么定的？"});
   assert.equal(JSON.parse(search.text).coverage,"partial");
   assert(!search.text.includes(mid.statement));
+});
+
+test("every topic in a multi-subject question expands verified conflicting claims before trimming",async t=>{
+  const {record,book,full,begin,index}=lab(t);
+  await index.scan();
+  const add=(topic:string,statement:string)=>record({status:"confirmed",topic,statement});
+  await add("开幕式场地","海岛国际交流中心");
+  await add("过夜安排","红杉营地");
+  await add("过夜安排","玉桂宾馆");
+  const q="海岛国际交流中心和红杉营地定了吗？";
+  const result=await book.select(full,q);
+  assert.equal(result.records.length,3);
+  assert(!result.partial&&!result.changed);
+  assert.deepEqual(result.records.filter(r=>r.item.conflict).map(r=>r.item.excerpt).sort(),
+    ["【过夜安排】红杉营地","【过夜安排】玉桂宾馆"].sort());
+  const first=begin();
+  const initial=await first.prepare(q,result);
+  assert.equal(initial.items.filter(i=>i.conflict).length,2);
+  first.end();
+  await add("开幕式场地","青山剧院");
+  const current=await book.select(full,q);
+  assert(current.partial);
+  assert.equal(current.records.length,3);
+  assert(current.records.every(r=>r.item.conflict));
+  const next=begin();
+  assert.equal((await next.prepare(q,current)).coverage,"partial");
+  const extra=await next.call(next.grant,"a","project_search",{query:q});
+  assert.equal(JSON.parse(extra.text).coverage,"partial");
+  next.end();
 });

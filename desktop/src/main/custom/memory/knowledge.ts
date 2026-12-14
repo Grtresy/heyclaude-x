@@ -277,7 +277,7 @@ export class Knowledge {
     const revision=this.readRevision(a.projectId),{data,options}=this.ledger.current;
     if(!options.enabled)return {records:[],changed:false};
     const project=a.projectId,folder=a.folder?.rel;
-    const history=/之前|为何|为什么|原来|当时|历史|曾经|变更|旧版|原先|previous|earlier|why/i.test(question);
+    const history=/之前|为何|为什么|原来|当时|历史|曾经|变更|旧版|原先|最初|原定|起初|原因|缘由|怎么改|如何改|怎么定的|如何决定|\b(?:previous(?:ly)?|earlier|why|initially|originally|reasons? for|history of|how did)\b/i.test(question);
     const visible=data.filter(row=>row.project===project && row.entry.enabled).map(r=>r.entry)
       .filter(r=>!folder || r.support?.name.startsWith(folder+"/"))
       .filter(r=>exactPassage(question,r.statement,r.topic??null,""));
@@ -341,16 +341,6 @@ async function relatedDecisions(visible:Decision[],hits:Decision[],history:boole
     if(!anchor) {
       anchor=hit;
       if(end.status!=="superseded")primary=end;
-      // Give a conflicting live decision a place ahead of distant historical records.
-      const topic=primary?.topic?topicOf(primary):hit.topic?topicOf(hit):undefined;
-      if(topic) {
-        const peers=visible.filter(r=>r.topic&&r.status!=="superseded"&&topicOf(r)===topic)
-          .sort((a,b)=>Number(b.status==="confirmed")-Number(a.status==="confirmed"));
-        for(const r of peers) {
-          if(checked.size>=12&&!checked.has(r)){partial=true;break;}
-          if(await valid(r))found.add(r);
-        }
-      }
     }
     if(history) {
       let before=hit;
@@ -362,6 +352,16 @@ async function relatedDecisions(visible:Decision[],hits:Decision[],history:boole
       }
       if(before.historyIncomplete)partial=true;
     }
+  }
+  // Expand every matched topic after following direct hits. Verify competing claims before
+  // spending the remaining budget on duplicate corroboration or unrelated proposals.
+  const topics=new Map<string,Decision>();
+  for(const row of found)if(row.topic&&!topics.has(topicOf(row)))topics.set(topicOf(row),row);
+  const peers=visible.filter(r=>r.topic&&r.status!=="superseded"&&!found.has(r)&&topics.has(topicOf(r)));
+  const rank=(r:Decision)=>r.status!=="confirmed"?0:topics.get(topicOf(r))?.statement===r.statement?1:2;
+  for(const peer of peers.sort((a,b)=>rank(b)-rank(a))) {
+    if(checked.size>=12&&!checked.has(peer)){partial=true;break;}
+    if(await valid(peer))found.add(peer);
   }
   const priority=(d:DecisionView)=>d.id===primary?.id&&d.status==="confirmed"?8:d.conflict?7:
     primary?.topic&&d.topic&&topicOf(d)===topicOf(primary)&&d.status==="confirmed"?6:
