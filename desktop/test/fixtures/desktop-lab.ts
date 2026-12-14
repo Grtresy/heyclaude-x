@@ -2,6 +2,8 @@
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { WebSocketServer, type WebSocket } from "ws";
 import { once } from "node:events";
+import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, realpathSync } from "node:fs";
 import os from "node:os";
@@ -10,16 +12,34 @@ import type { ClientMsg } from "../../../src/protocol";
 
 export async function desktopLab(stack?:Pick<import("./e2e-stack").E2EStack,"serverUrl"|"mockUrl"|"token">) {
   if(stack&&(!/^ws:\/\/127\.0\.0\.1:\d+$/.test(stack.serverUrl)||!/^http:\/\/127\.0\.0\.1:\d+$/.test(stack.mockUrl)))throw Error("loopback only");
+  const packaged=process.env.HC_TEST_BUNDLE;
+  let executablePath:string=createRequire(import.meta.url)("electron");
+  if(packaged){
+    assert.equal(process.platform,"darwin");
+    const base=realpathSync(os.tmpdir());
+    const bundle=realpathSync(packaged);
+    assert.match(path.relative(base,bundle),/^hc-fork-[a-zA-Z0-9]{6}\/test bundle\/heyClaude-darwin-arm64\/heyClaude\.app$/);
+    const identifier=execFileSync("/usr/bin/plutil",["-extract","CFBundleIdentifier","raw","-o","-",path.join(bundle,"Contents/Info.plist")],{encoding:"utf8"}).trim();
+    assert.equal(identifier,"local.hc.forklab");
+    executablePath=path.join(bundle,"Contents/MacOS/heyClaude");
+    assert.equal(realpathSync(executablePath),executablePath);
+  }
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "hc-desktop-lab-")));
   const home = path.join(root, "home"), userData = path.join(root, "userData"), code = path.join(root, "code");
   for (const dir of [home, userData, code]) mkdirSync(dir, { mode: 0o700 });
+  if(packaged){
+    assert(!stack,"Packaged tests use local features only");
+    mkdirSync(path.join(home,"bin"),{mode:0o700});
+    writeFileSync(path.join(home,"bin","ssh"),"#!/bin/sh\nexit 99\n",{mode:0o700});
+  }
   const server = new WebSocketServer({ host:"127.0.0.1", port:0 });
   await once(server, "listening");
   const url = stack?.serverUrl??("ws://127.0.0.1:" + (server.address() as {port:number}).port);
   const token=stack?.token??"lab";
   const profile = { id:"local", name:"本机演示", testLoopback:true, kind:"direct", authMode:"api-key",
     serverUrl:url, apiBaseUrl:stack?.mockUrl??url.replace("ws:", "http:") };
-  writeFileSync(path.join(userData, "settings.json"), JSON.stringify({ selectedConnectionId:profile.id, connections:[profile], mode:"ask", lastWorkspace:code }));
+  writeFileSync(path.join(userData, "settings.json"), JSON.stringify({ selectedConnectionId:profile.id, connections:[packaged?
+    {id:profile.id,name:profile.name,kind:"ssh",host:"offline.invalid",isolation:"container",authMode:"claude-login"}:profile], mode:"ask", lastWorkspace:code }));
   let app: ElectronApplication;
   let page: Page;
   let sequence = 0;
@@ -58,20 +78,22 @@ export async function desktopLab(stack?:Pick<import("./e2e-stack").E2EStack,"ser
   });
   const shots = process.env.HC_SHOTS_DIR;
   return {
-    root, code, userData, mock, events, sockets, errors, get page() { return page; }, get app() { return app; },
+    root, code, userData, chatRoot:userData+(packaged?"-Chat":"-Chat-dev"), mock, events, sockets, errors, get page() { return page; }, get app() { return app; },
     async launch() {
       const env: Record<string,string> = { HOME:home, USERPROFILE:home, HEYCLAUDE_USER_DATA:userData, HEYCLAUDE_TEST_LOOPBACK:"1",
         HEYCLAUDE_TEST_SECRETS:"memory", HEYCLAUDE_TEST_RESUME_URL:url, HEYCLAUDE_TEST_RESUME_TOKEN:token };
       for (const key of ["PATH", "LANG", "TMPDIR", "SHELL", "DISPLAY", "XAUTHORITY", "SystemRoot", "TEMP", "TMP"]) {
         if (process.env[key]) env[key] = process.env[key]!;
       }
-      app = await _electron.launch({ executablePath:createRequire(import.meta.url)("electron"),
-        args:[path.resolve("."), ...(process.platform === "darwin" ? ["--use-mock-keychain"] : [])], env, timeout:20_000 });
+      if(packaged)Object.assign(env,{SHELL:"/bin/sh",ZDOTDIR:home,PATH:path.join(home,"bin")+":/usr/bin:/bin"});
+      app = await _electron.launch({ executablePath,
+        args:[...(packaged?[]:[path.resolve(".")]), ...(process.platform === "darwin" ? ["--use-mock-keychain"] : [])], env, timeout:20_000 });
+      assert.deepEqual(await app.evaluate(({app})=>[app.isPackaged,app.getPath("userData")]),[!!packaged,userData]);
       page = await app.firstWindow({timeout:15_000});
       page.setDefaultTimeout(6_000);
       page.on("pageerror", e => errors.push(e.message));
       await page.waitForFunction(() => !!window.heyclaude);
-      await page.evaluate(async p => window.heyclaude.saveSettings({ connections: [{...p, testLoopback:true, kind:"direct", authMode:"api-key", apiKey:"mock-api-key", token:p.token}], selectedConnectionId:p.id }),{...profile,token});
+      if(!packaged)await page.evaluate(async p => window.heyclaude.saveSettings({ connections: [{...p, testLoopback:true, kind:"direct", authMode:"api-key", apiKey:"mock-api-key", token:p.token}], selectedConnectionId:p.id }),{...profile,token});
       return page;
     },
     async shot(name:string,native=false) {

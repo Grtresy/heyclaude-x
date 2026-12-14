@@ -51,7 +51,7 @@ try {
   await input().waitFor();
   assert.equal(await tid("surface-chat").getAttribute("aria-pressed"), "true");
   await lab.shot("home");
-  assert(!existsSync(lab.userData+"-Chat-dev"));
+  assert(!existsSync(lab.chatRoot));
   await tid("mode-menu").click();
   await tid("mode-plan").click();
   await input().fill("未发的行程");
@@ -102,6 +102,7 @@ try {
   assert.equal(users()[0].content?.length,1);
   assert.equal(first.surface,"chat");
   assert.notEqual(first.workspace,lab.code);
+  assert.equal(path.dirname(path.dirname(first.workspace)),lab.chatRoot);
   assert.equal(readFileSync(path.join(first.workspace,"brief.csv"),"utf8"),"a,b");
   assert.equal(readFileSync(csv,"utf8"),"a,b");
   assert.deepEqual(readFileSync(path.join(first.workspace,"minutes.pdf")),readFileSync(pdf));
