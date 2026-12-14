@@ -86,7 +86,7 @@ export function firstRun(s: Schedule, from: number): number | undefined {
 
 const fmt = formatLocalTime;
 
-type StoredTask=ScheduledTask&{destination?:string};
+type StoredTask=ScheduledTask&{destination?:string;launchSource?:"schedule"|"manual"};
 const needsReview="任务的连接已变化。请在定时任务中核对目标并重新保存。";
 export class Scheduler {
   private tasks: StoredTask[] = [];
@@ -142,7 +142,9 @@ export class Scheduler {
         this.markNotStarted(t, "应用退出时还未开始");
       } else if (t.lastStatus === "running" || t.lastStatus === "needs_input") {
         this.needsRepair = true;
-        t.lastStatus = "error"; t.lastNote = "应用退出时还没跑完";
+        // Old versions sometimes kept an expired retry next to a live run. Delivery is now unknown.
+        delete t.retry;
+        t.lastStatus = "error"; t.lastNote = "应用退出时还没跑完，请先核对上次记录";
       }
       // A one-off task stays enabled while its run starts (issue #68); one that was starting when the app quit is done.
       if (t.schedule?.type === "once" && t.enabled && t.nextRunAt === undefined && t.retry === undefined) { t.enabled = false; this.needsRepair = true; }
@@ -172,7 +174,7 @@ export class Scheduler {
     this.persistQuietly();
   }
   private visible(t:StoredTask):ScheduledTask {
-    const {destination,reviewDestination,...rest}=t;
+    const {destination,reviewDestination,launchSource,...rest}=t;
     return {...rest,schedule:{...t.schedule},...(this.moved(t)?{reviewDestination:true,enabled:false,nextRunAt:undefined,retry:undefined}:{})};
   }
   list() {
@@ -300,8 +302,28 @@ export class Scheduler {
     this.persistQuietly();
   }
 
-  private markNotStarted(t: ScheduledTask, note: string) {
+  /** Make a queued dispatch non-replayable before handing it to the socket. */
+  beforeDispatch(taskId:string,sessionId:string) {
+    const t=this.tasks.find(x=>x.id===taskId);
+    if(!t||this.moved(t))throw new Error(needsReview);
+    if(t.lastStatus!=="queued")return;
+    if(t.lastSessionId&&t.lastSessionId!==sessionId)throw new Error("任务排队状态已变化，请核对");
+    t.lastStatus="running";
+    try {this.write();}
+    catch(error){
+      t.lastStatus="queued";
+      this.deps.onSaveError?.(error);
+      throw new Error("未能保存开始记录，排队任务没有发送");
+    }
+  }
+
+  private markNotStarted(t: StoredTask, note: string) {
     t.lastStatus = "skipped"; t.lastNote = note;
+    delete t.retry;
+    if(t.launchSource!=="schedule"){
+      if(t.launchSource!=="manual")t.lastNote+="，未核实运行来源，请手动核对";
+      return;
+    }
     if (t.schedule.type !== "once") return;
     const due = t.lastRunAt ?? this.now();
     t.enabled = true;
@@ -387,11 +409,14 @@ export class Scheduler {
    * #72 D: everything after the run is marked as starting is inside try/finally, so a failed save (a full disk) is a
    * run that did not start, never a task stuck as "still running".
    */
-  private async launch(t: ScheduledTask, note: string | undefined, auto?: { due: number; retry?: ScheduledTask["retry"] }) {
+  private async launch(t: StoredTask, note: string | undefined, auto?: { due: number; retry?: ScheduledTask["retry"] }) {
     this.starting.add(t.id);
     let failure: string | undefined;
     let retryable = true;
     try {
+      // Consume a retry before starting. Only a definite launch failure may re-arm the old attempt.
+      delete t.retry;
+      t.launchSource=auto?"schedule":"manual";
       t.lastRunAt = this.now();
       t.lastStatus = "running";
       t.lastNote = note;
@@ -409,8 +434,7 @@ export class Scheduler {
       this.starting.delete(t.id);
     }
     if (failure === undefined) {
-      delete t.retry;
-      if (auto && t.schedule.type === "once") t.enabled = false;
+      if (auto && t.schedule.type === "once" && !t.retry) t.enabled = false;
     } else if (!auto || !retryable || !this.scheduleRetry(t, failure, auto.due, note, auto.retry)) {
       const attempts = auto?.retry?.attempt ?? 0;
       delete t.retry;

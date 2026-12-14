@@ -925,6 +925,7 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
       resume,
       fork,
       task: task && { id: task.id, title: task.title, prompt: task.prompt, awayTimeoutMs: AWAY_TIMEOUT_MS,
+        beforeDispatch:()=>scheduler.beforeDispatch(task.id,session.meta.id),
         awayAction: task.awayAction === "deny" ? "deny" : "wait" },
     },
     workspace,

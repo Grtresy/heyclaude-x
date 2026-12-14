@@ -3574,3 +3574,21 @@ test("the queued prompt carrying an already displayed peer event cannot enter pr
     assert(clean?.kind==="user"&&clean.memorySource);
   }finally{await f.cleanup();}
 });
+
+test("a scheduled first prompt cannot cross the socket after a failed durable queue transition",async()=>{
+  let occupied=1,checked=0;
+  const queue=new RunQueue(()=>occupied);
+  queue.setLimit(1);
+  const f=await fixture({task:{id:"once",title:"once",prompt:"待确认",awayTimeoutMs:1000,
+    beforeDispatch:()=>{checked++;throw Error("任务没有发送");}}},{runQueue:queue});
+  try {
+    assert.equal(checked,0);
+    assert.equal(userMessages(f.socket).length,0);
+    occupied=0;queue.drain();
+    assert.equal(checked,1);
+    assert.equal(userMessages(f.socket).length,0);
+    queue.drain();
+    assert.equal(checked,1);
+    assert.equal(userMessages(f.socket).length,0);
+  }finally{await f.cleanup();}
+});

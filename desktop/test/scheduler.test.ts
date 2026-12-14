@@ -523,3 +523,96 @@ test("a queued first instruction cannot be edited or deleted after overlapping c
     assert.equal(s.list().length,0);
   }
 });
+
+test("manually queued one-offs never cause an automatic replay or lose their next date on close or crash",async t=>{
+  for(const enabled of [false,true])for(const close of [false,true]){
+    const dir=mkdtempSync(path.join(os.tmpdir(),"hc-manual-queue-"));
+    t.after(()=>rmSync(dir,{recursive:true,force:true}));
+    let now=1000,starts=0;
+    const file=path.join(dir,"tasks.json");
+    const deps={file,now:()=>now,start:async()=>String(++starts),isRunning:()=>false,onChange(){}};
+    const s=new Scheduler(deps);
+    const task=s.save({...base,title:"手动排队",enabled,schedule:{type:"once",at:3_601_000}});
+    await s.runNow(task.id);
+    s.report(task.id,"queued",undefined,"1");
+    if(close)s.notStarted(task.id,"退出","1");
+    const again=new Scheduler(deps);
+    now+=5000;await again.tick();
+    const restored=again.list()[0];
+    assert.equal(starts,1);
+    assert.equal(restored.enabled,enabled);
+    assert.equal(restored.nextRunAt,enabled?3_601_000:undefined);
+    assert.equal(restored.retry,undefined);
+    assert.equal("launchSource" in restored,false);
+    now=3_601_000;await again.tick();
+    assert.equal(starts,enabled?2:1);
+  }
+});
+
+test("a retry consumed before launch cannot be repeated from a running snapshot taken before the handshake returns",async t=>{
+  const dir=mkdtempSync(path.join(os.tmpdir(),"hc-retry-snapshot-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"tasks.json");
+  let now=1000,starts=0;
+  let snapshot=Buffer.alloc(0);
+  const deps={file,now:()=>now,isRunning:()=>false,onChange(){},start:async(task:ScheduledTask)=>{
+    if(++starts===1)throw Error("network");
+    s.report(task.id,"running",undefined,"retry");
+    snapshot=readFileSync(file);
+    return "retry";
+  }};
+  const s=new Scheduler(deps);
+  s.save({...base,title:"一次",schedule:{type:"once",at:2000}});
+  now=2000;await s.tick();
+  now=32_000;await s.tick();
+  assert.equal(starts,2);
+  writeFileSync(file,snapshot);
+  const next=new Scheduler(deps);
+  now+=1000;await next.tick();
+  assert.equal(starts,2);
+  assert(!next.list()[0].enabled);
+});
+
+test("a queued scheduled prompt reaches the wire only after durably leaving the replayable state",async t=>{
+  const dir=mkdtempSync(path.join(os.tmpdir(),"hc-queue-commit-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"tasks.json");
+  let now=1000,starts=0,errors=0;
+  const deps={file,now:()=>now,isRunning:()=>false,onChange(){},onSaveError(){errors++;},start:async()=>String(++starts)};
+  const s=new Scheduler(deps);
+  const task=s.save({...base,title:"once",schedule:{type:"once",at:2000}});
+  now=2000;await s.tick();
+  s.report(task.id,"queued",undefined,"1");
+  const queued=readFileSync(file);
+  assert.throws(()=>s.beforeDispatch(task.id,"different"),/变化/);
+  const open=fs.openSync;
+  const full=t.mock.method(fs,"openSync",(...args:Parameters<typeof fs.openSync>)=>{
+    if(args[1]==="wx")throw Object.assign(Error("full"),{code:"ENOSPC"});
+    return open(...args);
+  });
+  assert.throws(()=>s.beforeDispatch(task.id,"1"),/没有发送/);
+  full.mock.restore();
+  assert.equal(errors,1);
+  assert.equal(s.list()[0].lastStatus,"queued");
+  assert.deepEqual(readFileSync(file),queued);
+  s.beforeDispatch(task.id,"1");
+  const dispatched=JSON.parse(readFileSync(file,"utf8"));
+  assert.equal(dispatched.tasks[0].lastStatus,"running");
+  await new Scheduler(deps).tick();
+  assert.equal(starts,1);
+  // An old 'running' snapshot with an expired retry is just as uncertain.
+  Object.assign(dispatched.tasks[0],{enabled:true,retry:{due:now,at:now,attempt:1}});
+  writeFileSync(file,JSON.stringify(dispatched));
+  await new Scheduler(deps).tick();
+  assert.equal(starts,1);
+  const legacy=JSON.parse(queued.toString());
+  delete legacy.tasks[0].launchSource;
+  writeFileSync(file,JSON.stringify(legacy));
+  const unknown=new Scheduler(deps);
+  await unknown.tick();
+  assert.equal(starts,1);
+  assert.match(unknown.list()[0].lastNote!,/手动核对/);
+  writeFileSync(file,queued);
+  await new Scheduler(deps).tick();
+  assert.equal(starts,2,"only a known, unsent, automatically queued occurrence can be recovered");
+});

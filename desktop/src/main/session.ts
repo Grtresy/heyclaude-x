@@ -97,7 +97,7 @@ export interface SessionConfig {
   localSkills?: LocalSkillsSource;
   /** Unattended run started by a scheduled task: sends `prompt` once connected, and nobody is watching. */
   resume?: SavedSession;
-  task?: { id: string; title: string; prompt: string; awayTimeoutMs: number;
+  task?: { id: string; title: string; prompt: string; awayTimeoutMs: number; beforeDispatch?:()=>void;
     /** Issue #20: "deny" answers every step that needs the user with a denial at once instead of waiting. Never approves. */
     awayAction?: "wait" | "deny" };
   /**
@@ -982,7 +982,7 @@ export class LiveSession {
    * While Claude works, a server that queues messages (issue #17) takes this one into the same input stream; Claude
    * Code reads it when it is ready. Background events still wait for an idle agent.
    */
-  private sendPrompt(text: string, options: { continued?: boolean; images?: UserImageBlock[]; dispatch?: FirstDispatch; desktop?:boolean;allowMemory?:boolean } = {}) {
+  private sendPrompt(text: string, options: { beforeDispatch?:()=>void; continued?: boolean; images?: UserImageBlock[]; dispatch?: FirstDispatch; desktop?:boolean;allowMemory?:boolean } = {}) {
     this.cfg.verifyWorkspace?.();
     const append = this.canAppend;
     if (this.status !== "ready" && !append) throw new Error(this.status === "busy" ? "上一轮还没结束" : "还没连上服务器");
@@ -1034,6 +1034,7 @@ export class LiveSession {
         reason="消息较大，已保留正文和图片，本轮未附资料。";
         payload=undefined;
       }
+      options.beforeDispatch?.();
       if(payload&&job)this.memoryChannel.sent(item,job);
       else {job?.end();delete item.memoryReceipt;}
       if(reason)item.memoryReceipt={id,phase:"limited",reason,refs:[],calls:0,bytes:0};
@@ -2186,7 +2187,7 @@ export class LiveSession {
         if (reconnecting && !serverBusy && replayFinished) {
           this.finishTurn();
         } else this.services.runQueue?.drain();
-        if (this.cfg.task && !this.prompted) { this.prompted = true; this.sendPrompt(this.cfg.task.prompt); }
+        if (this.cfg.task && !this.prompted) { this.prompted = true; this.sendPrompt(this.cfg.task.prompt,{beforeDispatch:this.cfg.task.beforeDispatch}); }
         else this.flush();
         break;
       }
