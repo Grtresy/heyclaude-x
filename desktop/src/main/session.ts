@@ -314,7 +314,7 @@ const MAX_UI_RESULT = 6000;
 const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n) + `\n…（共 ${s.length} 字符，已截断）`);
 
 type PendingPrompt={
-  managed?:boolean; item?: UserItem; images?:UserImageBlock[]; original?:UserItem;
+  ticket?:string;desktop?:boolean;managed?:boolean; item?: UserItem; images?:UserImageBlock[]; original?:UserItem;
   display?:()=>void;cancel?:(closing:boolean)=>Uint8Array[]|void;
 };
 type Preflight={job:EvidenceJob;pending:PendingPrompt;timer:NodeJS.Timeout};
@@ -328,7 +328,7 @@ export class LiveSession {
   status: ConnStatus = "connecting";
   queueAhead?: number;
   releasingForQueue?: Promise<void>;
-  private waiting?: { managed?:boolean; item?: UserItem; original?: UserItem; cancel?: (closing: boolean) => Uint8Array[] | void; ticket: string };
+  private waiting?: PendingPrompt & {ticket:string};
   private ws!: SessionSocket;
   private connected = false;
   private detachedStatus: "ready" | "busy" = "ready";
@@ -997,7 +997,7 @@ export class LiveSession {
       this.push(item);
     };
     let parked=false;
-    const pending:PendingPrompt={item,images,managed:!!options.dispatch,
+    const pending:PendingPrompt={item,images,desktop:options.desktop,managed:!!options.dispatch,
       display:()=>{if(!parked){options.dispatch?.waiting();parked=true;}display();},
       cancel:closing=>{
         if (firstTitle && this.meta.title === firstTitle && !this.meta.titleByUser) this.meta.title = "新会话";
@@ -1071,10 +1071,9 @@ export class LiveSession {
   /** A local reservation. It blocks another admission before the first async read. */
   private prepareMessage(job:EvidenceJob,pending:PendingPrompt,commit:(job:EvidenceJob,payload?:EvidencePayload,reason?:string)=>void) {
     const item=pending.item!;
-    const ticket=randomUUID();
-    this.waiting={ticket,...pending};
+    this.waiting={...pending,ticket:pending.ticket??randomUUID()};
     const settle=(payload?:EvidencePayload,reason?:string)=>{
-      if(this.retrieving?.job!==job)return;
+      if(this.retrieving?.job!==job||this.retrieving.pending!==pending)return;
       if(!job.valid||!this.connected||this.status!=="ready"||(pending.original&&!payload)) {
         this.abortPreparation("记忆、连接或原文已变化。请核对后再发送。");
         return;
@@ -1099,10 +1098,12 @@ export class LiveSession {
     void work.then(payload=>settle(payload),()=>settle(undefined,"资料核对失败，本轮未附资料。"));
   }
 
-  private releasePreparation(){
+  private releasePreparation(restoreRetry=false){
     if(!this.retrieving)return;
     clearTimeout(this.retrieving.timer);
-    this.retrieving.job.end();
+    const {job,pending}=this.retrieving;
+    if(restoreRetry&&pending.original)this.memoryChannel.restoreRetry(pending.original,job);
+    else job.end();
     this.waiting=undefined;
     this.retrieving=undefined;
     this.queuePositionChanged(undefined);
@@ -1131,7 +1132,10 @@ export class LiveSession {
   }
   invalidateMemory(leaving=false) {
     this.memoryChannel.finish(true,true);
-    if(leaving && this.waiting?.item?.memorySource && !this.retrieving)this.cancelQueued(undefined,true);
+    if(leaving){
+      if(this.nextQueue.length){this.nextPaused=true;this.emitAux();}
+      if(this.waiting?.desktop&&(!this.retrieving||this.cfg.keepUnsent||this.waiting.managed))this.cancelQueued(undefined,false,true);
+    }
     this.abortPreparation("记忆范围或连接有变化，本轮没有发送。");
   }
 
@@ -1154,7 +1158,7 @@ export class LiveSession {
           const index=this.items.indexOf(pending.item);
           if(index>=0) this.items.splice(index,1);
           this.sentMessages.delete(pending.item.id);
-          if(this.cfg.keepUnsent && this.meta.projectId && this.meta.surface==="code") {
+          if(this.cfg.keepUnsent && (pending.desktop||this.meta.projectId&&this.meta.surface==="code")) {
             try {this.cfg.keepUnsent(pending.item.text,(pending.images??[]).map(i=>Buffer.from(i.data,"base64")));}
             catch(e){ this.emit.saveFailed?.(e); }
             this.emit.queueCancelled?.();
@@ -1164,7 +1168,8 @@ export class LiveSession {
         this.save();
       }
     }, () => {
-      this.waiting = { managed:pending.managed, item: pending.item, original: pending.original, cancel: pending.cancel, ticket: randomUUID() };
+      pending.ticket=randomUUID();
+      this.waiting = { ...pending, ticket:pending.ticket };
       try { pending.display?.(); }
       catch (error) { this.waiting = undefined; queue.remove(this); throw error; }
     });
@@ -1191,30 +1196,38 @@ export class LiveSession {
     if (!closing) void this.close().catch(error=>this.emit.saveFailed?.(error));
   }
 
-  cancelQueued(ticket = this.waiting?.ticket, closing = false) {
+  cancelQueued(ticket = this.waiting?.ticket, closing = false, leaving = false) {
     const entry = this.waiting;
     const preparing=this.retrieving?.pending;
     if (!entry || ticket !== entry.ticket || (!preparing&&!this.services.runQueue?.remove(this))) return;
-    if(preparing)this.releasePreparation();
+    if(preparing)this.releasePreparation(!leaving&&!closing);
     this.waiting = undefined;
     if (entry.managed && entry.item) {
       this.rollbackFirst(entry.item,entry.cancel,closing);
       this.services.runQueue?.drain();
       return;
     }
-    const restored = entry.cancel?.(closing)??preparing?.images?.map(image=>new Uint8Array(Buffer.from(image.data,"base64")));
+    const imageBytes=entry.desktop&&entry.images?.length?entry.images.map(i=>Buffer.from(i.data,"base64")):undefined;
+    const restored = entry.cancel?.(closing)??imageBytes?.map(image=>new Uint8Array(image));
     const item = entry.item;
     if (item) {
-      if (closing && entry.original) this.push(entry.original);
+      if (entry.original) this.push(entry.original);
       else {
-        this.items.splice(this.items.indexOf(item), 1);
+        const index=this.items.indexOf(item);
+        if(index>=0)this.items.splice(index,1);
         this.sentMessages.delete(item.id);
       }
     }
-    this.emit.queueCancelled?.(closing ? { text: item && !entry.original ? item.text : undefined } : undefined);
+    let kept=false;
+    if(item&&!entry.original&&entry.desktop&&(leaving||closing&&imageBytes)&&this.cfg.keepUnsent){
+      try {this.cfg.keepUnsent(item.text,imageBytes??[]);kept=true;}
+      catch(e){this.emit.saveFailed?.(e);}
+    }
+    this.emit.queueCancelled?.(closing||leaving&&!kept ? { text: item && !entry.original && !kept ? item.text : undefined } : undefined);
     this.save(false, !!item);
     this.services.runQueue?.drain();
-    if (!closing) this.flush(); // 等待用户消息时也可能来了后台事件。
+    if (leaving||closing||entry.original)return;
+    this.flush(); // 等待用户消息时也可能来了后台事件。
     return { text: item?.text ?? "", droppedImages: !restored && !!item?.images?.length, ...(restored && { images:restored }) };
   }
 
@@ -1228,6 +1241,8 @@ export class LiveSession {
 
   /** False when the connection turned out to be gone; the message then waits for a resend. */
   private transmit(message: UserMessage): boolean {
+    // The draft is sealed. A synchronous close during send must only reconcile delivery.
+    if(this.retrieving&&this.retrieving.pending.item?.id===message.id)this.retrieving=undefined;
     try { send(this.ws, message); return true; }
     catch (error) {
       if (!this.serverMessageIds) throw error;
@@ -1275,7 +1290,7 @@ export class LiveSession {
     const append = this.canAppend;
     if (this.status !== "ready" && !append) throw new Error(this.status === "busy" ? "上一轮还没结束" : "还没连上服务器");
     const preview: UserItem = { ...item, appended: undefined, delivery: undefined };
-    const pending:PendingPrompt={item:preview,original:item,display:()=>this.push(preview)};
+    const pending:PendingPrompt={item:preview,original:item,desktop:true,display:()=>this.push(preview)};
     const needsEvidence=item.memoryReceipt && item.memoryReceipt.phase!=="limited";
     if(needsEvidence&&append)throw new Error("请等待当前轮次结束后再核对送达状态");
     const again=(job?:EvidenceJob,payload?:EvidencePayload)=>{
@@ -1293,6 +1308,7 @@ export class LiveSession {
       this.save(true);
     };
     this.admit(append,()=>{
+      if(this.cfg.activeOwner?.()===false)throw new Error("连接已切换，本轮没有重发");
       if(needsEvidence){
         if(!this.sentMessages.has(id))throw new Error("请先核对上一条的送达状态，再新发一条消息。");
         const job=this.memoryChannel.retry(item);
@@ -1309,6 +1325,10 @@ export class LiveSession {
   private markUnconfirmed(m: Extract<ServerMsg, { type: "ready" }>) {
     const waiting = this.items.filter((i): i is UserItem => i.kind === "user" && (i.delivery === "sending"
       || m.resumed === "transcript" && (i.delivery === "queued" || i.delivery === "still_queued")));
+    if(m.resumed==="live"&&m.lastUserMessageId){
+      const known=this.userItem(m.lastUserMessageId);
+      if(known?.delivery==="unconfirmed"&&this.sentMessages.has(known.id)){this.setDelivery(known,"delivered");this.save();}
+    }
     const received = m.resumed === "live" ? waiting.findIndex((i) => i.id === m.lastUserMessageId) : -1;
     waiting.forEach((item, index) => this.setDelivery(item, index <= received ? "delivered" : "unconfirmed"));
     if (waiting.length) this.save();

@@ -245,3 +245,112 @@ test("a new event during preparation goes with the prompt without project contex
   assert(!last(a.socket).contextV1&&!a.user().memorySource&&!a.user().memoryReceipt);
   assert(!JSON.stringify(a.saved).includes(line));
 });
+
+const pixel={type:"image" as const,mimeType:"image/png" as const,data:Buffer.from("test picture").toString("base64")};
+
+test("withdrawal keeps its original ticket during handoff, and never affects another message",async t=>{
+  const {make,db}=await setup(t);
+  db.search=async()=>new Promise(()=>{});
+  const a=make(),b=make();
+  a.send();b.send();
+  const ticket=b.s.aux().queueTicket!;
+  a.s.cancelQueued();
+  assert(b.s.aux().retrieving);
+  assert.equal(b.s.aux().queueTicket,ticket);
+  assert.equal(b.s.cancelQueued(ticket)?.text,q);
+  b.send("second");
+  assert.notEqual(b.s.aux().queueTicket,ticket);
+  assert.equal(b.s.cancelQueued(ticket),undefined);
+  assert.equal(b.s.cancelQueued()?.text,"second");
+  assert(!last(b.socket));
+});
+
+test("a change of selection closes parked first chats, separates image drafts, and pauses nextQueue",async t=>{
+  const {make}=await setup(t);
+  const a=make(),b=make(),stash:Array<[string,Uint8Array[]]>=[];
+  const c=make(caps,{keepUnsent:(text,images)=>stash.push([text,images])});
+  a.send();await settle(()=>!!last(a.socket));a.received();
+  a.s.queueNext("wait for a manual restart");
+  const events:string[]=[];
+  b.s.sendUser(q,[],undefined,{waiting:()=>events.push("waiting"),commit:()=>events.push("sent"),cancelled:()=>events.push("cancelled")},true);
+  c.s.disableMemory();
+  c.s.sendUser("",[pixel],undefined,undefined,true);
+  b.s.invalidateMemory(true);c.s.invalidateMemory(true);a.s.invalidateMemory(true);
+  assert.deepEqual(events,["waiting","cancelled"]);
+  assert.equal(b.s.status,"closed");
+  assert.deepEqual(stash,[["",[Buffer.from("test picture")]]]);
+  a.done();
+  assert(a.s.aux().nextPaused);
+  assert.equal(prompts(a.socket).length,1);
+  assert(!last(b.socket)&&!last(c.socket));
+  a.s.resumeNext();await settle(()=>prompts(a.socket).length===2);
+});
+
+test("cancelling a retry keeps the unconfirmed original with its image and accepts a late receipt",async t=>{
+  const {make}=await setup(t);
+  const a=make();
+  a.s.sendUser(q,[pixel],undefined,undefined,true);await settle(()=>!!last(a.socket));
+  const id=last(a.socket).id!;
+  a.socket.terminate();
+  const next=a.reconnect();
+  const original=a.user();
+  a.s.resend(id);
+  assert(a.s.aux().retrieving);
+  assert(!a.s.cancelQueued(a.s.aux().queueTicket));
+  assert(a.user()===original&&a.user().delivery==="unconfirmed");
+  assert(!last(next));
+  assert.doesNotThrow(()=>a.s.resend(id));
+  a.s.cancelQueued();
+  next.receive({type:"user_message_status",id,state:"delivered"});
+  await delay(5);
+  assert.equal(a.user().memoryReceipt?.phase,"received");
+  assert.equal(a.user().delivery,"delivered");
+  assert(!last(next));
+});
+
+for(const asyncClose of [false,true]){
+  test("an error after sealing a draft preserves the original ID even with "+(asyncClose?"asynchronous":"synchronous")+" close",async t=>{
+    const {make}=await setup(t);
+    const a=make();
+    const before=a.socket.send.bind(a.socket);
+    let id="";
+    a.socket.send=raw=>{
+      const m=JSON.parse(raw);
+      if(m.type==="user_message"){id=m.id;throw Error("write failed");}
+      before(raw);
+    };
+    if(asyncClose)a.socket.terminate=()=>queueMicrotask(()=>a.socket.close(1006));
+    const phases:string[]=[];
+    a.s.sendUser(q,[],undefined,{waiting:()=>phases.push("park"),commit:()=>phases.push("commit"),cancelled:()=>phases.push("cancel")},true);
+    await settle(()=>!!id);
+    assert.deepEqual(phases,["park","commit"]);
+    assert.notEqual(a.s.status,"closed");
+    assert.equal(a.user().delivery,"unconfirmed");
+    assert.equal(a.user().id,id);
+    assert.equal(a.saved.at(-1)?.items.find(i=>i.kind==="user")?.id,id);
+    const next=a.reconnect();
+    a.s.resend(id);
+    await settle(()=>!!last(next));
+    assert.equal(last(next).id,id);
+    assert(last(next).contextV1);
+  });
+}
+
+test("a withdrawn retry cannot validate a later retry of the same message",async t=>{
+  const {make,db}=await setup(t);
+  const a=make();
+  a.send();await settle(()=>!!last(a.socket));
+  const id=a.user().id;
+  a.socket.terminate();
+  const next=a.reconnect();
+  const callbacks:(()=>void)[]=[];
+  db.validate=async()=>new Promise<void>(resolve=>callbacks.push(resolve));
+  a.s.resend(id);
+  a.s.cancelQueued();
+  a.s.resend(id);
+  assert.equal(callbacks.length,2);
+  callbacks[0]();await delay(5);
+  assert(!last(next));
+  callbacks[1]();await settle(()=>!!last(next));
+  assert.equal(last(next).id,id);
+});

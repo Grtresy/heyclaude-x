@@ -813,11 +813,17 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
         },
       }):undefined,
       keepUnsent:(text,images)=>{
-        const key=projectDraftPrefix(draftScope(profile))+randomUUID();
+        const chat=session.meta.surface==="chat"&&connectionScope(profile)===connectionScope(connectionById(profile.id))
+          ?chats(profile.id).prepare(session.meta.projectId,new Set(),true):undefined;
+        const key=chat?"chat:"+chat.draftId:projectDraftPrefix(draftScope(profile))+randomUUID();
+        if(chat){
+          const {model,mode,effort}=session.peerStartOptions;
+          chats(profile.id).setOptions(chat.draftId,{model,mode,effort:effort??null,memoryOff:session.meta.memoryOff});
+        }
         local.drafts.set(key,text);
         local.drafts.setImages(key,images);
         local.drafts.flush();
-        emit({type:"link_notice",message:"本轮未发送。可从新 Code 的工作文件夹菜单取回。"});
+        emit({type:"link_notice",message:chat?"本轮未发送。可在原连接新 Chat 的对话范围中取回草稿。":"本轮未发送。可从新 Code 的工作文件夹菜单取回。"});
       },
       verifyWorkspace:()=> {
         const bound=resume?.meta??scope;
@@ -1550,7 +1556,6 @@ function applySettings(patch: SettingsPatch) {
   const settings = store.saveSettings(patch ?? {});
   if (archiveWasOff && patch.autoArchive === true) setImmediate(() => autoArchiveSweep());
   if (patch.theme !== undefined) applyTheme(settings.theme);
-  if (patch.maxRunning !== undefined) runQueue.setLimit(settings.maxRunning!);
   // The local-skills switch takes effect at once for reads and for the start page's / menu; an open conversation's
   // menu follows at its next update, and what Claude was already told stays in that conversation.
   localSkillsOn = settings.localSkills !== false;
@@ -1584,7 +1589,10 @@ function applySettings(patch: SettingsPatch) {
   const changed = selectedId !== (settings.selectedConnectionId ?? "");
   const leaving=changed?inSpace():[];
   selectedId = settings.selectedConnectionId ?? "";
-  for(const session of leaving)session.invalidateMemory(true);
+  if(leaving.length||patch.maxRunning!==undefined)runQueue.batch(()=>{
+    for(const session of leaving)session.invalidateMemory(true);
+    if(patch.maxRunning!==undefined)runQueue.setLimit(settings.maxRunning!);
+  });
   if (patch.connections) syncSpaceSchedulers(schedulers, settings.connections!, makeScheduler, testing ? 2_000 : 20_000);
   if (changed) { fileBrowsers.clear(); resetView(); }
   else if (!view.meta && patch.connections) { view.aux = startPageAux(); pushView(); }

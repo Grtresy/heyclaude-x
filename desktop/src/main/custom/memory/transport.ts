@@ -51,6 +51,11 @@ export class MemoryTransport {
     this.suspect=undefined;
     return job;
   }
+  restoreRetry(item:UserItem,job:EvidenceJob) {
+    if(!job.valid||item.delivery!=="unconfirmed"||!this.enabled||this.active||this.suspect){job.end();return;}
+    this.suspect={item,job};
+    this.retryId=item.id;
+  }
   private forgetRetry() {
     this.suspect?.job.end();
     this.suspect=undefined;
@@ -77,7 +82,7 @@ export class MemoryTransport {
   }
   disconnect(){
     this.forgetRetry();
-    if(this.active&&this.active.item.delivery==="sending"){
+    if(this.active&&["sending","unconfirmed"].includes(this.active.item.delivery??"")){
       this.suspect=this.active;
       this.active=undefined;
     }

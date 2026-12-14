@@ -25,6 +25,12 @@ export class RunQueue {
   private releasing = 0;
   private draining = false;
   private stopped = false;
+  private paused=0;
+  /** Cancel the departing connection as one operation before admitting another prompt. */
+  batch(change:()=>void) {
+    this.paused++;
+    try {change();} finally {this.paused--;this.drain();}
+  }
   private limit = DEFAULT_MAX_RUNNING;
 
   constructor(private busyCount: () => number) {}
@@ -67,7 +73,7 @@ export class RunQueue {
   }
 
   drain() {
-    if (this.draining || this.stopped) return;
+    if (this.draining || this.stopped || this.paused) return;
     this.draining = true;
     try {
       while (this.waiting.length && this.hasRoom()) {
