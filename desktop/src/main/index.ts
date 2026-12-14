@@ -933,6 +933,11 @@ function cancelAutoResume(checkAvailability = false) {
 }
 
 function openSaved(saved: SavedSession, startup = false) {
+  // A missing/replaced Chat directory cannot be fixed by retrying an SSH connection.
+  if (saved.meta.surface === "chat") {
+    try { validateSessionWorkspace(saved.meta.workspace, saved.meta); }
+    catch { showSaved(saved); return; }
+  }
   let finish!: AutoResume["finish"];
   const done = new Promise<LiveSession>((resolve, reject) => {
     finish = session => session ? resolve(session) : reject(new Error("会话没能接上，消息没有发出，已放回输入框"));
@@ -1805,15 +1810,17 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (!saved) throw new Error("找不到这个会话");
     return (saved.changes ?? []).map(({ undoId: _, ...change }) => change);
   });
-  handle("getDraft", (id: string) => typeof id === "string" && !view.archive ? space().drafts.get(draftKey(id)) : "");
+  handle("getDraft", (id: string) => typeof id === "string" && !view.archive ? space(selectedId || UNASSIGNED).drafts.get(draftKey(id)) : "");
   handle("saveDraft", (id: string, text: string, owner: string = selectedId) => {
+    if (!owner && !selectedId && (id === "offline-chat" || id === "start")) return space(UNASSIGNED).drafts.set(id, text);
     if (!schedulers.has(owner) || typeof id !== "string" || typeof text !== "string") return;
     if (id.startsWith("chat:") && !chats(owner).writable(id.slice(5))) return;
     space(owner).drafts.set(draftKey(id, owner), text);
   });
   // Issue #83: the images waiting in a composer. They are checked like attached ones when they are put back.
-  handle("getDraftImages", (id: string) => typeof id === "string" && !view.archive ? space().drafts.getImages(draftKey(id)).map(b => new Uint8Array(b)) : []);
+  handle("getDraftImages", (id: string) => typeof id === "string" && !view.archive ? space(selectedId || UNASSIGNED).drafts.getImages(draftKey(id)).map(b => new Uint8Array(b)) : []);
   handle("saveDraftImages", (id: string, images: unknown, owner: string = selectedId) => {
+    if (!owner && !selectedId && (id === "offline-chat" || id === "start") && Array.isArray(images)) return space(UNASSIGNED).drafts.setImages(id, images.map(i => imageBytes(i)));
     if (!schedulers.has(owner) || typeof id !== "string" || !Array.isArray(images)) return;
     if (id.startsWith("chat:") && !chats(owner).writable(id.slice(5))) return;
     space(owner).drafts.setImages(draftKey(id, owner), images.map(i => imageBytes(i)));

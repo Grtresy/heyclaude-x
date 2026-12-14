@@ -136,7 +136,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   const canQueueNext = !!onQueue && view.live && busy && view.aux?.queueAhead === undefined && (!!draft.trim() || attachments.length > 0);
   const timing = !!onQueue && view.live && busy;
   function send(how: "now" | "next" = "now") {
-    if (how === "now" ? !canSend : !canQueueNext) return;
+    if (importing || copying || (how === "now" ? !canSend : !canQueueNext)) return;
     const deliver = how === "now" ? onSend : onQueue!;
     const text = draft;
     const images = attachments;
@@ -251,15 +251,15 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   const [copying, setCopying] = useState(false);
   async function pickFiles() {
     const session = view.meta?.id;
-    if (welcome || reconnecting || !session) return;
+    if (reconnecting || !target) return;
     try {
-      const picked = await api.pickFiles(session);
+      const picked = await api.pickFiles(target);
       if (!picked || !mounted.current) return;
       if (picked.problems.length) onError(new Error(picked.problems.join("\n")));
       const paths = [...picked.inside];
       if (picked.outside.length) {
         setCopying(true);
-        try { paths.push(...await api.importToWorkspace(session, picked.outside)); }
+        try { paths.push(...await api.importToWorkspace(target, picked.outside)); }
         catch (error) { onError(error); }
         finally { if (mounted.current) setCopying(false); }
       }
@@ -294,7 +294,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
     onDrop={(e) => { e.preventDefault(); setDragging(false); if (!reconnecting) void drop(Array.from(e.dataTransfer.files)); }}>
     {outside.length > 0 && <div className="import-bar" data-testid="import-bar" role="status">
       <span title={outside.join("\n")}>{outside.length === 1 ? `${outside[0].split(/[\\/]/).pop()} 不在工作区里` : `${outside.length} 个文件不在工作区里`}</span>
-      <button className="link" data-testid="import-confirm" disabled={importing} onClick={() => void importOutside()}>{importing ? "正在复制…" : "复制到工作区"}</button>
+      <button className="link" data-testid="import-confirm" disabled={importing} onClick={() => void importOutside()}>{importing ? "正在复制…" : target && typeof target !== "string" && "draftId" in target ? "复制到此对话" : "复制到工作区"}</button>
       <button className="link muted" data-testid="import-cancel" disabled={importing} onClick={() => setOutside([])}>取消</button>
     </div>}
     {copying && <div className="import-bar" data-testid="import-progress" role="status"><span>正在复制到工作区…</span></div>}
@@ -318,24 +318,24 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
       </div>)}
     </div>}
     <div className="composer-line">
-    <button className="icon-button attach-button" popoverTarget={welcome ? undefined : "attachment-menu"} onClick={welcome ? onEnvironment : undefined}
-      title={welcome ? "选择工作环境" : "添加文件或图片"} aria-label={welcome ? "选择工作环境" : "添加文件或图片"} disabled={reconnecting}><Icon name="plus" /></button>
+    <button className="icon-button attach-button" popoverTarget={welcome && !target ? undefined : "attachment-menu"} onClick={welcome && !target ? onEnvironment : undefined}
+      title={welcome && !target ? "选择工作环境" : "添加文件或图片"} aria-label={welcome && !target ? "选择工作环境" : "添加文件或图片"} disabled={reconnecting}><Icon name="plus" /></button>
     <div popover="auto" className="header-menu" id="attachment-menu" ref={attachMenu}>
-      <button onClick={() => {
+      {!welcome && <button onClick={() => {
         attachMenu.current?.hidePopover();
         const pos = input.current?.selectionStart ?? draft.length;
         const before = draft.slice(0, pos);
         const prefix = /\S$/.test(before) ? " @" : "@";
         setDraft(before + prefix + draft.slice(input.current?.selectionEnd ?? pos)); setCaret(pos + prefix.length); setDismissed(false);
         requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(pos + prefix.length, pos + prefix.length); });
-      }}>引用工作区文件</button>
+      }}>引用工作区文件</button>}
       <button onClick={() => { attachMenu.current?.hidePopover(); imagePicker.current?.click(); }}>附加图片…</button>
       <button data-testid="attach-files" disabled={copying} onClick={() => { attachMenu.current?.hidePopover(); void pickFiles(); }}>添加文件…</button>
     </div>
     <input hidden ref={imagePicker} type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp" onChange={e => {
       const selected = Array.from(e.target.files ?? []); e.target.value = ""; void attach(selected);
     }} />
-    <textarea ref={input} data-testid="composer-input" aria-label="发送消息" value={draft} disabled={reconnecting || (welcome && !view.live)} placeholder={suggestion ?? (welcome ? "描述任务或提出问题…" : reconnecting ? "重新连接中… 草稿已保留" : timing ? (canQueue ? `Enter 排到下一轮 · ${shortcutLabel}Enter 插入本轮` : "Enter 排到下一轮发送") : canQueue ? "补充一句… Claude 会在下一步读到" : view.status === "ready" || busy || view.autoResuming || view.resumeOnSend ? "回复 Claude… 输入 @ 引用文件" : "正在连接…")} rows={1}
+    <textarea ref={input} data-testid="composer-input" aria-label="发送消息" value={draft} disabled={reconnecting} placeholder={suggestion ?? (welcome ? "描述任务或提出问题…" : reconnecting ? "重新连接中… 草稿已保留" : timing ? (canQueue ? `Enter 排到下一轮 · ${shortcutLabel}Enter 插入本轮` : "Enter 排到下一轮发送") : canQueue ? "补充一句… Claude 会在下一步读到" : view.status === "ready" || busy || view.autoResuming || view.resumeOnSend ? "回复 Claude… 输入 @ 引用文件" : "正在连接…")} rows={1}
       aria-controls={slashQuery !== null ? "slash-command-options" : query !== null ? "workspace-file-options" : undefined}
       aria-activedescendant={slashQuery !== null && commandMatches.length ? `command-option-${selection}` : query !== null && matches.length ? `file-option-${selection}` : undefined}
       onChange={(e) => { setDraft(e.target.value); setCaret(e.target.selectionStart); setDismissed(false); setSlashDismissed(false); }}
@@ -383,7 +383,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
           <button className="stop" data-testid="interrupt" onClick={() => api.interrupt().catch(onError)} title="停止（Esc）" aria-label="停止"><Icon name="stop" /></button>
         </div>
         : canContinue ? <button className="send continue" data-testid="continue" onClick={onContinue} title="接着做：先检查停下时正在执行的命令有没有生效">继续</button>
-        : <button className="send" data-testid="send" disabled={!canSend} onClick={() => send()} title="发送（Enter）" aria-label="发送"><Icon name="send" /></button>}
+        : <button className="send" data-testid="send" disabled={!canSend || importing || copying} onClick={() => send()} title="发送（Enter）" aria-label="发送"><Icon name="send" /></button>}
     </div>
     {dragging && <div className="drop-hint">松开以引用工作区文件{view.aux?.images ? "，或添加图片" : ""}</div>}
   </div>

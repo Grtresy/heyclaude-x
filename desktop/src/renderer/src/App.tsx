@@ -16,7 +16,8 @@ import { ToolCard } from "./ToolCard";
 import { SettingsDialog } from "./SettingsDialog";
 import { TasksDialog } from "./TasksDialog";
 import { Icon, QueueClock } from "./Icon";
-import type { FirstMessage, StartRestore } from "../../shared/types";
+import { StartScope, SurfaceSwitch, RetainedFiles } from "./custom/Surfaces";
+import type { ChatDraft, Surface, FirstMessage, StartRestore } from "../../shared/types";
 import { Sidebar, folderName } from "./Sidebar";
 import { Composer, type ComposerHandle } from "./Composer";
 import { useDraft } from "./draft";
@@ -65,6 +66,14 @@ export function App() {
   const needsAuth = visibleState?.authStatus === "unknown" || visibleState?.authStatus === "logged-out";
   const remoteState = visibleState && visibleState.step !== "idle" && (visibleState.step !== "ready" || needsAuth) ? visibleState : undefined;
   const [starting, setStarting] = useState(false);
+  const [homeSurface, setHomeSurface] = useState<Surface>("chat");
+  const surface: Surface = view.meta ? view.meta.surface ?? "code" : view.startRestore ? view.startRestore.chat ? "chat" : "code" : homeSurface;
+  const positions = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (!view.meta || view.archive || !selected || view.meta.connectionId !== selected.id) return;
+    positions.current.set(selected.id + ":" + surface, view.meta.id);
+    setHomeSurface(surface);
+  }, [view.meta?.id, view.meta?.connectionId, selected?.id, surface, view.archive]);
   const [folders, setFolders] = useState<Record<string, string>>({});
   const [focusRequest, setFocusRequest] = useState(0);
   const startLock = useRef(false);
@@ -137,18 +146,23 @@ export function App() {
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t); } }, [toast]);
   useEffect(() => { document.title = view.meta ? `${view.meta.title} · heyClaude` : "heyClaude"; }, [view.meta?.title]);
 
-  const recent = [...new Set([...sessions].sort((a, b) => b.updatedAt - a.updatedAt).map(s => s.workspace))];
-  const defaultWorkspace = view.meta?.workspace ?? folders[selected?.id ?? ""] ?? recent[0] ?? settings?.lastWorkspace;
+  const recent = [...new Set(sessions.filter(s => s.surface !== "chat").sort((a, b) => b.updatedAt - a.updatedAt).map(s => s.workspace))];
+  const defaultWorkspace = surface === "code" ? view.meta?.workspace ?? folders[selected?.id ?? ""] : undefined;
   function chooseFolder(dir: string) {
     if (selected) setFolders(prev => ({ ...prev, [selected.id]: dir }));
   }
   // Issue #84: a new conversation that did not start reopens the start page in its own folder.
-  useEffect(() => { if (view.startRestore) chooseFolder(view.startRestore.workspace); }, [view.startRestore?.key]);
-  async function start(first: FirstMessage) {
+  useEffect(() => { if (view.startRestore && !view.startRestore.chat) chooseFolder(view.startRestore.workspace); }, [view.startRestore?.key]);
+  async function start(first: FirstMessage, chat?: ChatDraft) {
     if (!selected || startLock.current) throw new Error("请稍候再试");
     startLock.current = true;
     setStarting(true);
     try {
+      if (surface === "chat") {
+        if (!chat) throw new Error("草稿尚未就绪");
+        await api.startChat(chat, crypto.randomUUID(), first);
+        return;
+      }
       const dir = defaultWorkspace ?? await api.pickWorkspace();
       if (!dir) throw new Error("请选择工作文件夹");
       await api.newSession(dir, selected.id, first);
@@ -163,8 +177,19 @@ export function App() {
     });
   }
   // Plugins only: "创建插件" opens the start page in the plugin folder with the guide in the composer.
-  const draftRequest = useCreatePluginRequests(dir => { chooseFolder(dir); setSettingsDialog(null); setShowTasks(false); void api.showStart().catch(fail); });
+  const draftRequest = useCreatePluginRequests(dir => { setHomeSurface("code"); chooseFolder(dir); setSettingsDialog(null); setShowTasks(false); void api.showStart().catch(fail); });
+  function changeSurface(next: Surface) {
+    if (next === surface) return;
+    setHomeSurface(next);
+    setPane(null);
+    const previous = positions.current.get(selected?.id + ":" + next);
+    if (previous && sessions.some(s => s.id === previous && (s.surface ?? "code") === next)) {
+      void api.openSession(previous).catch(fail);
+    } else void api.showStart().catch(fail);
+  }
   function showStart() {
+    positions.current.delete(selected?.id + ":" + surface);
+    setHomeSurface(surface);
     if (defaultWorkspace) chooseFolder(defaultWorkspace);
     setSettingsDialog(null); setShowTasks(false);
     setFocusRequest(n => n + 1);
@@ -183,7 +208,7 @@ export function App() {
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [defaultWorkspace, selected?.id, view.live, view.status, view.archive]);
+  }, [defaultWorkspace, selected?.id, view.live, view.status, view.archive, surface]);
 
   return <div className={compactChat ? "app compact-chat" : "app"} ref={appRoot} style={sidebarWidth ? { ["--sidebar-width" as string]: `${sidebarWidth}px` } : undefined}>
     <SidebarResizer root={appRoot} width={sidebarWidth} onWidth={setSidebarWidth} />
@@ -192,16 +217,19 @@ export function App() {
       prefs={settings?.sidebar} onNotice={setToast} footer={<UpdateLine status={updateStatus} />} update={<UpdateButton status={updateStatus} onError={fail} />}
       onPrefs={settings ? (sidebar) => { setSettings({ ...settings, sidebar }); api.saveSettings({ sidebar }).then(setSettings).catch(fail); } : undefined} />
     <main className="main">
-      <div className="drag" />
+      <SurfaceSwitch surface={surface} onChange={changeSurface} />
       {!settingsDialog && remoteState && <div className="remote-status-bar"><RemoteProgress state={remoteState} compact
         name={visibleConnection?.name ?? view.meta?.connectionName} onLogin={login} onRetry={retryAuth} onOpen={visibleConnection ? () => openServerSettings(visibleConnection.id) : undefined} /></div>}
       {view.memoryLow && selected && <MemoryCard numbers={view.memoryLow} sessions={sessions.filter(s => s.connectionId === selected.id)}
         onClose={id => api.disconnectSession(id, selected.id)} onRetry={() => api.retrySession(selected.id)} onError={fail} />}
       {view.meta ? <Conversation key={JSON.stringify([view.archive, view.meta.connectionId, view.meta.localId ?? view.meta.id])} view={view} serverName={visibleConnection?.name ?? view.meta.connectionName} authMode={visibleConnection?.authMode} mode={view.aux?.mode ?? settings?.mode ?? "auto"}
         onMode={setMode} onError={fail} onRestart={showStart} pane={pane} setPane={setPane} onNotice={setToast} />
-        : <Welcome key={selected?.id} focusRequest={focusRequest} draftRequest={draftRequest} restore={view.startRestore} recent={recent} onFolder={chooseFolder} model={settings?.model ?? ""} effort={settings?.effort} mode={settings?.mode ?? "auto"} aux={view.aux} onError={fail} connections={connections} selected={selected} states={remoteStates} workspace={defaultWorkspace} starting={starting}
+        : <StartScope key={JSON.stringify([surface, selected?.id, view.startRestore?.key])}
+          owner={selected?.id} surface={surface} existingId={view.startRestore?.chat?.draftId} onError={fail}>
+          {chat => <Welcome key={chat?.draftId ?? selected?.id} chat={chat} surface={surface} focusRequest={focusRequest} draftRequest={draftRequest} restore={view.startRestore} recent={recent} onFolder={chooseFolder} model={settings?.model ?? ""} effort={settings?.effort} mode={settings?.mode ?? "auto"} aux={view.aux} onError={fail} connections={connections} selected={selected} states={remoteStates} workspace={defaultWorkspace} starting={starting}
           needsSetup={!!settings && settingsNeedSetup(settings)} onStart={start} onSettings={() => openServerSettings(selected?.id)}
           onSelect={selectConnection} onLogin={login} onRetry={retryAuth} />}
+        </StartScope>}
     </main>
     {settingsDialog && settings && <SettingsDialog compactChat={compactChat} onSettings={setSettings} onCompactChat={enabled => {
       setCompactChat(enabled);
@@ -222,13 +250,13 @@ const pickerStatus = (state?: RemoteState) => {
   }
 };
 
-function Welcome({ connections, selected, states, workspace, recent, onFolder, starting, needsSetup, onStart, onSettings, onSelect, onLogin, onRetry, model, effort, mode, aux, focusRequest, draftRequest, restore, onError }: {
-  connections: Connection[]; selected?: Connection; states: RemoteState[]; workspace?: string; recent: string[];
+function Welcome({ surface, chat, connections, selected, states, workspace, recent, onFolder, starting, needsSetup, onStart, onSettings, onSelect, onLogin, onRetry, model, effort, mode, aux, focusRequest, draftRequest, restore, onError }: {
+  chat?: ChatDraft; surface: Surface; connections: Connection[]; selected?: Connection; states: RemoteState[]; workspace?: string; recent: string[];
   /** Issue #84: a new conversation that did not start, opened from the sidebar: its message goes back in the box. */
   restore?: StartRestore;
   onLogin: () => void; onRetry: () => void;
   starting: boolean; needsSetup: boolean; model: string; effort?: EffortLevel; mode: Mode; aux?: SessionView["aux"]; focusRequest: number; draftRequest?: StartDraft;
-  onStart: (first: FirstMessage) => Promise<void>; onSettings: () => void; onSelect: (id: string) => void;
+  onStart: (first: FirstMessage, chat?: ChatDraft) => Promise<void>; onSettings: () => void; onSelect: (id: string) => void;
   onFolder: (dir: string) => void; onError: (error: unknown) => void;
 }) {
   const [choice, setChoice] = useState<Partial<Pick<FirstMessage, "model" | "effort" | "mode">>>({});
@@ -237,9 +265,10 @@ function Welcome({ connections, selected, states, workspace, recent, onFolder, s
   const root = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
   useEffect(() => { if (focusRequest) composer.current?.focus(); }, [focusRequest]);
-  useEffect(() => applyStartDraft(composer.current, draftRequest), [draftRequest?.n]);
+  useEffect(() => { if (surface === "code") applyStartDraft(composer.current, draftRequest); }, [draftRequest?.n]);
   // Issue #83: the start page keeps one draft per server, text and images, like a conversation's.
-  const draft = useDraft(composer, "start", selected?.id, !!selected);
+  const isChat = surface === "chat";
+  const draft = useDraft(composer, chat ? "chat:" + chat.draftId : isChat ? "offline-chat" : "start", selected?.id, !restore);
   useEffect(() => {
     if (!restore) return;
     composer.current?.restoreMessage(restore.text, restore.images);
@@ -263,25 +292,33 @@ function Welcome({ connections, selected, states, workspace, recent, onFolder, s
   const canStart = !!selected && !needsSetup && !starting;
   return <div className="welcome">
     <div className="welcome-center">
+      <h1>{isChat ? "今天想做些什么？" : "从哪个项目开始？"}</h1>
       {state?.authStatus && <div className="welcome-auth" role="status">
         <span>{AUTH_MESSAGE[state.authStatus]}</span>
         <AuthAction state={state} onLogin={onLogin} onRetry={onRetry} />
       </div>}
       {needsSetup && <button className="primary" onClick={onSettings}>{selected ? "配置服务器" : "添加服务器"}</button>}</div>
-    <fieldset className="composer-wrap" disabled={!selected || starting}>
-      <Composer ref={composer} welcome filesTarget={workspace ? { workspace } : undefined} onEnvironment={() => { setMenu(!menu); setServers(false); }} view={{ ...EMPTY, status: "ready", live: canStart, aux: {
+    <fieldset className="composer-wrap" disabled={starting}>
+      <Composer ref={composer} welcome filesTarget={chat ?? (workspace ? { workspace } : undefined)} onEnvironment={() => { setMenu(!menu); setServers(false); }} view={{ ...EMPTY, status: "ready", live: canStart, aux: {
         // Images go with the first message; a server too old for them gets the text and a note (LiveSession.sendPrompt).
         tasks: [], images: true, memory: aux?.memory, subscription: selected?.authMode === "claude-login" ? aux?.subscription : undefined, commands: aux?.commands, localSkills: aux?.localSkills,
         model: { model: options.model || "默认模型", effort: options.effort, models: aux?.model?.models, canSwitch: true } } }}
         mode={options.mode} onMode={mode => setChoice(c => ({ ...c, mode }))} onModel={m => setChoice(c => ({ ...c, ...m }))}
-        files={[]} onError={onError} onSend={(text, images) => onStart({ ...options, text, ...(images.length ? { images } : {}) })}
+        files={[]} onError={onError} onSend={(text, images) => onStart({ ...options, text, ...(images.length ? { images } : {}) }, chat)}
         onDraftChange={draft.onText} onImagesChange={draft.onImages}
         environment={<div className="environment" ref={root} onKeyDown={e => { if (e.key === "Escape") setMenu(false); }}>
-          <button className="environment-trigger" aria-expanded={menu} aria-label="工作文件夹" title={workspace}
-            onClick={() => { setMenu(!menu); setServers(false); }}><Icon name="folder" size={15} />{workspace ? folderName(workspace) : "选择文件夹"}</button>
+          {isChat ? <button className="environment-trigger" aria-expanded={menu} aria-label="对话范围"
+            title="文件工具使用独立目录。Shell 命令可能访问其他目录，请检查审批。"
+            onClick={() => { setMenu(!menu); setServers(false); }}>无项目 <Icon name="down" size={14} /></button>
+            : <button className="environment-trigger" aria-expanded={menu} aria-label="工作文件夹" title={workspace}
+            onClick={() => { setMenu(!menu); setServers(false); }}><Icon name="folder" size={15} />{workspace ? folderName(workspace) : "选择文件夹"}</button>}
           {menu && <div className="environment-menu" role="dialog" aria-label="选择环境">
+            {isChat ? <>
+              <p className="scope-info">独立目录 · 文件工具仅操作此对话的文件。Shell 命令可能访问其他目录。</p>
+              {selected && <RetainedFiles owner={selected.id} onError={onError} />}
+            </> : <>
             {folders.map(dir => <button key={dir} title={dir} onClick={() => { onFolder(dir); setMenu(false); }}><Icon name="folder" size={15} /><span>{folderName(dir)}</span>{dir === workspace && <Icon name="check" size={15} />}</button>)}
-            <button onClick={() => { setMenu(false); void api.pickWorkspace().then(dir => { if (dir) onFolder(dir); }).catch(onError); }}>选择其他文件夹…</button>
+            <button onClick={() => { setMenu(false); void api.pickWorkspace().then(dir => { if (dir) onFolder(dir); }).catch(onError); }}>选择其他文件夹…</button></>}
             <button className="choose-server" aria-expanded={servers} onClick={() => setServers(!servers)}>选择服务器 <Icon name="down" size={14} /></button>
             {servers && connections.map(c => <button key={c.id} title={connectionSummary(c)} onClick={() => { onSelect(c.id); setMenu(false); }}>
               <span>{c.name}<small>{connectionSummary(c)} · {pickerStatus(visibleRemoteState(states, c.id))}</small></span>{selected?.id === c.id && <Icon name="check" size={15} />}</button>)}
@@ -460,7 +497,7 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
           onContinue={() => { follow.resume(scroller.current); api.continueTurn().catch(onError); }} />
       </div> : <div className="readonly-footer"><SessionCost items={view.items} authMode={authMode} cache={cache} /><div className="readonly-bar">{view.archive ? "未归属的历史，仅供查看。" : "这是保存的对话记录。"}
         {view.resumeAvailable && !view.memoryLow && <button className="link" data-testid="continue-session" onClick={() => void api.continueSession(sessionId, view.meta?.connectionId).catch(onError)}>重试接续</button>}
-        <button className="link" onClick={onRestart}>在这个文件夹新建会话</button></div></div>}
+        <button className="link" onClick={onRestart}>{view.meta?.surface === "chat" ? "新建独立对话" : "在这个文件夹新建会话"}</button></div></div>}
       {terminalShown && <Suspense fallback={null}><TerminalPanel sessionId={sessionId} onError={onError} /></Suspense>}
     </div>
       {pane && (!view.archive || pane === "background") && <SidePane tab={pane} onTab={setPane} onClose={() => setPane(null)} view={view} changes={changes} files={files} filePath={filePath} fileLine={fileLine} onFile={openFile} revision={revision} onError={onError} />}

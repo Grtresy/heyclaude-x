@@ -276,7 +276,9 @@ function activeGroups(matching: SessionMeta[], prefs: Pick<SidebarPrefs, "groupB
     return [...groups, ...groupSessions(rest, "", now).map((g) => ({ key: `date:${g.label}`, label: g.label, sessions: g.sessions.sort(byActivity) }))];
   }
   const projects = new Map<string, SessionMeta[]>();
-  for (const s of rest) projects.set(s.workspace, [...projects.get(s.workspace) ?? [], s]);
+  const chat = rest.filter(s => s.surface === "chat");
+  if (chat.length) groups.push({ key: "chat", label: "对话", sessions: chat });
+  for (const s of rest) if (s.surface !== "chat") projects.set(s.workspace, [...projects.get(s.workspace) ?? [], s]);
   const order = new Map(prefs.pinnedProjects.map((p, i) => [p, i]));
   const latest = (list: SessionMeta[]) => Math.max(0, ...list.map((s) => s.updatedAt));
   return [...groups, ...[...projects].sort(([a, la], [b, lb]) => {

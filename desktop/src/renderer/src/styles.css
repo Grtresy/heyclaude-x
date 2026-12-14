@@ -1220,3 +1220,13 @@ kbd { font: var(--text-micro) var(--sans); color: var(--ink-3); margin-left: aut
 .mobile-risk { margin: 8px 0 0; padding: var(--space-8, 8px) var(--space-10, 10px); border: 1px solid var(--warn-line, var(--line)); border-radius: var(--radius-s, 6px); background: var(--warn-bg, var(--hover)); color: var(--ink); font-size: var(--text-small); line-height: 1.55; }
 .mobile-risk p { margin: 0 0 var(--space-8, 8px); }
 .mobile-risk button + button { margin-left: var(--space-8, 8px); }
+
+/* The surface controls navigation, not tool permissions. */
+.surface-bar { flex: none; display: flex; align-items: center; justify-content: center; height: 46px; -webkit-app-region: drag; }
+.surface-switch { display: flex; padding: 3px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); -webkit-app-region: no-drag; }
+.surface-switch button { padding: 4px 18px; border-radius: 7px; color: var(--ink-2); font-size: 13px; }
+.surface-switch button[aria-pressed=true] { background: var(--surface); box-shadow: 0 1px 3px #0002; font-weight: 600; color: var(--ink); }
+.scope-info { padding: 6px 10px; color: var(--ink-2); font-size: 12px; line-height: 1.6; }
+.retained-files { border-radius: 14px; background: var(--surface); padding: 20px; width: min(480px,90vw); max-height: 70vh; overflow: auto; }
+.retained-files article { display: flex; justify-content: space-between; margin-block: 10px; }
+.welcome-center h1 { font: 500 30px var(--sans); }
