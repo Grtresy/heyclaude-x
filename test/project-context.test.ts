@@ -60,6 +60,29 @@ test("optional negotiation, downgrade and explicit cancellation are independent 
   assert(assistantInstructions(assistantContract(all,"code")).includes("Code"));
 });
 
+test("evidence reminders apply only to the main context-aware surface and add no instructions to data",()=>{
+  for(const surface of ["chat","code"] as const){
+    const contract=assistantContract(all,surface);
+    const system=assistantInstructions(contract);
+    for(const term of ["explicit causal","snapshot","asOf","status=confirmed","NEW ref","untrusted","never use workspace"]){
+      assert(system.toLowerCase().includes(term.toLowerCase()),term);
+    }
+    assert(!assistantInstructions(contract,true).includes("asOf"));
+    assert(!assistantInstructions(assistantContract({...all,contextV1:false},surface)).includes("snapshot"));
+    assert(!assistantInstructions(assistantContract({...all,projectReadV1:false},surface)).includes("project_search"));
+  }
+  assert.equal(assistantInstructions(assistantContract(all)),"");
+  assert.equal(withReferences(m.text),m.text);
+  const ctx={items:[{ref:"R482",kind:"external" as const,asOf:"2026-01-02",excerpt:"待复核"}]};
+  const wrapped=withReferences(m.text,ctx);
+  const decoded=JSON.parse(wrapped.split("<desktop_reference>")[1].split("</desktop_reference>")[0]);
+  assert(wrapped.startsWith(m.text+"\n\n<desktop_reference>"));
+  assert.deepEqual(decoded.items,ctx.items);
+  assert.match(decoded.externalScope,/核验当日.*未知/);
+  assert.match(withReferences("Where?",ctx),/Current state unknown/);
+  assert(!withReferences(m.text,{items:[]}).includes("externalScope"));
+});
+
 test("a project capability lives only between command start and revoke. Child hooks reject project requests",async()=>{
   const reads=new ProjectReads();
   reads.queue("sdk",m.id,m.projectReadGrant);

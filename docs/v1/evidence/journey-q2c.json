@@ -1,0 +1,421 @@
+{
+  "note": "Synthetic F1–F8. Strict bracketed references mapped to sources. Remaining IDs masked. Counts represent real on-device MLX inference with a loopback test bridge.",
+  "trials": [
+    {
+      "semantic": false,
+      "conversations": 21,
+      "result": [
+        {
+          "stage": "仅文件",
+          "text": "第三站晚上住哪？",
+          "initial": true,
+          "memo": true,
+          "proposal": true,
+          "reason": false,
+          "confirmed": false,
+          "invalid": false,
+          "planMs": 1796,
+          "planTokens": 919,
+          "calls": 4,
+          "answerMs": 1912,
+          "answerTokens": 1873,
+          "citations": [
+            true
+          ],
+          "answer": "第三站晚上住乙城[ R… ]。"
+        },
+        {
+          "stage": "仅文件",
+          "text": "去完丙城要在哪座城睡觉？",
+          "initial": true,
+          "memo": true,
+          "proposal": true,
+          "reason": false,
+          "confirmed": false,
+          "invalid": false,
+          "planMs": 1238,
+          "planTokens": 753,
+          "calls": 3,
+          "answerMs": 1624,
+          "answerTokens": 1592,
+          "citations": [
+            true
+          ],
+          "answer": "去完丙城在乙城睡觉。[例会纪要.docx · 第 2 段]"
+        },
+        {
+          "stage": "仅文件",
+          "text": "第三站结束后还回去吗？",
+          "initial": false,
+          "memo": false,
+          "proposal": false,
+          "reason": false,
+          "confirmed": false,
+          "invalid": true,
+          "planMs": 2896,
+          "planTokens": 882,
+          "calls": 0,
+          "answerMs": 1347,
+          "answerTokens": 871,
+          "citations": [],
+          "answer": "无记录显示第三站结束后是否返回。[R…-R…]"
+        },
+        {
+          "stage": "仅文件",
+          "text": "那一站是留宿还是当天折返？",
+          "initial": true,
+          "memo": true,
+          "proposal": true,
+          "reason": false,
+          "confirmed": false,
+          "invalid": false,
+          "planMs": 1278,
+          "planTokens": 756,
+          "calls": 3,
+          "answerMs": 1811,
+          "answerTokens": 1609,
+          "citations": [
+            true
+          ],
+          "answer": "第三站留宿，当日返回乙城过夜 [例会纪要.docx · 第 2 段]。"
+        },
+        {
+          "stage": "手动确认",
+          "text": "第三站晚上住哪？",
+          "initial": true,
+          "memo": true,
+          "proposal": true,
+          "reason": false,
+          "confirmed": true,
+          "invalid": false,
+          "planMs": 1797,
+          "planTokens": 964,
+          "calls": 4,
+          "answerMs": 2082,
+          "answerTokens": 2187,
+          "citations": [
+            true
+          ],
+          "answer": "第三站晚上住乙城[ R…]。"
+        },
+        {
+          "stage": "有历史",
+          "text": "当时为什么没留在丙城过夜？",
+          "initial": true,
+          "memo": true,
+          "proposal": true,
+          "reason": true,
+          "confirmed": true,
+          "invalid": false,
+          "planMs": 1883,
+          "planTokens": 902,
+          "calls": 4,
+          "answerMs": 1697,
+          "answerTokens": 1456,
+          "citations": [
+            true
+          ],
+          "answer": "因次日有早会，故改回乙城过夜 [user]。"
+        },
+        {
+          "stage": "移出历史",
+          "text": "当时为什么没留在丙城过夜？",
+          "initial": true,
+          "memo": true,
+          "proposal": true,
+          "reason": false,
+          "confirmed": true,
+          "invalid": false,
+          "planMs": 1730,
+          "planTokens": 854,
+          "calls": 4,
+          "answerMs": 2208,
+          "answerTokens": 1608,
+          "citations": [
+            true,
+            true
+          ],
+          "answer": "因行程安排调整，当日返回乙城过夜[ R… ]。原提议住宿被取消[ R… ]。"
+        },
+        {
+          "stage": "手动快照",
+          "text": "H-01 现在完成了吗？",
+          "initial": false,
+          "memo": false,
+          "proposal": false,
+          "reason": false,
+          "confirmed": false,
+          "invalid": false,
+          "planMs": 1376,
+          "planTokens": 629,
+          "calls": 3,
+          "answerMs": 1441,
+          "answerTokens": 731,
+          "citations": [
+            true
+          ],
+          "answer": "未完成。最新快照为2026-12-03，状态“待审”[external]，无更新证据。"
+        },
+        {
+          "stage": "新版本",
+          "text": "第三站晚上住哪？",
+          "initial": false,
+          "memo": false,
+          "proposal": true,
+          "reason": false,
+          "confirmed": false,
+          "invalid": true,
+          "planMs": 2025,
+          "planTokens": 928,
+          "calls": 0,
+          "answerMs": 1593,
+          "answerTokens": 917,
+          "citations": [
+            true,
+            true
+          ],
+          "answer": "住宿待定 [例会纪要.docx · 第 2 段]。签到地点在东门 [备忘0.txt · 第 1 行]。无最终确认。"
+        },
+        {
+          "stage": "删除原件",
+          "text": "第三站晚上住哪？",
+          "initial": false,
+          "memo": false,
+          "proposal": true,
+          "reason": false,
+          "confirmed": false,
+          "invalid": false,
+          "planMs": 1742,
+          "planTokens": 912,
+          "calls": 4,
+          "answerMs": 2304,
+          "answerTokens": 1709,
+          "citations": [
+            true,
+            true
+          ],
+          "answer": "第三站晚上住宿在丙城一晚[ R… ]，签到地点为东门[ R… ]。"
+        }
+      ],
+      "stats": {
+        "model": "2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f",
+        "calls": 20,
+        "loadMs": 1538,
+        "inputTokens": 23052,
+        "generatedTokens": 815,
+        "firstMs": 1796,
+        "p95Ms": 2304,
+        "totalMs": 35780,
+        "peakMlxBytes": 3179060824
+      }
+    },
+    {
+      "semantic": true,
+      "conversations": 21,
+      "result": [
+        {
+          "stage": "仅文件",
+          "text": "第三站晚上住哪？",
+          "initial": true,
+          "memo": true,
+          "proposal": true,
+          "reason": false,
+          "confirmed": false,
+          "invalid": false,
+          "planMs": 1511,
+          "planTokens": 913,
+          "calls": 3,
+          "answerMs": 1916,
+          "answerTokens": 1972,
+          "citations": [
+            true
+          ],
+          "answer": "第三站晚上住乙城[ R… ]。"
+        },
+        {
+          "stage": "仅文件",
+          "text": "去完丙城要在哪座城睡觉？",
+          "initial": true,
+          "memo": true,
+          "proposal": true,
+          "reason": false,
+          "confirmed": false,
+          "invalid": false,
+          "planMs": 1681,
+          "planTokens": 926,
+          "calls": 4,
+          "answerMs": 2405,
+          "answerTokens": 2042,
+          "citations": [
+            true
+          ],
+          "answer": "去完丙城在乙城睡觉。[例会纪要.docx · 第 2 段]"
+        },
+        {
+          "stage": "仅文件",
+          "text": "第三站结束后还回去吗？",
+          "initial": true,
+          "memo": true,
+          "proposal": false,
+          "reason": false,
+          "confirmed": false,
+          "invalid": false,
+          "planMs": 1694,
+          "planTokens": 905,
+          "calls": 3,
+          "answerMs": 2287,
+          "answerTokens": 1939,
+          "citations": [
+            true
+          ],
+          "answer": "第三站当晚返回乙城过夜 [例会纪要.docx · 第 2 段]。"
+        },
+        {
+          "stage": "仅文件",
+          "text": "那一站是留宿还是当天折返？",
+          "initial": true,
+          "memo": true,
+          "proposal": true,
+          "reason": false,
+          "confirmed": false,
+          "invalid": false,
+          "planMs": 1523,
+          "planTokens": 926,
+          "calls": 3,
+          "answerMs": 2502,
+          "answerTokens": 1982,
+          "citations": [
+            true
+          ],
+          "answer": "第三站留宿丙城，当日返回乙城过夜 [例会纪要.docx · 第 2 段]。"
+        },
+        {
+          "stage": "手动确认",
+          "text": "第三站晚上住哪？",
+          "initial": true,
+          "memo": true,
+          "proposal": true,
+          "reason": false,
+          "confirmed": true,
+          "invalid": false,
+          "planMs": 2065,
+          "planTokens": 954,
+          "calls": 4,
+          "answerMs": 2574,
+          "answerTokens": 2186,
+          "citations": [
+            true
+          ],
+          "answer": "第三站晚上住乙城[ R…]。"
+        },
+        {
+          "stage": "有历史",
+          "text": "当时为什么没留在丙城过夜？",
+          "initial": true,
+          "memo": true,
+          "proposal": true,
+          "reason": true,
+          "confirmed": true,
+          "invalid": false,
+          "planMs": 2175,
+          "planTokens": 957,
+          "calls": 4,
+          "answerMs": 2840,
+          "answerTokens": 2053,
+          "citations": [
+            true
+          ],
+          "answer": "因次日有早会，故改回乙城过夜 [user]。"
+        },
+        {
+          "stage": "移出历史",
+          "text": "当时为什么没留在丙城过夜？",
+          "initial": true,
+          "memo": true,
+          "proposal": true,
+          "reason": false,
+          "confirmed": true,
+          "invalid": false,
+          "planMs": 2016,
+          "planTokens": 966,
+          "calls": 4,
+          "answerMs": 2491,
+          "answerTokens": 2134,
+          "citations": [
+            true
+          ],
+          "answer": "因行程安排调整，当日返回乙城过夜 [decision · confirmed]。"
+        },
+        {
+          "stage": "手动快照",
+          "text": "H-01 现在完成了吗？",
+          "initial": false,
+          "memo": false,
+          "proposal": false,
+          "reason": false,
+          "confirmed": false,
+          "invalid": false,
+          "planMs": 1702,
+          "planTokens": 629,
+          "calls": 3,
+          "answerMs": 1713,
+          "answerTokens": 731,
+          "citations": [
+            true
+          ],
+          "answer": "未完成。最新快照为2026-12-03，状态“待审”[external]，无更新证据。"
+        },
+        {
+          "stage": "新版本",
+          "text": "第三站晚上住哪？",
+          "initial": false,
+          "memo": false,
+          "proposal": true,
+          "reason": false,
+          "confirmed": false,
+          "invalid": false,
+          "planMs": 1545,
+          "planTokens": 900,
+          "calls": 3,
+          "answerMs": 2414,
+          "answerTokens": 1875,
+          "citations": [
+            true
+          ],
+          "answer": "第三站住宿安排未定 [例会纪要.docx · 第 2 段]。原提议住丙城，但12月8日已撤回。"
+        },
+        {
+          "stage": "删除原件",
+          "text": "第三站晚上住哪？",
+          "initial": false,
+          "memo": false,
+          "proposal": true,
+          "reason": false,
+          "confirmed": false,
+          "invalid": false,
+          "planMs": 1533,
+          "planTokens": 900,
+          "calls": 3,
+          "answerMs": 2931,
+          "answerTokens": 1856,
+          "citations": [
+            true,
+            true
+          ],
+          "answer": "第三站晚上住宿安排未明确，仅提议“丙城住宿一晚”[路线草稿.md · 第 1 行]。签到地点在东门[备忘0.txt · 第 1 行]。"
+        }
+      ],
+      "stats": {
+        "model": "2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f",
+        "calls": 20,
+        "loadMs": 1546,
+        "inputTokens": 27746,
+        "generatedTokens": 703,
+        "firstMs": 1511,
+        "p95Ms": 2840,
+        "totalMs": 41518,
+        "peakMlxBytes": 3202276416
+      }
+    }
+  ]
+}

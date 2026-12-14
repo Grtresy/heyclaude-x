@@ -127,12 +127,12 @@ async function ask(stage:string,text:string,expected:"none"|"public"|"other"="pu
   const prompt={user:withReferences(text,ctx,canRead),asOf:"2026-12-14 12:00:00 +08:00"};
   const tools:Awaited<ReturnType<typeof search>>[]=[];
   const system=assistantInstructions(contract);
-  let invalid=false,planMs=0;
+  let invalid=false,planMs=0,planTokens=0;
   const generate=useModel&&llm&&canRead;
   if(generate&&llm){
     const request=await llm.generate("plan",system+"\n"+planning,prompt);
     const plan=parsePlan(request.text,new Set(initial.map(e=>e.ref)));
-    invalid=!plan; planMs=request.ms;
+    invalid=!plan; planMs=request.ms; planTokens=request.input;
     for(const query of plan?.search??[])tools.push(await search(turn,"project_search",{query,limit:6}));
     for(const ref of plan?.read??[])tools.push(await search(turn,"project_read_source",{ref}));
   }
@@ -154,7 +154,8 @@ async function ask(stage:string,text:string,expected:"none"|"public"|"other"="pu
     const includes=(value:string)=>all.some(e=>e.excerpt?.includes(value));
     result.push({stage,text,initial:initial.some(e=>e.excerpt?.includes(line)),memo:includes(line),
       proposal:includes(proposal),reason:includes(reason),confirmed:all.some(e=>e.status==="confirmed"),
-      invalid,planMs,calls:tools.length,answerMs:response.ms,
+      invalid,planMs,planTokens,calls:tools.length,answerMs:response.ms,answerTokens:response.input,
+      citations:Array.from(answer.matchAll(/\[ {0,2}(R[1-9]\d*) {0,2}\]/g),m=>all.some(e=>e.ref===m[1])),
       answer:answer.replace(/\[(R[1-9]\d*)\]/g,(_,r:string)=>{
         const e=all.find(row=>row.ref===r);
         return !e?"[无效]":"["+(e.kind==="file"?e.name+" · "+e.locator:e.kind+(e.status?" · "+e.status:""))+"]";

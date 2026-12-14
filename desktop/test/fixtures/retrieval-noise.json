@@ -1,0 +1,36 @@
+{
+  "sources": {
+    "P01": "向公众展出的画面不得出现未打码的可辨认面孔。", "P02": "航拍素材只能交给内部助教留存。",
+    "P03": "晚场结束后，大学南侧的侧门依旧开放，正门落锁。", "P04": "上午正门不开放，改走钟楼旁的入口。",
+    "P05": "若现场收音夹杂杂音，把领夹麦改接独立录音笔。", "P06": "录音笔控制键失灵时，取出电池再装回。",
+    "P07": "经编辑同意后，未署作者姓名的投稿统一退回补签。", "P08": "未声明图片来源的投稿直接退稿。",
+    "P09": "A power cut triggers immediate transfer of the samples to the insulated cooler.", "P10": "A broken sample container must be returned to the lab.",
+    "P11": "The booking desk will release unclaimed passes at noon.", "P12": "The coat check closes by half past six.",
+    "P13": "茶歇的过敏原清单贴在茶水间门后。", "P14": "需要更换无麸质点心请通知驻场营养师。",
+    "P15": "The written report can be submitted in either Spanish or Portuguese.", "P16": "The audiovisual track must carry subtitles in English.",
+    "P17": "打印色样统一使用哑光纸张，光面纸备选已撤回。", "P18": "如果饱和度还原不佳，改为使用校色后的二号打印机。",
+    "P19": "早班到达的客人领取寄存牌后去前台寄包。", "P20": "深夜抵达请致电值班经理开储物间。",
+    "P21": "剪辑稿错过交片时间将顺延到下一期展映。", "P22": "剪辑稿不带字幕，先退回补译。",
+    "P23": "ZK-26 需要合作者在蓝色复印件上签名。", "P24": "ZK-260 仅收红色原件。",
+    "D01": "晚场后还要安排校内接送。", "D02": "晚场结束后按照名单清点寄存物品。",
+    "D03": "晚场的观看人数以工作人员清点为准。", "D04": "晚场离开大学的人员无需自己打车。",
+    "D05": "从大学出来后向右转到公交站。", "D06": "校园哪个入口有路灯，还请确认。",
+    "D07": "公开展出的人数记录在取号机里。", "D08": "展出的照片统一裁成方形。",
+    "D09": "照片出现模糊的人脸或拍摄不清应立刻补拍。", "D10": "户外拍摄要注意机器的存放位置。",
+    "D11": "Public screenings take place in a large lecture hall.", "D12": "Passes at the guest desk are sorted by surname.",
+    "D13": "The speaker thanked the laboratory team for the samples.", "D14": "There is a freezer in the lobby.",
+    "D15": "哪种纸做示范册由赞助方决定。", "D16": "储物间的门禁密码不在此处记录。"
+  },
+  "queries": [
+    ["key","请查 ZK-26 怎么交","P23"],["key","核对 ZK-260 颜色","P24"],
+    ["phrase","放给大家看的照片，脸能露吗？","P01"],["phrase","最晚一场散了从校园哪儿出来？","P03"],
+    ["phrase","采访的声音不干净该换啥设备？","P05"],["phrase","文章漏写了名字咋办？","P07"],
+    ["phrase","试印是用反光的还是不反光的？","P17"],["phrase","半夜到了想存东西找谁？","P20"],
+    ["phrase","片子迟交还能放吗？","P21"],["phrase","What time will unused tickets go back into circulation?","P11"],
+    ["cross","停电时实验材料拿去哪里？","P09"],["cross","Where do I check food allergens?","P13"],
+    ["cross","纸质总结允许哪两种语言？","P15"],["cross","Who handles gluten-free snacks?","P14"],
+    ["cross","视频上要配哪种文字？","P16"],["cross","Can drone footage be posted online?","P02"],
+    ["multi","早上和深夜行李寄存有何差别？","P19","P20"],["multi","报告与视频分别用何种语言？","P15","P16"],
+    ["multi","打印色样用纸有何要求？颜色不准确怎么办？","P17","P18"],["multi","投稿图片无出处和作者没署名分别怎么办？","P08","P07"]
+  ]
+}
