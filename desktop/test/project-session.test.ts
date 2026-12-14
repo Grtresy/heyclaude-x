@@ -774,3 +774,19 @@ test("reconnect again while retrying: a live receipt or lost capabilities preven
     if(change!=="has-id")assert.throws(()=>a.s.resend(id),/送达|带图|图片/);
   }
 });
+
+test("the first-turn owner can distinguish explicit deletion from a routine close",async t=>{
+  for(const remove of [true,false]){
+    const {make}=await setup(t);
+    const a=make(),b=make();
+    const decisions:boolean[][]=[];
+    a.send();
+    b.s.sendUser(q,[pixel],undefined,{waiting(){},commit(){assert.fail("never sent");},
+      cancelled:(closing,deleting)=>decisions.push([closing,deleting])},true);
+    assert(b.s.aux().queueTicket);
+    if(remove)await b.s.closeForDeletion();else await b.s.close();
+    assert.deepEqual(decisions,[[true,remove]]);
+    a.s.cancelQueued();
+    assert(!last(b.socket));
+  }
+});

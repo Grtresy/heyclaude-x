@@ -16,6 +16,7 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
   const [failed,setFailed]=useState(false);
   const [additional,showOthers]=useState(false);
   const cycling=useRef(false);
+  const writer=useRef<string|undefined>(undefined);
   const [seed,load]=useState<Seed|undefined>(()=>enabled&&skipRestore?empty:undefined);
   const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const changes=useRef<{text?:string;images?:Uint8Array[]}>({});
@@ -26,7 +27,9 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
     const {text,images}=changes.current;
     if(text===undefined&&images===undefined)return inflight.current??true;
     changes.current={};
-    const write=api.writeComposerDraft(key,owner,text,images).then(()=>true,error=>{
+    const request=writer.current ? api.writeComposerDraft(key,owner,text,images,writer.current)
+      : api.writeComposerDraft(key,owner,text,images);
+    const write=request.then(()=>true,error=>{
       if(inflight.current===write)changes.current={text,images,...changes.current};
       onError(error);
       return false;
@@ -40,9 +43,13 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
   useEffect(()=>{
     if(!enabled){load(undefined);return;}
     let active=true;
+    const release=(token?:string)=>{
+      if(token)void api.writeComposerDraft(key,owner,undefined,undefined,token).catch(()=>{});
+    };
     if(skipRestore)load(empty);
-    else void api.readComposerDraft(key,owner,cycling.current,restore).then(({text,images,additional,recovered})=>{
-      if(!active)return;
+    else void api.readComposerDraft(key,owner,cycling.current,restore,true).then(({text,images,additional,recovered,writer:token})=>{
+      if(!active){release(token);return;}
+      writer.current=token;
       cycling.current=false;
       showOthers(!!additional);
       if(recovered)target.current.onError(Error("已取回一份草稿，请先核对原会话再发送。"));
@@ -58,7 +65,9 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
     return ()=>{
       active=false;
       unsubscribe?.();
-      void flush();
+      const token=writer.current;
+      void flush().finally(()=>release(token));
+      writer.current=undefined;
       document.removeEventListener("visibilitychange",hidden);
       window.removeEventListener("pagehide",flush);
       window.removeEventListener("beforeunload",flush);

@@ -317,3 +317,33 @@ test("a full set of protected drafts never silently evicts the newly edited imag
     assert.deepEqual(new DraftStore({file}).snapshot("new"),{text:"ready",images});
   }
 });
+
+test("editor identity follows rename and cancelled Code, never resurrecting a consumed or deleted draft",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"drafts.json");
+  for(const prefilled of [true,false]){
+    const store=new DraftStore({file});
+    const image=Uint8Array.of(7);
+    const key=store.reserveCode("A",{workspace:dir,options:{mode:"plan",model:"",effort:null}},"first",[]);
+    const writer=store.edit("opening");
+    store.followEditors("opening","server");
+    store.parkCode(key,"server");
+    if(prefilled)store.writeEditor(writer,"old",[image]);
+    store.unparkCode(key);
+    store.writeEditor(writer,"latest",prefilled?undefined:[image]);
+    assert(!store.hasContent("server"));
+    const [follow]=store.listCode("A").filter(e=>e.title==="latest");
+    assert.deepEqual(new DraftStore({file}).snapshot(follow.key),{text:"latest",images:[image]});
+    store.openCode(follow.key,"destination");
+    store.writeEditor(writer,"too late");
+    assert(!store.hasContent(follow.key));
+    store.finishCode(key);
+    store.delete("destination");
+    const deleted=store.edit("session");
+    store.dropEditors("session");
+    store.writeEditor(deleted,"late",[image]);
+    assert(!store.hasContent("session"));
+    store.flushChecked();
+  }
+});

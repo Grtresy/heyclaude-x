@@ -36,6 +36,10 @@ export class DraftStore {
   // Immutable files in the last published manifest must outlive a failed replacement.
   private committed=new Set<string>();
   private pending=new Set<string>();
+  private editors=new Map<string,{
+    id:string;
+    save?:(text?:string,images?:Uint8Array[])=>void;
+  }>();
   private readonly delayMs: number;
   private readonly write: (file: string, data: string) => void;
   private readonly now: () => number;
@@ -65,6 +69,39 @@ export class DraftStore {
       this.flush();
       if(this.dirty)reportStateWarning("draft-recovery:"+options.file,"已在内存中取回待发草稿，但暂时写不进磁盘。请检查空间和权限。");
     }
+  }
+
+  /** A mounted session input owns its writes, even while the server renames the session. */
+  edit(id:string) {
+    const token=randomUUID();
+    this.dropEditors(id);
+    this.editors.set(token,{id});
+    return token;
+  }
+  dropEditors(id:string) {
+    for(const [token,r] of this.editors)if(r.id===id)this.editors.delete(token);
+  }
+  followEditors(from:string,to:string) {
+    for(const r of this.editors.values())if(r.id===from&&!r.save)r.id=to;
+  }
+  redirectEditors(id:string,save:(text?:string,images?:Uint8Array[])=>void) {
+    for(const r of this.editors.values())if(r.id===id&&!r.save)r.save=save;
+  }
+  writeEditor(token:string,text?:string,images?:Uint8Array[]) {
+    const current=this.editors.get(token);
+    if(!current)return; // Closed or explicitly deleted. Never recreate by the obsolete ID.
+    if(text===undefined&&images===undefined){this.editors.delete(token);return;}
+    if(current.save)current.save(text,images);
+    else this.update(current.id,text,images);
+  }
+  update(id:string,text?:string,images?:Uint8Array[]) {
+    if(images!==undefined)this.setImages(id,images);
+    if(text!==undefined)this.set(id,text);
+    this.flushChecked();
+  }
+  hasContent(id:string){
+    const entry=this.drafts.get(id);
+    return !!(entry?.text||entry?.images);
   }
 
   /** Leave room for a subsequent ordinary draft; never evict an in-flight attachment. */
@@ -191,11 +228,26 @@ export class DraftStore {
     if(!code?.waiting)return;
     const session=code.waiting;
     const next=this.drafts.get(session);
+    const sibling=key.slice(0,-36)+randomUUID();
+    const original={...code,waiting:undefined};
+    let published=false;
     if(next&&!reserved(session)) {
-      const sibling=key.slice(0,-36)+randomUUID();
-      next.code={...code,waiting:undefined};
+      next.code=original;
       this.rename(session,sibling);
+      published=true;
     }
+    this.redirectEditors(session,(text,images)=>{
+      if(published && !this.drafts.get(sibling)?.code)return; // already reopened or discarded
+      if(images!==undefined)this.setImages(sibling,images);
+      if(text!==undefined)this.set(sibling,text);
+      const follow=this.drafts.get(sibling);
+      if(follow){
+        follow.code=original;
+        if(original.options.memoryOff)follow.memoryOff=true;
+      }
+      published=!!follow;
+      this.flushChecked();
+    });
     delete code.waiting;
     this.schedule();
   }

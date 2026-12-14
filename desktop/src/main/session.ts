@@ -52,7 +52,7 @@ import type { ProcessRegistry } from "../../../src/client/process-registry";
 interface FirstDispatch {
   waiting(): void;
   commit(): void;
-  cancelled(closing: boolean): void;
+  cancelled(closing: boolean, deleting: boolean): void;
 }
 export interface SessionConfig {
   memoryEnabled?:()=>boolean;
@@ -1009,7 +1009,7 @@ export class LiveSession {
       display:()=>{if(!parked){options.dispatch?.waiting();parked=true;}display();},
       cancel:closing=>{
         if (firstTitle && this.meta.title === firstTitle && !this.meta.titleByUser) this.meta.title = "新会话";
-        return options.dispatch?.cancelled(closing);
+        return options.dispatch?.cancelled(closing,this.deleting);
       }};
     const transmit=(job?:EvidenceJob,payload?:EvidencePayload,reason?:string)=>{
       this.cfg.verifyWorkspace?.();

@@ -234,3 +234,18 @@ test("parked nested files rechecked at release; preserve two unsent drafts, neve
   await registry.launch(id,randomUUID(),async req=>{ req.park("second");registry.retain(req.scope); });
   assert(!open().writable(id));
 });
+
+test("deleting a queued first turn releases only the draft and leaves its original files",async t=>{
+  const {registry,open}=setup(t);
+  const id=registry.prepare().draftId;
+  let launch!:ChatLaunch;
+  await registry.launch(id,randomUUID(),async req=>{launch=req;req.park("session");});
+  const source=path.join(launch.workspace,"copy.txt");
+  writeFileSync(source,"kept");
+  launch.cancel(true);
+  const fresh=open();
+  fresh.recoverInterrupted(()=>assert.fail("deletion must not recover the draft"));
+  assert(!fresh.writable(id));
+  assert(fresh.retained(()=>[]).some(e=>e.id===launch.scope.workspaceId));
+  assert.equal(readFileSync(source,"utf8"),"kept");
+});

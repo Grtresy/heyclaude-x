@@ -31,7 +31,7 @@ type Allocation = {
   pendingSession?: string;
 };
 
-export type ChatLaunch = { workspace: string; scope: ConversationScope; park: (sessionId: string) => void; cancel: () => void; seal: () => void };
+export type ChatLaunch = { workspace: string; scope: ConversationScope; park: (sessionId: string) => void; cancel: (deleting?:boolean) => void; seal: () => void };
 const invalid = "独立目录不存在或身份已改变，保留原对话。请恢复原目录或新建 Chat。";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -76,11 +76,17 @@ export class ChatWorkspaces {
     for (const row of this.rows) if (row.state === "starting") row.state = row.holders.length ? "sent" : "draft";
   }
 
-  recoverInterrupted(move:(from:string,to:string)=>boolean) {
+  recoverInterrupted(move:(from:string,to:string,later:()=>string)=>boolean) {
     for (const row of [...this.rows]) {
       if (row.state !== "draft" || !row.pendingSession || !this.current(row)) continue;
-      const sibling = this.prepare(row.projectId,new Set(),true);
-      if (!move(row.pendingSession,"chat:"+sibling.draftId)) this.discard(sibling.draftId);
+      const allocate=()=>{
+        if(!this.current(row))throw new Error("原连接已变化，无法继续保存这份草稿");
+        const sibling=this.prepare(row.projectId,new Set(),true);
+        if(row.options)this.setOptions(sibling.draftId,{...row.options,mode:row.options.mode==="bypass"?"ask":row.options.mode});
+        return "chat:"+sibling.draftId;
+      };
+      const sibling=allocate();
+      if (!move(row.pendingSession,sibling,allocate)) this.discard(sibling.slice(5));
       this.update(row,{pendingSession:undefined});
     }
   }
@@ -250,10 +256,12 @@ export class ChatWorkspaces {
             r = this.update(r, { pendingSession:sessionId });
             parked = true;
           },
-          cancel: () => {
+          cancel: deleting => {
             if (!parked || sealed) return;
             const current=this.rows.find(row => row.draftId===id)!;
-            this.update(current,{ state:current.holders.length ? "sent" : "draft" });
+            this.update(current,deleting?{state:current.holders.length?"sent":"discarded",pendingSession:undefined}:
+              {state:current.holders.length?"sent":"draft"});
+            if(deleting)sealed=true;
             parked=false;
           },
           seal: () => {

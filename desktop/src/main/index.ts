@@ -197,11 +197,19 @@ const chatSpaces = new Map<string, ChatWorkspaces>();
 const chatRoots = () => managedRoots(app.getPath("userData"), testing);
 function recoverDrafts(owner:string, registry:ChatWorkspaces) {
   const drafts=space(owner).drafts;
-  registry.recoverInterrupted((from,to) => {
-    if (!drafts.get(from) && !drafts.getImages(from).length) return false;
-    drafts.rename(from,to);
-    drafts.flush();
-    return true;
+  registry.recoverInterrupted((from,to,later) => {
+    let target=drafts.hasContent(from)?to:undefined;
+    if(target){
+      drafts.rename(from,target);
+      drafts.flushChecked();
+    }
+    drafts.redirectEditors(from,(text,images)=>{
+      if(!target && !text?.trim() && !images?.length)return;
+      target??=later();
+      if(!registry.writable(target.slice(5)))return;
+      drafts.update(target,text,images);
+    });
+    return !!target;
   });
 }
 function chats(owner: string) {
@@ -303,7 +311,9 @@ const draftIds = new WeakMap<LiveSession, string>();
 function followDraft(session: LiveSession) {
   const before = draftIds.get(session);
   if (before !== undefined && before !== session.meta.id) {
-    space(session.meta.connectionId).drafts.rename(before, session.meta.id);
+    const drafts=space(session.meta.connectionId).drafts;
+    drafts.rename(before, session.meta.id);
+    drafts.followEditors(before,session.meta.id);
     if (session === current) lastSession.update(session.meta, true);
   }
   draftIds.set(session, session.meta.id);
@@ -1301,18 +1311,24 @@ function startInteractive(workspace: string, connectionId: string, first?: First
         session.sendUser(first.text.trim(), images, undefined, managed ? {
           waiting: () => managed.launch.park(session.meta.id),
           commit: complete,
-          cancelled: closing => {
+          cancelled: (closing,deleting) => {
             // No message was sent. Keep the first draft (and its files) independent from any
             // follow-up typed into the queued session. That session has no server transcript.
-            managed.launch.cancel();
+            managed.launch.cancel(deleting);
+            if(deleting){
+              drafts.delete("chat:"+managed.target.draftId);
+              drafts.flushChecked();
+              return;
+            }
             recoverDrafts(connectionId,chats(connectionId));
-            if (current===session && !quitting) resetView(managed.target);
+            if (current===session && !quitting && selectedId===connectionId) resetView(managed.target);
             if (!quitting) emit({ type:"link_notice",message:closing ? "排队的消息已保留为草稿。" : "未发送的首条消息已取回。后续输入可在对话范围中打开。" });
           },
         } : {
           waiting:()=>drafts.parkCode(pending.key,session.meta.id),
           commit:()=>drafts.finishCode(pending.key),
-          cancelled:closing=>{
+          cancelled:(closing,deleting)=>{
+            if(deleting){drafts.finishCode(pending.key);return;}
             drafts.unparkCode(pending.key);
             if(current===session&&!quitting&&!closing&&connectionId===selectedId)openPendingStart(pending.key);
             if(!quitting)pushSessions();
@@ -2270,6 +2286,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     const running = inSpace().find((s) => s.meta.id === id);
     const local = space();
     const draftKeys = new Set([id, draftKey(id), ...(running?.meta.localId ? [running.meta.localId] : [])]);
+    for(const key of draftKeys)local.drafts.dropEditors(key);
     if (running) {
       await running.closeForDeletion();
       running.forget();
@@ -2348,7 +2365,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (!saved) throw new Error("找不到这个会话");
     return (saved.changes ?? []).map(({ undoId: _, ...change }) => change);
   });
-  handle("readComposerDraft",(id:string,owner?:string,cycle?:boolean,restore?:string)=>{
+  handle("readComposerDraft",(id:string,owner?:string,cycle?:boolean,restore?:string,edit?:boolean)=>{
     if(typeof id!=="string" || (id.startsWith("reply:")||id.startsWith("first-code:")) || (owner||"")!==(selectedId||"") || view.archive ||
         !owner && id!=="offline-chat" && id!=="start")throw Error("请在对应连接下取回草稿");
     const drafts=space(owner||UNASSIGNED).drafts,key=draftKey(id,owner);
@@ -2364,20 +2381,29 @@ if (primaryInstance) app.whenReady().then(async () => {
         pushSessions();
       }
     }
-    if(owner&&view.meta?.id===key&&view.meta.connectionId===owner)
-      return drafts.openReply(key,draftScope(connectionById(owner)),cycle===true);
+    if(owner&&view.meta?.id===key&&view.meta.connectionId===owner) {
+      const value=drafts.openReply(key,draftScope(connectionById(owner)),cycle===true);
+      return edit===true?{...value,writer:drafts.edit(key)}:value;
+    }
     if(cycle)throw Error("请回到原会话取回草稿");
     return drafts.snapshot(key);
   });
-  handle("writeComposerDraft",(id:string,owner?:string,text?:string,images?:unknown)=>{
+  handle("writeComposerDraft",(id:string,owner?:string,text?:string,images?:unknown,writer?:string)=>{
     if(typeof id!=="string"||!id||(id.startsWith("reply:")||id.startsWith("first-code:"))||text!==undefined&&typeof text!=="string"||
         images!==undefined&&!Array.isArray(images))throw Error("草稿格式无效");
     if(owner?!schedulers.has(owner):id!=="offline-chat"&&id!=="start")throw Error("找不到所属连接，草稿没有保存");
+    const drafts=space(owner||UNASSIGNED).drafts;
+    const bytes=images?.map(i=>imageBytes(i));
+    if(writer!==undefined){
+      drafts.writeEditor(writer,text,bytes);
+      if(owner===selectedId && (text!==undefined||bytes!==undefined) && !inSpace(owner).some(s=>s.meta.id===id))
+        pushSessions();
+      return;
+    }
     if(id.startsWith("chat:") && !chats(owner!).writable(id.slice(5)))return;
-    const drafts=space(owner||UNASSIGNED).drafts,key=draftKey(id,owner);
-    if(images!==undefined)drafts.setImages(key,images.map(i=>imageBytes(i)));
-    if(text!==undefined)drafts.set(key,text);
-    drafts.flushChecked();
+    if(!id.startsWith("chat:")&&!id.startsWith("code:[")&&id!=="start"&&id!=="offline-chat")
+      throw Error("请重新打开原会话后保存草稿");
+    drafts.update(draftKey(id,owner),text,bytes);
   });
   handle("saveFileAs", async (id:string,file:string) => {
     const owner = selectedId;
