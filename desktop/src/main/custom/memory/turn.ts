@@ -1,0 +1,249 @@
+import { randomUUID,randomInt } from "node:crypto";
+import path from "node:path";
+import {
+  MAX_CONTEXT,MAX_EVIDENCE,MAX_PROJECT_RESULT,validContext,validReadParams,
+  type EvidenceItem,type ProjectContext,type ProjectTool,type ReadParams,
+} from "../../../../../src/project-context";
+import type { Citation,Coverage,LocalEvidence,Passage,Source } from "../../../shared/projects";
+import type { ToolResult } from "../../../../../src/protocol";
+import type { Authorization } from "./catalog";
+import type { Projects } from "./service";
+import { sha } from "./paths";
+import { unsafeText } from "./parse";
+
+export const bytes=(value:unknown)=>Buffer.byteLength(JSON.stringify(value));
+const error=(code="unavailable",message="本轮项目资料不可用，请重新核对授权和来源。"):ToolResult=>
+  ({text:JSON.stringify({code,message}),isError:true});
+const stop=()=>new Error("轮次、授权或来源已失效");
+const status=(c:Coverage)=>c.scanning||c.clipped||c.pending||c.partial||c.skipped||c.failed||c.error||!c.lastScan?"partial":"complete";
+const excerpt=(s:string,n:number)=>Array.from(s).slice(0,n).join("");
+const baseName=(s:Source)=>excerpt(path.posix.basename(s.name),80);
+const MAX_REQUESTS=6,MAX_BYTES=32*1024,MAX_TIME=20*60_000;
+type Reader=Pick<Projects,"authorize"|"list"|"search"|"read"|"validate">;
+export type Supplement={item:Omit<EvidenceItem,"ref">;local:Omit<LocalEvidence,"ref">};
+export type Extras={
+  preferences?:ProjectContext["preferences"];
+  records?:Supplement[];
+  changed?:boolean;
+  verify?:()=>boolean;
+  prior?:ReadonlySet<string>;
+};
+export type SourceTurn={
+  owner:string;conversation:string;message:string;
+  authorized:Authorization;
+  valid:()=>boolean;
+  extend?:(calls:number,bytes:number)=>Promise<boolean>;
+};
+type Cursor={at:number;key:string;stamp?:string};
+type Payload={items:Record<string,unknown>[];coverage:"complete"|"partial";next?:string;method?:string;limit?:boolean};
+type Prepared={row:Record<string,unknown>;local:LocalEvidence;source:Source};
+const reference=(s:Source,p:Passage):Citation=>({id:s.id,version:s.version,part:p.part,through:p.through});
+const maxCount=2; // initial budget plus one user-approved increase
+function cut(item:EvidenceItem):EvidenceItem|undefined {
+  if(bytes(item)<=MAX_EVIDENCE)return item;
+  const chars=Array.from(item.excerpt);
+  let lo=0,hi=chars.length;
+  item.limited=true;
+  while(lo<hi) {
+    const n=Math.ceil((lo+hi)/2);
+    if(bytes({...item,excerpt:chars.slice(0,n).join("")})>MAX_EVIDENCE)hi=n-1;
+    else lo=n;
+  }
+  if(!lo)return;
+  return {...item,excerpt:chars.slice(0,lo).join("")};
+}
+
+/** One desktop message and one connection grant. All text stays transient. */
+export class ProjectTurn {
+  readonly grant=randomUUID();
+  readonly refs=new Map<string,LocalEvidence>();
+  private prefix=randomInt(1000,1_000_000)*1000;
+  private next=0;
+  private calls=0;
+  private total=0;
+  private blocks=1;
+  private expired=false;
+  private prepared=false;
+  private approvalRequested=false;
+  private cursors=new Map<string,Cursor>();
+  private ids=new Set<string>();
+  private chain=Promise.resolve();
+  private deadline=Date.now()+MAX_TIME;
+  private extras?:Extras;
+  constructor(private db:Reader,readonly turn:SourceTurn) {}
+  private get p(){return this.turn.authorized.projectId;}
+  get usage(){return {calls:this.calls,bytes:this.total};}
+  get canRead(){return this.turn.authorized.level==="full";}
+  get valid(){
+    try {this.check();return true;}catch{return false;}
+  }
+  private check(){
+    const {authorized,valid,owner}=this.turn;
+    if(this.expired || Date.now()>=this.deadline || authorized.owner!==owner || !valid() || this.extras?.verify?.()===false)throw stop();
+    this.db.authorize(authorized);
+  }
+  end(){
+    this.expired=true;
+    this.cursors.clear();
+    this.ids.clear();
+    this.refs.clear();
+    this.extras=undefined;
+  }
+  private ref(){return "R"+(this.prefix+(++this.next));}
+  private async verify(items:LocalEvidence[]) {
+    this.check();
+    const refs=items.flatMap(i=>i.citation?[i.citation]:[]);
+    if(refs.length)await this.db.validate(this.p,refs);
+    this.check();
+  }
+  async revalidate(){await this.verify([...this.refs.values()]);}
+  private file(source:Source,part:Passage,excerptOnly:boolean):Prepared|undefined {
+    const name=baseName(source),ref=this.ref(),locator=part.locator;
+    if(!source.version || !part.text.trim() || unsafeText([name,locator,part.text].join("\n")))return;
+    let item:EvidenceItem={ref,name,locator,version:source.version.slice(0,12),kind:"file",excerpt:part.text,
+      ...(source.state==="partial"?{limited:true}:{})};
+    if(excerptOnly) {
+      const result=cut(item);
+      if(!result)return;
+      item=result;
+    }
+    const local:LocalEvidence={ref,kind:"file",name,locator,observedAt:source.observedAt,digest:sha(item.excerpt),citation:reference(source,part),
+      ...(item.limited?{limited:true}:{})};
+    return {row:item,source,local};
+  }
+  async prepare(question:string,extras:Extras={}):Promise<ProjectContext> {
+    if(this.extras)throw stop();
+    this.extras=extras;
+    this.check();
+    const data=await this.db.search(this.p,question.slice(0,512),16);
+    this.check();
+    const result:ProjectContext={items:[],coverage:status(data.coverage),
+      ...(extras.preferences?{preferences:extras.preferences}:{}),...(extras.changed?{changed:true}:{})};
+    const local:LocalEvidence[]=[];
+    const append=(item:EvidenceItem,entry:LocalEvidence)=>{
+      if(result.items.length>=6 || extras.prior?.has(entry.digest))return;
+      if(unsafeText([item.name,item.locator,item.excerpt].join("\n"))) {result.coverage="partial";return;}
+      const candidate=cut(item);
+      if(!candidate || !validContext({...result,items:[candidate]}) ||
+        bytes({...result,items:[...result.items,candidate]})>MAX_CONTEXT-16) {result.coverage="partial";return;}
+      result.items.push(candidate);
+      local.push({...entry,digest:sha(candidate.excerpt),limited:candidate.limited});
+    };
+    for(const {item,local:entry} of extras.records??[]) {
+      const ref=this.ref();
+      append({...item,ref},{...entry,ref});
+    }
+    for(const m of data.matches) {
+      if(result.items.length>=6)break;
+      const record=this.file(m.source,m,true);
+      if(!record){result.coverage="partial";continue;}
+      append(record.row as EvidenceItem,record.local);
+    }
+    if(!validContext(result))throw stop();
+    await this.verify(local);
+    this.check();
+    for(const e of local)this.refs.set(e.ref,e);
+    this.prepared=true;
+    return result;
+  }
+  call(grant:string,id:string,tool:ProjectTool,input:unknown,signal?:AbortSignal):Promise<ToolResult> {
+    if(!this.prepared || grant!==this.grant || !this.canRead || !id || id.length>160 || this.ids.has(id) ||
+        this.ids.size>=24 || !this.valid || !validReadParams(tool,input))return Promise.resolve(error());
+    this.ids.add(id);
+    const job=this.chain.then(()=>this.run(tool,input,signal)).catch(()=>error());
+    this.chain=job.then(()=>{});
+    return job;
+  }
+  private async more(signal?:AbortSignal) {
+    if(this.approvalRequested || this.blocks>=maxCount || !this.turn.extend)return false;
+    this.approvalRequested=true;
+    const yes=await this.turn.extend(this.calls,this.total);
+    this.check();
+    signal?.throwIfAborted();
+    if(yes)this.blocks++;
+    return yes;
+  }
+  private async run(tool:ProjectTool,input:ReadParams,signal?:AbortSignal):Promise<ToolResult> {
+    const limitMsg="本轮查阅额度已用完或没有追加，尚未读完。请说明范围，不推断余下内容。";
+    this.check();signal?.throwIfAborted();
+    const {cursor,...fields}=input;
+    const key=sha(JSON.stringify([tool,fields.query,fields.type,fields.ref,fields.limit]));
+    const slot=cursor?this.cursors.get(cursor):undefined;
+    if(cursor && slot?.key!==key)return error();
+    if(fields.query && unsafeText(fields.query))return error();
+    if(this.calls>=MAX_REQUESTS*this.blocks && !await this.more(signal))return error('budget_exhausted',limitMsg);
+    this.check();signal?.throwIfAborted();
+    this.calls++;
+    const body:Payload={items:[],coverage:"partial"};
+    const start=slot?.at??0;
+    let next:number|undefined,stamp:string|undefined;
+    const delivered:LocalEvidence[]=[];
+    const add=(data:Prepared)=>{
+      const {row,local}=data;
+      if(bytes({...body,items:[...body.items,row]})+96>MAX_PROJECT_RESULT)return false;
+      body.items.push(row);
+      delivered.push(local);
+      return true;
+    };
+    if(tool==="project_list_sources") {
+      const page=await this.db.list(this.p,start,100);
+      this.check();
+      body.coverage=status(page.coverage);
+      stamp=JSON.stringify([page.coverage.lastScan,page.total,page.coverage.pending]);
+      const count=fields.limit??20;
+      let i=0;
+      for(const s of page.sources){
+        if(body.items.length>=count)break;
+        const name=baseName(s);
+        if(!s.version || !s.count || fields.type && s.kind!==fields.type || unsafeText(name)) {i++;continue;}
+        const ref=this.ref();
+        if(!add({source:s,row:{ref,name,type:s.kind,version:s.version.slice(0,12),parts:s.count,coverage:s.state},
+          local:{ref,kind:"file",name,observedAt:s.observedAt,digest:sha(name),limited:true,citation:{id:s.id,version:s.version,part:0}}}))break;
+        i++;
+      }
+      if(start+i<page.total)next=start+i;
+    } else if(tool==="project_search") {
+      const data=await this.db.search(this.p,fields.query!,80);
+      this.check();
+      body.coverage=status(data.coverage);
+      body.method=data.method;
+      stamp=sha(JSON.stringify(data.matches.map(m=>[m.source.id,m.source.version,m.part])));
+      for(let i=start;i<data.matches.length;i++){
+        const hit=data.matches[i];
+        const entry=this.file(hit.source,hit,true);
+        if(!entry){body.coverage="partial";continue;}
+        if(body.items.length>=(fields.limit??10) || !add(entry)){next=i;break;}
+      }
+      if(data.matches.length>=80)body.limit=true;
+    } else {
+      const source=this.refs.get(fields.ref!)?.citation;
+      if(!source)return error();
+      const reading=await this.db.read(this.p,{...source,part:start},32).catch(()=>undefined);
+      this.check();
+      if(!reading || source.id!==reading.source.id || source.version!==reading.source.version)
+        return error("source_changed","来源已改变或不可读，请重新检索。");
+      body.coverage=reading.source.state==="ready"?"complete":"partial";
+      let expected=start;
+      for(const part of reading.passages) {
+        if(part.part!==expected++)throw stop();
+        const entry=this.file(reading.source,part,false);
+        if(!entry)throw stop();
+        if(!add(entry)){next=part.part;break;}
+      }
+      next??=reading.next;
+    }
+    if(slot?.stamp!==undefined && slot.stamp!==stamp || next!==undefined && next<=start)throw stop();
+    if(next!==undefined)body.next=randomUUID();
+    const text=JSON.stringify(body),size=Buffer.byteLength(text);
+    if(size>MAX_PROJECT_RESULT || unsafeText(body.items.map(i=>i.excerpt??i.name).join("\n")))throw stop();
+    if(this.total+size>MAX_BYTES*this.blocks && !await this.more(signal))return error('budget_exhausted',limitMsg);
+    await this.verify(delivered);
+    this.check();
+    signal?.throwIfAborted();
+    if(cursor)this.cursors.delete(cursor);
+    if(body.next && next!==undefined)this.cursors.set(body.next,{at:next,key,stamp});
+    this.total+=size;
+    for(const e of delivered)this.refs.set(e.ref,e);
+    return {text};
+  }
+}

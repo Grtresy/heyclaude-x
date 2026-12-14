@@ -49,3 +49,23 @@ export interface ProjectApi {
   projectRead(id:string,citation:Citation,limit?:number):Promise<Reading>;
   copyToProject(session:string,file:string,project:string):Promise<string|undefined>;
 }
+
+/** Local citation metadata. Do not persist extracted text or send this structure over the wire. */
+export type LocalEvidence={
+  ref:string;
+  kind:import("../../../src/project-context").EvidenceKind;
+  citation?:Citation;
+  record?:string;
+  locator?:string;
+  name?:string;
+  observedAt:number;
+  digest:string;
+  limited?:boolean;
+};
+export type EvidenceReceipt={
+  id:string;
+  phase:"preparing"|"sent"|"received"|"limited"|"cancelled"|"unconfirmed";
+  reason?:string;
+  refs:LocalEvidence[];
+  calls:number;bytes:number;
+};

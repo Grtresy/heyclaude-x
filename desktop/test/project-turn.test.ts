@@ -1,0 +1,114 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { turnLab } from "./fixtures/turn-lab";
+import { validContext } from "../../src/project-context";
+
+test("read a long source end to end under a single explicit budget extension",async t=>{
+  const {begin,index,file,root}=turnLab(t);
+  const article="开篇。本次工作记录。" + "日期和地点依次安排。".repeat(1280)+"全文结论写在最后。";
+  file("内部目录/全篇.txt",article);
+  await index.scan();
+  let requested=0;
+  const turn=begin({extend:async(n,size)=>{
+    requested++;
+    assert(n<=6&&size<=32768);
+    return true;
+  }});
+  assert((await turn.call(turn.grant,"0","project_list_sources",{})).isError);
+  const context=await turn.prepare("开篇");
+  await assert.rejects(turn.prepare("再问"));
+  assert(validContext(context));
+  assert(context.items.length);
+  assert(!JSON.stringify(context).includes("内部目录"));
+  const ref=context.items[0].ref;
+  let cursor:string|undefined,body="",count=0;
+  const sizes:number[]=[];
+  do {
+    const result=await turn.call(turn.grant,"page-"+(++count),"project_read_source",{ref,cursor});
+    assert(!result.isError,result.text.slice(0,140));
+    assert(!result.text.includes(root));
+    sizes.push(Buffer.byteLength(result.text));
+    assert(sizes.at(-1)!<=8192);
+    const page=JSON.parse(result.text);
+    body+=page.items.map((i:{excerpt:string})=>i.excerpt).join("");
+    cursor=page.next;
+  }while(cursor&&count<20);
+  assert(!cursor);
+  assert.equal(body,article);
+  assert.equal(requested,1);
+  assert.deepEqual(turn.usage,{calls:count,bytes:sizes.reduce((a,b)=>a+b)});
+  assert(turn.usage.bytes>32768&&turn.usage.bytes<=65536);
+  turn.end();
+  assert.equal(turn.refs.size,0);
+  assert((await turn.call(turn.grant,"late","project_list_sources",{})).isError);
+});
+
+test("mock dispatcher refuses reused calls, cursors, another turn, changed source or missing full grant",async t=>{
+  const {file,begin,index,catalog,scope}=turnLab(t);
+  for(let i=1;i<=9;i++)file("记录"+i+".md","会面安排第"+i+"天。"+"地".repeat(490));
+  await index.scan();
+  const a=begin(),b=begin({message:"b"});
+  const context=await a.prepare("会面安排");
+  assert(validContext(context)&&context.items.length>=4&&Buffer.byteLength(JSON.stringify(context))<=8192);
+  await b.prepare("无匹配");
+  const query={query:"会面安排",limit:1};
+  const page=await a.call(a.grant,"search","project_search",query);
+  const {next:cursor,items}=JSON.parse(page.text);
+  assert(cursor&&items.length===1);
+  assert((await a.call(a.grant,"search","project_search",query)).isError);
+  assert((await a.call(b.grant,"another","project_search",query)).isError);
+  assert((await a.call(a.grant,"list","project_list_sources",{cursor})).isError);
+  assert((await a.call(a.grant,"query","project_search",{...query,limit:2,cursor})).isError);
+  assert((await b.call(b.grant,"c","project_search",{...query,cursor})).isError);
+  assert((await b.call(b.grant,"r","project_read_source",{ref:items[0].ref})).isError);
+  const second=await a.call(a.grant,"page","project_search",{...query,cursor});
+  assert(!second.isError&&JSON.parse(second.text).items[0].name!==items[0].name);
+  assert((await a.call(a.grant,"again","project_search",{...query,cursor})).isError);
+  file(items[0].name,"新内容");
+  const old=await a.call(a.grant,"read","project_read_source",{ref:items[0].ref});
+  assert.equal(JSON.parse(old.text).code,"source_changed");
+  await assert.rejects(a.revalidate());
+  const c=begin({authorized:catalog.allow(scope.id,"A","excerpts")!});
+  await c.prepare("会面");
+  assert(!c.canRead);
+  assert((await c.call(c.grant,"list","project_list_sources",{})).isError);
+  assert(!a.valid&&!b.valid);
+});
+
+test("queue charges once, rejects over-budget work, yields no data after revocation or cancellation",async t=>{
+  const {begin,index,file,db,catalog,scope}=turnLab(t);
+  file("目录/资料.txt","秋季交流计划");
+  await index.scan();
+  let approved=0;
+  const a=begin({extend:async()=>{approved++;return false;}});
+  await a.prepare("交流");
+  const pages=await Promise.all(Array.from({length:10},(_,i)=>a.call(a.grant,"q"+i,"project_list_sources",{type:"txt"})));
+  assert.equal(approved,1);
+  assert.equal(a.usage.calls,6);
+  assert.equal(pages.filter(p=>p.isError).length,4);
+  assert(!pages[0].text.includes("目录"));
+  assert.equal(JSON.parse(pages[8].text).code,"budget_exhausted");
+  const b=begin();
+  await b.prepare("交流");
+  const abort=new AbortController();
+  const validate=db.validate;
+  db.validate=async(...args)=>{await validate(...args);abort.abort();};
+  assert((await b.call(b.grant,"q","project_list_sources",{},abort.signal)).isError);
+  db.validate=async(...args)=>{await validate(...args);catalog.revoke(scope.id);};
+  const late=await b.call(b.grant,"r","project_search",{query:"交流"});
+  assert(late.isError&&!late.text.includes("秋季"));
+  assert.equal(b.usage.bytes,0);
+});
+
+test("endpoint, source and user revocation during preflight invalidate the entire selection",async t=>{
+  const {begin,index,file,profiles,db}=turnLab(t);
+  file("会议.txt","提议周六见");
+  await index.scan();
+  const a=begin();
+  await assert.rejects(begin({owner:"B"}).prepare("见"));
+  await assert.rejects(begin().prepare("见",{verify:()=>false}));
+  const search=db.search;
+  db.search=async(...args)=>{const value=await search(...args);profiles.set("A","other");return value;};
+  await assert.rejects(a.prepare("提议"));
+  assert.equal(a.refs.size,0);
+});

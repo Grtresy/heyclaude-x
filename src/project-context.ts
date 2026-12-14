@@ -1,0 +1,72 @@
+// Optional protocol-v2 fields. These are data, not commands, grants, tool permissions or system messages.
+export const PROJECT_TOOLS=["project_list_sources","project_search","project_read_source"] as const;
+export type ProjectTool=typeof PROJECT_TOOLS[number];
+export function isProjectTool(name:unknown):name is ProjectTool {
+  return typeof name==="string" && PROJECT_TOOLS.some(n=>n===name);
+}
+export type DisplayPreferences={
+  language?:"zh-CN"|"en"|"auto";
+  detail?:"brief"|"normal"|"detailed";
+  format?:"plain"|"sections"|"bullets";
+};
+export type EvidenceKind="file"|"decision"|"user"|"assistant"|"external";
+export type EvidenceItem={
+  ref:string;kind:EvidenceKind;excerpt:string;
+  name?:string;locator?:string;version?:string;asOf?:string;
+  status?:"proposal"|"confirmed"|"superseded";
+  limited?:boolean;conflict?:boolean;
+};
+export type ProjectContext={
+  items:EvidenceItem[];
+  coverage?:"partial"|"complete"|"unavailable";
+  preferences?:DisplayPreferences;
+  changed?:boolean;
+};
+export const MAX_CONTEXT=8192;
+export const MAX_EVIDENCE=2048;
+export const MAX_PROJECT_RESULT=8192;
+export const refValid=(ref:unknown):ref is string=>typeof ref==="string" && /^R[1-9][0-9]{0,9}$/.test(ref);
+export const grantValid=(grant:unknown):grant is string=>typeof grant==="string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(grant);
+const object=(x:unknown,keys:string[]):x is Record<string,unknown>=>
+  !!x && typeof x==="object" && !Array.isArray(x) && Object.keys(x).every(k=>keys.includes(k));
+const optional=(s:unknown,options:string[])=>s===undefined||typeof s==="string"&&options.includes(s);
+const validString=(s:unknown,n:number):s is string=>typeof s==="string" && s.length<=n && !!s.trim() &&
+  !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufffd]|\p{Surrogate}/u.test(s);
+const fits=(value:unknown,limit:number)=>new TextEncoder().encode(JSON.stringify(value)).byteLength<=limit;
+export function validPreferences(v:unknown):v is DisplayPreferences {
+  return object(v,["language","detail","format"]) && optional(v.language,["zh-CN","en","auto"]) &&
+    optional(v.detail,["brief","normal","detailed"]) && optional(v.format,["plain","sections","bullets"]);
+}
+export function validContext(v:unknown):v is ProjectContext {
+  if(!object(v,["items","coverage","preferences","changed"]) || !Array.isArray(v.items) || v.items.length>6 ||
+    v.changed!==undefined && typeof v.changed!=="boolean" ||
+    !optional(v.coverage,["partial","complete","unavailable"]) ||
+    v.preferences!==undefined && !validPreferences(v.preferences)) return false;
+  const refs=new Set<string>();
+  for(const i of v.items) {
+    if(!object(i,["ref","kind","excerpt","name","locator","version","asOf","status","limited","conflict"]) ||
+      !refValid(i.ref) || refs.has(i.ref) || !validString(i.excerpt,MAX_EVIDENCE) ||
+      !i.kind || !optional(i.kind,["file","decision","user","assistant","external"]) ||
+      i.name!==undefined && (!validString(i.name,160) || /[\\/\r\n]/.test(i.name)) ||
+      i.locator!==undefined && !validString(i.locator,192) ||
+      i.version!==undefined && (typeof i.version!=="string" || !/^[a-f0-9]{8,64}$/.test(i.version)) ||
+      i.asOf!==undefined && (typeof i.asOf!=="string" || !/^\d{4}-\d\d-\d\d$/.test(i.asOf)) ||
+      i.limited!==undefined && typeof i.limited!=="boolean" ||
+      i.conflict!==undefined && typeof i.conflict!=="boolean" ||
+      !optional(i.status,["proposal","confirmed","superseded"]) || (i.status!==undefined && i.kind!=="decision") ||
+      !fits(i,MAX_EVIDENCE))return false;
+    refs.add(i.ref);
+  }
+  return fits(v,MAX_CONTEXT);
+}
+export type ReadParams={query?:string;ref?:string;type?:"md"|"txt"|"docx"|"pdf";cursor?:string;limit?:number};
+export function validReadParams(tool:ProjectTool,v:unknown):v is ReadParams {
+  const read=tool==="project_read_source",search=tool==="project_search";
+  if(!isProjectTool(tool)||!object(v,read?["ref","cursor"]:search?["query","cursor","limit"]:["type","cursor","limit"]) ||
+    v.cursor!==undefined&&!grantValid(v.cursor)) return false;
+  if(read) return refValid(v.ref);
+  if(v.limit!==undefined && (typeof v.limit!=="number" || !Number.isInteger(v.limit) || v.limit<1 || v.limit>(search?10:20)))return false;
+  return search ? validString(v.query,512) && !/^(?:[a-zA-Z]:[\\/]|\.{0,2}[\\/]|~[\\/]|file:)/.test(v.query.trim()) :
+    optional(v.type,["md","txt","docx","pdf"]);
+}
