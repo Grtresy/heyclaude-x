@@ -20,24 +20,25 @@ export function Review({project,data,tick}:{project:string;data:HistoryView;tick
   const [form,edit]=useState<{id:string;statement:string;topic:string}>();
   const [reload,refresh]=useState(0);
   const sequence=useRef(0);
+  const [page,go]=useState(0);
   const owner=data.owner;
-  useProjectRead([project,owner,reload],tick,0,async active=>{
+  useProjectRead([project,owner,reload,page],tick,0,async active=>{
     const n=++sequence.current;
     try{
-      const next=await api.projectReview(owner,project);
+      const next=await api.projectReview(owner,project,undefined,page);
       if(active()&&sequence.current===n)set(next);
     }catch(e){if(active()&&sequence.current===n){fail(errorText(e));set(undefined);}}
   });
   const preview=value?.items.find(i=>i.id===form?.id);
   useEffect(()=>{if(!preview)edit(undefined);},[preview?.id]);
   const running=value?.state==="running"||value?.state==="waiting";
-  async function act(action:()=>Promise<ReviewView>,success?:(v:ReviewView)=>string) {
+  async function act<V extends ReviewView>(action:()=>Promise<V>,success?:(v:V)=>string) {
     if(busy)return;
     ++sequence.current;
     working(true);fail("");note("");
     try{
       const next=await action();
-      set(next);note(success?.(next)??"");
+      go(next.page);set(next);note(success?.(next)??"");
     }catch(e){fail(errorText(e));}
     finally{working(false);refresh(n=>n+1);}
   }
@@ -60,10 +61,15 @@ export function Review({project,data,tick}:{project:string;data:HistoryView;tick
     <p role="status" data-testid="review-state">
       {value.state==="ready"?"已核对 "+value.processed+" 条用户发言。"+(value.total?"仅本机可见，保留前请核对后续更正。":"没有新的候选。"):status[value.state]}
       {!!value.skipped&&"有 "+value.skipped+" 段未完成或已变化，请检查后重新纳入。"}
-      {value.total>12&&"先显示最近 12 条。"}
+      {value.total>12&&"按发言时间从近到远排列。"}
     </p>
     {error&&<p role="alert">{error}</p>}
     {notice&&<p role="status" className="review-notice">{notice}</p>}
+    {value.pages>1&&<nav className="library-buttons" aria-label="候选分页">
+      <button className="link" type="button" disabled={busy||!!preview||value.page<=0} onClick={()=>go(value.page-1)}>上一页</button>
+      <span>{value.page+1} / {value.pages}</span>
+      <button className="link" type="button" disabled={busy||!!preview||value.page+1>=value.pages} onClick={()=>go(value.page+1)}>下一页</button>
+    </nav>}
     {value.items.map(item=>{
       const origin=data.entries.find(e=>e.key===item.key);
       if(!origin?.included)return null;
@@ -83,14 +89,14 @@ export function Review({project,data,tick}:{project:string;data:HistoryView;tick
             <button className="secondary" type="button" disabled={busy} onClick={()=>edit(undefined)}>取消</button>
             <button type="button" className="primary" data-testid="review-save"
               disabled={busy||!form.statement.trim()||[...form.statement].length>500}
-              onClick={()=>void act(()=>api.reviewCandidate(owner,project,{op:"save",id:item.id,statement:form.statement,topic:form.topic.trim()||undefined}),
-                next=>next.items.some(i=>i.id===item.id)?"":"已存为提议。可在「决定」中查看和确认。")}>留作提议…</button>
+              onClick={()=>void act(()=>api.reviewCandidate(owner,project,{op:"save",id:item.id,statement:form.statement,topic:form.topic.trim()||undefined},value.page),
+                next=>next.outcome==="saved"?"已存为提议。可在「决定」中查看和确认。":"未保存。")}>留作提议…</button>
           </div>
         </div>:<div className="library-buttons">
           <button type="button" className="link" data-testid="review-edit" disabled={busy||!!preview}
             onClick={()=>{note("");edit({id:item.id,statement:item.text,topic:""});}}>审核并编辑</button>
           <button type="button" className="link" data-testid="review-ignore" disabled={busy||!!preview}
-            onClick={()=>void act(()=>api.reviewCandidate(owner,project,{op:"ignore",id:item.id}),()=>"已忽略这条原话，仍可手动登记。")}>不再提示</button>
+            onClick={()=>void act(()=>api.reviewCandidate(owner,project,{op:"ignore",id:item.id},value.page),()=>"已忽略这条原话，仍可手动登记。")}>不再提示</button>
         </div>}
       </article>;
     })}

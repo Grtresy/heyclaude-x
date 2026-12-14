@@ -3,7 +3,7 @@ import {setImmediate as yieldToInput} from "node:timers/promises";
 import type {Candidate,ReviewAction,ReviewState,ReviewView} from "../../../shared/knowledge";
 import type {HistoryScope,PrivateHistory} from "./history";
 import {plain,type Knowledge} from "./knowledge";
-import {normalize} from "./lexical";
+import {exactKeys,normalize} from "./lexical";
 import {sha} from "./paths";
 import {suggestionSteps} from "./suggestions";
 
@@ -28,6 +28,7 @@ type Batch={
   rows:Pending[];processed:number;skipped:number;
   stop:AbortController;
   current?:()=>boolean;
+  queue?:{keys:ReadonlySet<string>;scope:string};
 };
 const inactive=()=>new Error("整理范围已发生变化，请重新核对项目和历史。");
 const budget=()=>new Error("本次整理超过预算");
@@ -36,9 +37,25 @@ const empty=(scope:string,state:ReviewState,idle=false):Batch=>({
 });
 const MAX_USERS=1200,MAX_MS=3000;
 const normalizeKey=(text:string)=>normalize(text.trim()).replace(/\s+/g," ");
-const fingerprint=(c:Context)=>sha(JSON.stringify([c.scope.owner,c.scope.identity,c.scope.project,
-  c.epoch,c.grant,c.bank.readRevision(c.scope.project)]));
+const permission=(c:Context)=>sha(JSON.stringify([c.scope.owner,c.scope.identity,c.scope.project,c.epoch,c.grant]));
+const fingerprint=(c:Context)=>sha(JSON.stringify([permission(c),c.bank.readRevision(c.scope.project)]));
 const reviewKey=(c:Context,text:string)=>sha(JSON.stringify(["review",c.scope.owner,c.scope.identity,c.scope.project,normalizeKey(text)]));
+
+/** Warn about common wording across separate conversations without deciding which account wins. */
+function flagOverlap(index:Map<string,Candidate>,item:Candidate) {
+  const text=normalizeKey(item.text);
+  const anchors=exactKeys(text).map(k=>"id:"+k);
+  for(const seq of text.match(/[\p{Script=Han}]{6,}|(?:[a-z]{2,}\s+){2,}[a-z]{2,}/gu)??[]){
+    const parts=seq.includes(" ")?seq.split(" "):Array.from(seq),width=seq.includes(" ")?3:6;
+    for(let i=0;i<=parts.length-width&&anchors.length<48;i++)anchors.push(parts.slice(i,i+width).join(" "));
+    if(anchors.length>=48)break;
+  }
+  for(const anchor of anchors.slice(0,48)){
+    const other=index.get(anchor);
+    if(other&&item.key!==other.key){item.check=true;other.check=true;}
+    else if(!other)index.set(anchor,item);
+  }
+}
 
 /** The results are private and ephemeral. Only explicit, individual actions can change the project ledger. */
 export class ReviewDesk {
@@ -68,13 +85,16 @@ export class ReviewDesk {
     if(b)this.replace(project,empty(b.scope,"stopped"));
   }
   interruptIdle(){
-    for(const [p,b] of this.batches)if(b.idle&&b.state==="running")this.replace(p,empty(b.scope,"waiting",true));
+    for(const [p,b] of this.batches)if(b.idle&&b.state==="running")this.replace(p,{...empty(b.scope,"waiting",true),queue:b.queue});
   }
   /** Only an explicit, successful history inclusion can enqueue background analysis. */
-  schedule(project:string){
-    this.clear(project);
+  schedule(project:string,key:string){
     const c=this.context(project);
-    if(c.allowed&&c.background)this.replace(project,empty(fingerprint(c),"waiting",true));
+    if(!key||!c.allowed||!c.background){this.clear(project);return;}
+    const old=this.batches.get(project)?.queue,scope=permission(c);
+    const keys=new Set(old?.scope===scope?old.keys:[]);
+    keys.add(key);
+    this.replace(project,{...empty(fingerprint(c),"waiting",true),queue:{scope,keys}});
   }
   get waiting(){return [...this.batches.values()].some(b=>b.state==="waiting");}
   async idle() {
@@ -88,7 +108,7 @@ export class ReviewDesk {
     return !b.stop.signal.aborted&&c.allowed&&(b.state!=="waiting"&&b.state!=="running"||!b.idle||c.background)&&
       b.scope===fingerprint(c)&&(!b.current||b.current());
   }
-  view(project:string):ReviewView {
+  view(project:string,page=0):ReviewView {
     const c=this.context(project);
     let b=this.batches.get(project);
     if(b&&!this.valid(c,b)){
@@ -96,9 +116,11 @@ export class ReviewDesk {
       b=this.batches.get(project);
     }
     const rows=b?.rows.filter(r=>!c.book.reviewed(project,r.tag,r.item.text))??[];
-    return {available:c.allowed,background:c.allowed&&c.background,state:b?.state??"empty",
+    const pages=Math.max(1,Math.ceil(rows.length/12));
+    page=Number.isSafeInteger(page)?Math.max(0,Math.min(pages-1,page)):0;
+    return {available:c.allowed,background:c.allowed&&c.background,state:b?.state??"empty",page,pages,
       processed:b?.processed??0,skipped:b?.skipped??0,total:rows.length,
-      items:rows.slice(0,12).map(r=>({...r.item}))};
+      items:rows.slice(page*12,page*12+12).map(r=>({...r.item}))};
   }
   async run(project:string,idle=false) {
     if(!idle)this.interruptIdle();
@@ -111,6 +133,10 @@ export class ReviewDesk {
       if(!this.services.idle())return;
     }
     const batch=empty(fingerprint(c),"running",idle);
+    if(idle){
+      batch.queue=this.batches.get(project)?.queue;
+      if(!batch.queue||batch.queue.scope!==permission(c))throw inactive();
+    }
     this.active=batch;
     this.replace(project,batch);
     const now=this.services.now??performance.now.bind(performance),start=now();
@@ -128,7 +154,7 @@ export class ReviewDesk {
     };
     try{
       check();
-      const snapshot=await c.bank.approvedUsers(c.scope,batch.stop.signal,c.busy);
+      const snapshot=await c.bank.approvedUsers(c.scope,batch.stop.signal,c.busy,batch.queue?.keys);
       batch.current=snapshot.current;
       batch.skipped=snapshot.skipped;
       await pause();
@@ -152,6 +178,11 @@ export class ReviewDesk {
           pending.set(tag,{tag,item:{id:randomUUID(),key:group.key,text,at,reason:match.reason,check:match.check}});
         }
         await pause();
+      }
+      const index=new Map<string,Candidate>();
+      for(const {item} of pending.values()){
+        if(now()-slice>=5)await pause();
+        flagOverlap(index,item);
       }
       check();
       batch.rows=[...pending.values()].sort((a,b)=>b.item.at-a.item.at);
@@ -177,11 +208,12 @@ export class ReviewDesk {
     if(action.op==="save"){
       if(!plain(action.statement,500)||action.topic!==undefined&&!plain(action.topic,64))throw inactive();
       edit={statement:action.statement.trim(),topic:action.topic?.trim()};
-      if(!await approve(edit.statement,edit.topic))return;
+      if(!await approve(edit.statement,edit.topic))return "cancelled" as const;
     }else if(action.op!=="ignore")throw inactive();
     if(rev!==c.book.readRevision(project)||!this.valid(this.context(project),b))throw inactive();
     c.book.review(project,row.tag,edit);
     b.rows=b.rows.filter(r=>r!==row);
     this.services.changed?.(project);
+    return edit?"saved" as const:"ignored" as const;
   }
 }

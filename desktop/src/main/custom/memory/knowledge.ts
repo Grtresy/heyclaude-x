@@ -121,7 +121,7 @@ export class Knowledge {
     return this.ledger.current.suppressed.some(r=>r.project===project&&r.digest===digest);
   }
   reviewed(project:string,tag:string,text:string) {
-    return this.suppressed(project,tag)||this.suppressed(project,sha(normalize(text)))||
+    return this.suppressed(project,tag)||this.suppressed(project,sha(normalize(text)))||this.suppressed(project,sha(topicKey(text)))||
       this.ledger.current.data.some(d=>d.project===project&&topicKey(d.entry.statement)===topicKey(text));
   }
   /** Only called synchronously after the originating conversation was rechecked. No authority to confirm or replace. */
@@ -210,7 +210,7 @@ export class Knowledge {
           case "forget": {
             d.data=d.data.filter(r=>r.entry.id!==target.id);
             for(const r of d.data)if(r.entry.supersedes===target.id)delete r.entry.supersedes;
-            for(const digest of [sha(normalize(target.statement)),target.support?.quoteHash]) {
+            for(const digest of new Set([sha(normalize(target.statement)),sha(topicKey(target.statement)),target.support?.quoteHash])) {
               if(digest&&!this.suppressed(project,digest))d.suppressed.push({project,digest});
             }
             break;

@@ -204,12 +204,12 @@ export class PrivateHistory {
     return {role:row.role,text:row.text,at:row.at};
   }
   /** A partial conversation might omit a withdrawal. Never mine one for suggested facts. */
-  async approvedUsers(s:HistoryScope,signal:AbortSignal,busy:(key:string)=>boolean) {
+  async approvedUsers(s:HistoryScope,signal:AbortSignal,busy:(key:string)=>boolean,only?:ReadonlySet<string>) {
     if(!s.project||s.owner!==this.owner)throw unavailable();
     const revision=this.readRevision(s.project);
     const conversations:{key:string;rows:Row[];current:()=>boolean}[]=[];
     let skipped=0;
-    for(const a of this.ledger.current.included.filter(a=>usable(a,s))){
+    for(const a of this.ledger.current.included.filter(a=>usable(a,s)&&(!only||only.has(a.key)))){
       signal.throwIfAborted();
       if(busy(a.key)){skipped++;continue;}
       try{

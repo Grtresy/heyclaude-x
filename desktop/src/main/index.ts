@@ -1875,13 +1875,14 @@ if (primaryInstance) app.whenReady().then(async () => {
     }
     else {
       if(include!==true || !enabled || !history)throw new Error("请先在设置中允许引用历史");
+      const {extract,background}=knowledgeService().settings(project);
       const included=await bank.include(scope,id,key,async(users,answers,title)=>{
         const reply=await dialog.showMessageBox(win!,{
           type:"question",message:"允许引用「"+title+"」中已完成的消息？",
           detail:["本次纳入 "+users+" 条提问、"+answers+" 条最终回复，最多最近 200 条。新消息需要重新纳入。",
             "相关原文将可发送给 "+connectionById(owner).name+" 和模型提供方。",
             project?"仅用于当前项目获准的对话。":"仅用于同一连接的普通 Chat。",
-            project&&knowledgeService().settings().extract?"可在本机提炼用户原话供审核，不会自动确认。":""].filter(Boolean).join("\n"),
+            project&&extract?(background?"将加入本机空闲整理，只提炼用户原话供审核，不会自动确认。":"可手动在本机提炼用户原话供审核。"):""].filter(Boolean).join("\n"),
           buttons:["取消","纳入历史"],cancelId:0,defaultId:0,
         });
         checkOrigin(owner);
@@ -1889,7 +1890,7 @@ if (primaryInstance) app.whenReady().then(async () => {
       });
       if(!included)return;
       if(project){
-        try{reviews.schedule(project);}
+        try{reviews.schedule(project,key);}
         catch{reviews.clear(project);}
       }
     }
@@ -1928,18 +1929,18 @@ if (primaryInstance) app.whenReady().then(async () => {
     checkOrigin(owner);
     projectService().catalog.get(project);
   };
-  handle("projectReview",async(owner:string,project:string,command?:"run"|"stop"|"clear")=>{
+  handle("projectReview",async(owner:string,project:string,command?:"run"|"stop"|"clear",page?:number)=>{
     checkReview(owner,project);
     if(command==="run")await reviews.run(project);
     else if(command==="stop")reviews.stop(project);
     else if(command==="clear")reviews.clear(project);
     else if(command!==undefined)throw new Error("不支持的整理操作");
     checkReview(owner,project);
-    return reviews.view(project);
+    return reviews.view(project,page);
   });
-  handle("reviewCandidate",async(owner:string,project:string,action:ReviewAction)=>{
+  handle("reviewCandidate",async(owner:string,project:string,action:ReviewAction,page?:number)=>{
     checkReview(owner,project);
-    await reviews.review(project,action,async(statement,topic)=>{
+    const outcome=await reviews.review(project,action,async(statement,topic)=>{
       const name=projectService().catalog.get(project).name;
       const answer=await dialog.showMessageBox(win!,{
         type:"question",message:"保存为「"+name+"」的项目提议？",
@@ -1951,7 +1952,7 @@ if (primaryInstance) app.whenReady().then(async () => {
       return answer.response===1;
     });
     checkReview(owner,project);
-    return reviews.view(project);
+    return {...reviews.view(project,page),outcome};
   });
   handle("projectDecisions",(id:string)=>knowledgeService().list(id));
   handle("updateDecision",(req:DecisionRequest)=>knowledgeService().update(req));

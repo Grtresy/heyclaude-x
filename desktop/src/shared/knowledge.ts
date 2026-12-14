@@ -64,6 +64,8 @@ export type ReviewView={
   state:ReviewState;
   available:boolean;
   background:boolean;
+  page:number;
+  pages:number;
   processed:number;
   skipped:number;
   total:number;
@@ -71,6 +73,6 @@ export type ReviewView={
 };
 export type ReviewAction={op:"ignore";id:string}|{op:"save";id:string;statement:string;topic?:string};
 export interface ReviewApi {
-  projectReview(owner:string,project:string,command?:"run"|"stop"|"clear"):Promise<ReviewView>;
-  reviewCandidate(owner:string,project:string,action:ReviewAction):Promise<ReviewView>;
+  projectReview(owner:string,project:string,command?:"run"|"stop"|"clear",page?:number):Promise<ReviewView>;
+  reviewCandidate(owner:string,project:string,action:ReviewAction,page?:number):Promise<ReviewView&{outcome:"saved"|"ignored"|"cancelled"}>;
 }
