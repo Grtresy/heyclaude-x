@@ -896,3 +896,40 @@ test("only new text after a verified project read can be a final answer",async t
     assert(!a.s.items.some(i=>i.kind==="tool"));
   }
 });
+
+test("ordinary desktop replies and the ready queue shortcut retain one durable copy until dispatch",async t=>{
+  const {make}=await setup(t);
+  const events:string[]=[];
+  const held=(text:string)=>({
+    optOut(){events.push("off "+text);},drop(){events.push("sent "+text);},
+    keep(){events.push("kept "+text);},edit(){events.push("edit "+text);return "ack "+text;},
+  });
+  const reserveNext=(text:string,images:Uint8Array[])=>{
+    if(text==="failed")throw Error("ENOSPC");
+    events.push("held "+text+"/"+images.length);
+    return held(text);
+  };
+  const a=make(),b=make(caps,{reserveNext});
+  a.send();await settle(()=>!!last(a.socket));a.received();
+  assert.throws(()=>b.send("failed"),/ENOSPC/);
+  assert.equal(b.s.aux().queueAhead,undefined);
+  b.send("cancel");
+  assert.equal(b.s.aux().queueAhead,0);
+  assert.equal(b.s.cancelQueued(b.s.aux().queueTicket,false,false,"desktop")?.recovery,"ack cancel");
+  b.s.queueNext("ready",[pixel]);
+  assert.equal(b.s.aux().queueAhead,0);
+  assert.deepEqual(events,["held cancel/0","edit cancel","held ready/1"]);
+  a.done();a.socket.close();await settle(()=>!!last(b.socket));
+  assert.deepEqual(last(b.socket).content,[pixel]);
+  assert.deepEqual(events.slice(-1),["sent ready"]);
+  b.received();b.done();
+  b.s.sendUser("resumed",[],undefined,undefined,true,true,held("resumed"));
+  assert(b.s.aux().retrieving);
+  b.s.cancelQueued(b.s.aux().queueTicket,false,false,"desktop");
+  assert.equal(events.at(-1),"edit resumed");
+  b.send("preflight");assert(b.s.aux().retrieving);
+  assert.equal(events.at(-1),"held preflight/0");
+  await b.s.close();
+  assert.equal(events.at(-1),"kept preflight");
+  assert.equal(prompts(b.socket).length,1);
+});

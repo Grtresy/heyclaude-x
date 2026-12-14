@@ -151,12 +151,12 @@ export class DraftStore {
       this.rename(key,id);
       throw e;
     }
-    this.pending.add(key);
-    return (accepted:boolean)=>{
+    const copy=this.queueCopy(key);
+    return Object.assign((accepted:boolean)=>{
       if(!this.pending.delete(key))return false;
       if(accepted){this.delete(key);this.flushChecked();}
       return !accepted&&this.drafts.has(key);
-    };
+    },{copy});
   }
 
   /** Each next-turn item owns a committed draft before the editor may be cleared. */
@@ -178,6 +178,10 @@ export class DraftStore {
       if(same)this.rename(key,id);else this.delete(key);
       throw error;
     }
+    return this.queueCopy(key);
+  }
+
+  private queueCopy(key:string) {
     this.pending.add(key);
     return {
       key,

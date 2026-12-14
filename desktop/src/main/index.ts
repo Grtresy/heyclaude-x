@@ -856,6 +856,35 @@ async function openInteractive(workspace: string, profile: Connection, options: 
 
 const recoveries=new WeakMap<LiveSession,Map<string,()=>void>>();
 
+function editQueueCopy(session:LiveSession,owner:string,copy:ReturnType<ServerSpace["drafts"]["reserveNext"]>,text:string,images:Uint8Array[]){
+  const {drafts}=space(owner);
+  const keep=()=>{
+    if(copy.keep()&&owner===selectedId)
+      emit({type:"draft_waiting",owner,session:session.meta.id});
+  };
+  return {
+    keep,drop:copy.drop,optOut:copy.optOut,
+    edit:()=>{
+      const token=randomUUID(),expected=images.map(sha);
+      const pending=recoveries.get(session)??new Map<string,()=>void>();
+      if(pending.size>=16)pending.delete(pending.keys().next().value!);
+      pending.set(token,()=>{
+        drafts.flushChecked();
+        if(!drafts.hasContent(copy.key))return;
+        const saved=drafts.snapshot(session.meta.id);
+        if(!saved.text.includes(text)||expected.length&&
+          JSON.stringify(saved.images.slice(-expected.length).map(sha))!==JSON.stringify(expected))
+          throw new Error("未能确认编辑结果，待发消息已保留在原会话草稿中。");
+        copy.drop();
+      });
+      recoveries.set(session,pending);
+      // With no renderer acknowledgement it stays recoverable through the original conversation.
+      copy.keep();
+      return token;
+    },
+  };
+}
+
 async function createSession(workspace: string, profile: Connection, { scope, task, resume, fork, attempt, first, peerOptions, onHandshake, holdResumeSave, signal }: OpenOptions, hostUse?: HostUse) {
   const s = store.getSettings();
   checkConfiguredProfile(profile, s.connections);
@@ -909,31 +938,7 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
     const {drafts}=local;
     const {id,conversationKey,memoryOff}=session.meta;
     const copy=drafts.reserveNext(id,conversationKey??id,draftScope(profile),text,images,memoryOff);
-    const keep=()=>{
-      if(copy.keep()&&profile.id===selectedId)
-        emit({type:"draft_waiting",owner:profile.id,session:session.meta.id});
-    };
-    return {
-      keep,drop:copy.drop,optOut:copy.optOut,
-      edit:()=>{
-        const token=randomUUID(),expected=images.map(sha);
-        const pending=recoveries.get(session)??new Map<string,()=>void>();
-        if(pending.size>=16)pending.delete(pending.keys().next().value!);
-        pending.set(token,()=>{
-          drafts.flushChecked();
-          if(!drafts.hasContent(copy.key))return;
-          const saved=drafts.snapshot(session.meta.id);
-          if(!saved.text.includes(text)||expected.length&&
-            JSON.stringify(saved.images.slice(-expected.length).map(sha))!==JSON.stringify(expected))
-            throw new Error("未能确认编辑结果，待发消息已保留在原会话草稿中。");
-          copy.drop();
-        });
-        recoveries.set(session,pending);
-        // With no renderer acknowledgement it stays recoverable through the original conversation.
-        copy.keep();
-        return token;
-      },
-    };
+    return editQueueCopy(session,profile.id,copy,text,images);
   };
   const scheduler = schedulers.get(profile.id)!;
   if (profile.authMode === "api-key" && !sec.apiKey) throw new Error("还没有设置 API key，请先在设置里填写");
@@ -2615,18 +2620,22 @@ if (primaryInstance) app.whenReady().then(async () => {
       if(composer===true&&localId&&nextStepId===undefined) {
         const profile=savedProfile(attempt.saved),owner=profile.id,session=attempt.saved.meta.id;
         const scope=draftScope(profile);
-        const finish=space(owner).drafts.reserveReply(session,scope,text,blocks.map(b=>Buffer.from(b.data,"base64")),attempt.saved.meta.conversationKey);
+        const bytes=blocks.map(b=>Buffer.from(b.data,"base64"));
+        const finish=space(owner).drafts.reserveReply(session,scope,text,bytes,attempt.saved.meta.conversationKey);
         // Resolve the IPC after durable local admission. The editor can now hold the next draft.
         void attempt.done.then(resumed=>{
           if(currentLive()!==resumed||resumed.meta.id!==session||owner!==selectedId||
               draftScope(connectionById(owner))!==scope)throw Error("会话或连接已变化");
           if(blocks.length&&!resumed.aux().images)throw Error("当前服务器不支持带图消息");
-          if(!sendSideQuestion(resumed,text,blocks.length))
-            resumed.sendUser(text.trim(),blocks,undefined,undefined,true,ticket===memoryEpoch);
-        }).then(()=>{
-          try {finish(true);}
-          catch {reportStateWarning("draft-reply","送达状态可能未同步到本机草稿，重新发送前请核对会话。");}
-        },error=>{
+          if(sendSideQuestion(resumed,text,blocks.length)){
+            try {finish(true);}
+            catch {reportStateWarning("draft-reply","送达状态可能未同步到本机草稿，重新发送前请核对会话。");}
+            return;
+          }
+          // Transfer the very same reservation. The user may already be editing a new draft.
+          resumed.sendUser(text.trim(),blocks,undefined,undefined,true,ticket===memoryEpoch,
+            editQueueCopy(resumed,owner,finish.copy,text.trim(),bytes));
+        }).catch(error=>{
           if(!finish(false)||owner!==selectedId)return;
           emit({type:"draft_waiting",owner,session});
           emit({type:"link_notice",message:(error instanceof Error?error.message+"。":"")+"草稿已保留，回到原会话后请先核对再发送。"});

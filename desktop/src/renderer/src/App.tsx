@@ -714,7 +714,7 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
               flushDraft();
               void api.cancelQueued(view.meta!.localId!, view.aux!.queueTicket!).then(result => {
                 if (!result) return;
-                if (result.images) composer.current?.restoreMessage(result.text, result.images, result.recovery);
+                if (result.images||result.recovery) composer.current?.restoreMessage(result.text, result.images??[], result.recovery);
                 else if (result.text) composer.current?.restoreDraft(result.text);
                 if (result.droppedImages) notice("请重新粘贴图片后再发送。");
               }).catch(onError);

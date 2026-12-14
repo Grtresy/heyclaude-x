@@ -320,7 +320,7 @@ const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n) + `\n�
 
 type PendingPrompt={
   copy?:QueueCopy;ticket?:string;desktop?:boolean;managed?:boolean; item?: UserItem; images?:UserImageBlock[]; original?:UserItem;
-  display?:()=>void;optOut?:()=>void;cancel?:(closing:boolean)=>Uint8Array[]|void;
+  reserve?:()=>void;display?:()=>void;optOut?:()=>void;cancel?:(closing:boolean)=>Uint8Array[]|void;
 };
 type Preflight={job:EvidenceJob;pending:PendingPrompt;timer:NodeJS.Timeout};
 
@@ -887,13 +887,13 @@ export class LiveSession {
   // ---- user actions ----
 
   /** images (issue #21): checked blocks built from bytes the user pasted or dropped. */
-  sendUser(text: string, images: UserImageBlock[] = [], nextStepId?: string, dispatch?: FirstDispatch, desktop=false, allowMemory=true) {
+  sendUser(text: string, images: UserImageBlock[] = [], nextStepId?: string, dispatch?: FirstDispatch, desktop=false, allowMemory=true, copy?:QueueCopy) {
     if (nextStepId !== undefined) {
       const card = this.items.findLast(i => i.kind === "next_step" || i.kind === "user");
       if (nextStepId !== this.activeNextStep || card?.kind !== "next_step" || card.id !== nextStepId ||
           !card.actions?.some(action => action.label === text)) throw new Error("这张下一步卡片已失效");
     }
-    this.sendPrompt(text, { images, dispatch, desktop, allowMemory });
+    this.sendPrompt(text, { images, dispatch, desktop, allowMemory, copy });
   }
 
   disableMemory() {
@@ -1016,6 +1016,11 @@ export class LiveSession {
     let parked=false;
     const pending:PendingPrompt={item,images,copy:options.copy,desktop:options.desktop,managed:!!options.dispatch,
       optOut:options.dispatch?.optOut??options.copy?.optOut,
+      reserve:()=>{
+        if(!options.desktop||options.dispatch||pending.copy||!this.cfg.reserveNext)return;
+        pending.copy=this.cfg.reserveNext(item.text,images.map(i=>Buffer.from(i.data,"base64")));
+        pending.optOut=pending.copy.optOut;
+      },
       display:()=>{if(!parked){options.dispatch?.waiting();parked=true;}display();},
       cancel:closing=>{
         if (firstTitle && this.meta.title === firstTitle && !this.meta.titleByUser) this.meta.title = "新会话";
@@ -1066,9 +1071,9 @@ export class LiveSession {
         const {contextV1,projectReadGrant,...base}=message;
         this.sentMessages.set(id,base);
       }
-      const sent=this.transmit(message,options.desktop||options.dispatch?images:undefined,options.copy);
-      if(options.copy){
-        try {if(sent)options.copy.drop();else options.copy.keep();}
+      const sent=this.transmit(message,options.desktop||options.dispatch?images:undefined,pending.copy);
+      if(pending.copy){
+        try {if(sent)pending.copy.drop();else pending.copy.keep();}
         catch(error){this.emit.saveFailed?.(error);}
       }
       if(sent&&!append)this.setStatus("busy");
@@ -1102,6 +1107,7 @@ export class LiveSession {
   /** A local reservation. It blocks another admission before the first async read. */
   private prepareMessage(job:EvidenceJob,pending:PendingPrompt,commit:(job:EvidenceJob,payload?:EvidencePayload,reason?:string)=>void) {
     const item=pending.item!;
+    try {pending.reserve?.();} catch(error){job.end();throw error;}
     this.waiting={...pending,ticket:pending.ticket??randomUUID()};
     const settle=(payload?:EvidencePayload,reason?:string)=>{
       if(this.retrieving?.job!==job||this.retrieving.pending!==pending)return;
@@ -1208,10 +1214,16 @@ export class LiveSession {
         this.save();
       }
     }, () => {
-      pending.ticket=randomUUID();
-      this.waiting = { ...pending, ticket:pending.ticket };
-      try { pending.display?.(); }
-      catch (error) { this.waiting = undefined; queue.remove(this); throw error; }
+      try {
+        pending.reserve?.();
+        pending.ticket=randomUUID();
+        this.waiting = { ...pending, ticket:pending.ticket };
+        pending.display?.();
+      } catch (error) {
+        this.waiting = undefined;
+        queue.remove(this);
+        throw error;
+      }
     });
   }
 
