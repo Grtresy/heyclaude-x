@@ -11,7 +11,8 @@ import { MODEL_ID, EFFORT_LEVELS, PROTOCOL_VERSION } from "../../../src/protocol
 import { PeerDirectory, type PeerSession } from "./session-peers";
 import { randomUUID } from "node:crypto";
 import { ChatWorkspaces, managedRoots, assertExternalSource, type ChatLaunch } from "./custom/chat-workspaces";
-import type { FirstMessage, ChatTarget, ConversationScope, FilesTarget } from "../shared/types";
+import { saveCopy } from "./custom/save-copy";
+import type { FirstMessage, ChatTarget, DraftOptions, ChatDraft, ConversationScope, FilesTarget } from "../shared/types";
 import { isClaudeUrl } from "../../../src/client/claude-network";
 import { PreviewManager } from "./preview/manager";
 import { captureWindow } from "./preview/window-capture";
@@ -158,7 +159,7 @@ function chats(owner: string) {
   let value = chatSpaces.get(owner);
   if (!value) {
     value = new ChatWorkspaces(owner, path.join(space(owner).paths.directory, "chat-workspaces.json"),
-      chatRoots()[app.isPackaged ? 0 : 1], app.getPath("userData"), () => connectionIdentity(connectionById(owner)));
+      chatRoots()[app.isPackaged ? 0 : 1], app.getPath("userData"), () => connectionScope(connectionById(owner)));
     chatSpaces.set(owner, value);
   }
   return value;
@@ -170,9 +171,11 @@ function fromChat(target: ChatTarget) {
   if (!isChatTarget(target) || target.connectionId !== selectedId || !selectedId) throw new Error("草稿不属于当前连接");
   return chats(selectedId);
 }
+const openingTerminals = new Set<string>();
 function referencesFor(owner: string) {
   return [
     ...space(owner).transcripts.list().map(m => m.workspace),
+    ...openingTerminals, ...(terminals?.list() ?? []).map(t => t.cwd),
     ...[...live].filter(s => s.meta.connectionId === owner).map(s => s.workspaceRoot),
     ...startPlaceholders(owner).map(p => p.workspace),
     ...(schedulers.get(owner)?.list() ?? []).map(t => t.workspace),
@@ -648,7 +651,12 @@ function validateWorkspace(workspace: string, settings = store.getSettings()): v
 const peers = new PeerDirectory({
   live: owner => inSpace(owner),
   records: owner => sessionsFor(owner, store.getSettings().connections),
-  open: (owner, workspace, peerOptions, signal) => openInteractive(workspace, connectionById(owner), { peerOptions, signal }),
+  open: (owner, workspace, peerOptions, signal, source) => {
+    const scope: ConversationScope | undefined = source.meta.surface === "chat" ? {
+      surface:"chat", workspaceId:source.meta.workspaceId, projectId:source.meta.projectId, conversationKey:randomUUID(), memoryOff:true,
+    } : undefined;
+    return openInteractive(workspace, connectionById(owner), { scope, peerOptions, signal });
+  },
   quitting: () => quitting,
 });
 
@@ -803,7 +811,10 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
         followDraft(session);
         // Claude Code's generated title (session.ts onAiTitle) also reaches the open conversation's header.
         if (current === session && view.meta && view.meta.title !== snapshot.meta.title) { view.meta = { ...view.meta, title: snapshot.meta.title }; pushView(); }
-        try { local.transcripts.save(snapshot); }
+        try {
+          if (snapshot.meta.surface === "chat") chats(profile.id).retain(snapshot.meta);
+          local.transcripts.save(snapshot);
+        }
         finally {
           if (current === session && session.status === "closed") {
             showSaved(snapshot, false, !!session.releasingForQueue);
@@ -851,7 +862,7 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
           mobile.gateway.event(session.meta.localId!, { type: "session.snapshot", snapshot: liveSnapshot(session) });
         // Issue #72 B: a message that was still waiting for a slot when the session closed (the app quits, the server
         // ended it) never went out: its text goes back to this conversation's draft, as the 取消 button does.
-        if (closing?.text && !task) {
+        if (closing?.text && !task && local.drafts.get(session.meta.id) !== closing.text) {
           try { local.drafts.set(session.meta.id, [closing.text, local.drafts.get(session.meta.id)].filter(Boolean).join("\n")); }
           catch { /* the draft store reports its own write failures */ }
         }
@@ -1058,7 +1069,7 @@ function userImageBlocks(images: unknown) {
 }
 
 function startInteractive(workspace: string, connectionId: string, first?: FirstMessage,
-  managed?: { target: ChatTarget; launch: ChatLaunch; retry: () => Promise<void> }) {
+  managed?: { target: ChatTarget; launch: ChatLaunch }) {
   return interactiveRequest(async () => {
     if (connectionId !== selectedId) throw new Error("当前服务器已切换");
     const images = first ? userImageBlocks(first.images) : [];
@@ -1097,14 +1108,30 @@ function startInteractive(workspace: string, connectionId: string, first?: First
     if (pending) pendingStarts.delete(pending.key);
     // Discarded from the sidebar while it connected: the user does not want it any more.
     if (discarded) { await session.close(); pushSessions(); return; }
-    if (managed) {
-      try { managed.launch.seal(); space(connectionId).drafts.delete("chat:" + managed.target.draftId); }
-      catch (error) { await session.close(); pushSessions(); throw error; }
+    if (first) {
+      const drafts = space(connectionId).drafts;
+      const complete = () => {
+        managed!.launch.seal();
+        drafts.delete("chat:" + managed!.target.draftId);
+      };
+      try {
+        session.sendUser(first.text.trim(), images, undefined, managed && {
+          waiting: () => managed.launch.park(session.meta.id),
+          commit: complete,
+          cancelled: closing => {
+            const pictures = first.images;
+            if (pictures?.length) drafts.setImages(session.meta.id, pictures);
+            if (closing) drafts.set(session.meta.id, first.text);
+            drafts.flush();
+            complete();
+            return pictures;
+          },
+        });
+      } catch (error) { await session.close(); pushSessions(); throw error; }
     }
-    if (first) session.sendUser(first.text.trim(), images);
     if (stayed()) show(session);
     else pushSessions(); // started in the background: the sidebar shows it working
-  }, managed?.retry);
+  }, managed ? async () => { emit({ type:"link_notice", message:"请检查输入框中的消息后重新发送。" }); } : undefined);
 }
 
 /** Issue #84: opening a new conversation that did not start: the start page, with its folder and message back. */
@@ -1117,7 +1144,8 @@ function openPendingStart(key: string): boolean {
   }
   pendingStarts.delete(key);
   resetView();
-  view.startRestore = { key, chat: pending.chat, workspace: pending.workspace, text: pending.first.text, images: pending.first.images ?? [], error: pending.error };
+  const { model, effort, mode } = pending.first;
+  view.startRestore = { key, options:{ model, effort, mode }, chat: pending.chat, workspace: pending.workspace, text: pending.first.text, images: pending.first.images ?? [], error: pending.error };
   pushView();
   delete view.startRestore; // given once: a later view update must not put the message back again
   pushSessions();
@@ -1396,6 +1424,9 @@ function serverPlace(profile: { kind: string; isolation?: string; preinstalledRo
   return profile.kind === "ssh" && profile.isolation === "preinstalled" ? `preinstalled:${profile.preinstalledRoot ?? DEFAULT_PREINSTALLED_ROOT}` : "managed";
 }
 
+function connectionScope(profile: Connection) {
+  return JSON.stringify([connectionIdentity(profile), serverPlace(profile), profile.authMode, profile.apiBaseUrl]);
+}
 function applySettings(patch: SettingsPatch) {
   const previous = autoResume ? connectionById(selectedId) : undefined;
   const oldProfiles = patch.connections ? store.getSettings().connections ?? [] : [];
@@ -1645,22 +1676,45 @@ if (primaryInstance) app.whenReady().then(async () => {
     return r.filePaths[0];
   });
   handle("showStart", resetView);
-  handle("prepareChat", (owner: string, projectId?: string, existingId?: string) => {
+  function prepareChat(owner:string, projectId?:string, existingId?:string, fresh?:boolean) {
     if (!selectedId || owner !== selectedId) throw new Error("当前服务器已切换");
     connectionById(owner);
-    return existingId ? chats(owner).info(existingId) : chats(owner).prepare(projectId);
+    const skip = new Set([...pendingStarts.values()].flatMap(p => p.chat ? [p.chat.draftId] : []));
+    if (existingId && skip.has(existingId)) throw new Error("请从侧栏打开未完成的消息");
+    const draft = existingId ? chats(owner).info(existingId,skip) : chats(owner).prepare(projectId,skip,fresh);
+    const offline = space(UNASSIGNED).drafts;
+    draft.offline = !!offline.get("offline-chat") || !!offline.getImages("offline-chat").length;
+    return draft;
+  }
+  handle("prepareChat",prepareChat);
+  handle("detachChat",(target:ChatDraft,name:string) => {
+    fromChat(target).detach(target.draftId,name,target.revision);
+    return prepareChat(target.connectionId,target.projectId,target.draftId);
+  });
+  handle("chatOptions",(target:ChatTarget, options:DraftOptions) => {
+    if (!options || !["ask","acceptEdits","auto","plan","bypass"].includes(options.mode) ||
+        typeof options.model !== "string" || (options.model && !MODEL_ID.test(options.model)) ||
+        (options.effort !== null && !EFFORT_LEVELS.includes(options.effort))) throw new Error("无效的会话选项");
+    const { model, effort, mode } = options;
+    fromChat(target).setOptions(target.draftId,{model,effort,mode});
+  });
+  handle("importOffline",(target:ChatTarget) => {
+    fromChat(target).info(target.draftId);
+    const store = space(UNASSIGNED).drafts;
+    const text = store.get("offline-chat"), images = store.getImages("offline-chat").map(buf => new Uint8Array(buf));
+    return { text,images };
   });
   handle("discardChat", (target: ChatTarget) => {
     fromChat(target).discard(target.draftId);
     space().drafts.delete("chat:" + target.draftId);
+    space().drafts.flush();
   });
-  handle("startChat", (target: ChatTarget, requestId: string, first: FirstMessage, memoryOff?: boolean) => {
-    if (!first) throw new Error("请先输入消息");
-    const start = (): Promise<void> => fromChat(target).launch(target.draftId, requestId, launch => {
+  handle("startChat", (target: ChatDraft, requestId: string, first: FirstMessage, memoryOff?: boolean) => {
+    if (!first || !target?.revision) throw new Error("请先检查草稿和附件");
+    return fromChat(target).launch(target.draftId, requestId, launch => {
       if (memoryOff === true) launch.scope.memoryOff = true;
-      return startInteractive(launch.workspace, target.connectionId, first, { target, launch, retry: start });
-    });
-    return start();
+      return startInteractive(launch.workspace,target.connectionId,first,{target,launch});
+    },target.revision);
   });
   handle("retainedWorkspaces", (owner: string) => {
     if (!owner || owner !== selectedId) throw new Error("当前服务器已切换");
@@ -1687,7 +1741,16 @@ if (primaryInstance) app.whenReady().then(async () => {
     selectConversation(String(id), inSpace(), id => space().transcripts.load(id), show, openSaved);
   }
   handle("openSession", selectSession);
-  handle("discardStart", (key: string) => { if (pendingStarts.delete(String(key))) pushSessions(); });
+  handle("discardStart", (key: string) => {
+    const item = pendingStarts.get(key);
+    if (!item || item.connectionId !== selectedId || item.error === undefined) return;
+    if (item.chat) {
+      fromChat(item.chat).discard(item.chat.draftId);
+      space().drafts.delete("chat:" + item.chat.draftId);
+      space().drafts.flush();
+    }
+    pendingStarts.delete(key); pushSessions();
+  });
   handle("continueSession", (id: string, origin?: string) => { checkOrigin(origin); selectSession(id); });
   handle("cancelAutoResume", () => cancelAutoResume(true));
   handle("disconnectSession", async (id: string, owner: string) => {
@@ -1746,7 +1809,9 @@ if (primaryInstance) app.whenReady().then(async () => {
       running.forget();
       live.delete(running);
     }
+    const removed = running?.meta ?? local.transcripts.load(id)?.meta;
     local.transcripts.delete(id);
+    if (removed?.surface === "chat") chats(local.id).release(removed);
     if (lastSession.value?.connectionId === local.id && lastSession.value.sessionId === id) lastSession.update(null);
     fileBrowsers.delete(id);
     for (const key of draftKeys) local.drafts.delete(key);
@@ -1825,6 +1890,16 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (id.startsWith("chat:") && !chats(owner).writable(id.slice(5))) return;
     space(owner).drafts.setImages(draftKey(id, owner), images.map(i => imageBytes(i)));
   });
+  handle("saveFileAs", async (id:string,file:string) => {
+    const owner = selectedId;
+    const source = await sessionFiles(id).describe(file);
+    const result = await dialog.showSaveDialog(win!,{title:"另存副本",defaultPath:path.basename(source.path),buttonLabel:"保存副本"});
+    if (result.canceled || !result.filePath) return;
+    checkOrigin(owner);
+    const now = await sessionFiles(id).describe(file);
+    if (now.absolute !== source.absolute) throw new Error("原文件位置已改变");
+    return saveCopy(now.absolute,result.filePath,app.getPath("userData"),chatRoots());
+  });
   handle("fileAction", (id: string, file: string, action: FileAction, line?: number) => runFileAction(sessionFiles(String(id)), file, action, line, fileActionDeps(selectedId)));
   handle("exportSession", (id: string) => exportSession(String(id)));
   // The embedded terminal: the user's own shell, driven only by the window. Its folder comes from the session here,
@@ -1840,8 +1915,16 @@ if (primaryInstance) app.whenReady().then(async () => {
       validateSessionWorkspace(saved.meta.workspace, saved.meta);
       cwd = saved.meta.workspace;
     }
-    await commandEnvironmentReady();
-    return (await terminalManager()).open(cwd, cols, rows);
+    const owner = selectedId;
+    openingTerminals.add(cwd);
+    try {
+      await commandEnvironmentReady();
+      const manager = await terminalManager();
+      const meta = running?.meta ?? space(owner).transcripts.load(String(id))?.meta;
+      if (owner !== selectedId || !meta) throw new Error("会话已更改");
+      validateSessionWorkspace(meta.workspace, meta, owner);
+      return manager.open(cwd, cols, rows);
+    } finally { openingTerminals.delete(cwd); }
   });
   handle("terminalInput", async (id: string, data: string) => { terminals?.write(String(id), data); });
   handle("terminalResize", async (id: string, cols: number, rows: number) => { terminals?.resize(String(id), cols, rows); });

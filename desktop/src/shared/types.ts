@@ -278,7 +278,12 @@ export interface ConversationScope {
   memoryOff?: boolean;
 }
 export interface ChatTarget { draftId: string; connectionId: string }
-export interface ChatDraft extends ChatTarget { imports: string[]; projectId?: string }
+export type DraftOptions = Pick<FirstMessage,"model" | "mode" | "effort">;
+export interface ChatDraft extends ChatTarget {
+  imports: string[]; projectId?: string; options?: DraftOptions;
+  files: { name: string; bytes?: number }[]; revision: string; unavailable?: boolean;
+  others?: { id: string; updatedAt: number }[]; offline?: boolean;
+}
 export interface RetainedWorkspace { id: string; updatedAt: number; imports: number; state: "unused" | "unavailable" | "unregistered" }
 export type FilesTarget = string | { workspace: string } | ChatTarget;
 
@@ -484,7 +489,7 @@ export interface TaskRecord {
   key?: string; tail?: string; previous?: boolean; unknown?: boolean;
 }
 
-export interface StartRestore { chat?: ChatTarget; key: string; workspace: string; text: string; images: Uint8Array[]; error: string }
+export interface StartRestore { options?: DraftOptions; chat?: ChatTarget; key: string; workspace: string; text: string; images: Uint8Array[]; error: string }
 
 /** A file shown through the private preview protocol (main/file-preview.ts). */
 export interface FilePreview { kind: "image" | "pdf" | "html"; url: string; mime: string; path: string; size: number }
@@ -590,9 +595,13 @@ export interface Bridge {
   restartService(id: string): Promise<RemoteState>;
   pickWorkspace(): Promise<string | null>;
   showStart(): Promise<void>;
-  prepareChat(connectionId: string, projectId?: string, existingId?: string): Promise<ChatDraft>;
+  prepareChat(connectionId: string, projectId?: string, existingId?: string, fresh?: boolean): Promise<ChatDraft>;
   discardChat(target: ChatTarget): Promise<void>;
-  startChat(target: ChatTarget, requestId: string, first: FirstMessage, memoryOff?: boolean): Promise<void>;
+  detachChat(target: ChatDraft, name: string): Promise<ChatDraft>;
+  chatOptions(target: ChatTarget, options: DraftOptions): Promise<void>;
+  importOffline(target: ChatTarget): Promise<{ text: string; images: Uint8Array[] }>;
+  saveFileAs(id: string, file: string): Promise<string | undefined>;
+  startChat(target: ChatDraft, requestId: string, first: FirstMessage, memoryOff?: boolean): Promise<void>;
   retainedWorkspaces(connectionId: string): Promise<RetainedWorkspace[]>;
   manageWorkspace(connectionId: string, id: string, action: "show" | "trash"): Promise<boolean>;
   newSession(workspace: string, connectionId: string, first?: FirstMessage): Promise<void>;
@@ -662,7 +671,7 @@ export interface Bridge {
   /** Issue #17: resend a message the server did not confirm, or send again one an interrupt cancelled. */
   resendMessage(messageId: string): Promise<void>;
   /** Issue #17: the fixed “继续” request after an interrupted or failed turn. */
-  cancelQueued(localId: string, ticket: string): Promise<{ text: string; droppedImages: boolean } | undefined>;
+  cancelQueued(localId: string, ticket: string): Promise<{ text: string; droppedImages: boolean; images?: Uint8Array[] } | undefined>;
   continueTurn(): Promise<void>;
   interrupt(): Promise<void>;
   /** `/btw`: closes the session's side-question card (and cancels the question if it is still being answered). */

@@ -133,6 +133,12 @@ test("fork references, unknown directories, failures and successful move to tras
   const refs = [chat.workspace, chat.workspace];
   const extra = randomUUID();
   mkdirSync(path.join(path.dirname(chat.workspace), extra));
+  const fork = { ...chat.scope, conversationKey:randomUUID() };
+  registry.retain(fork);
+  assert.throws(() => registry.unused(id, () => [])); // a lost transcript index cannot transfer ownership
+  registry.release(chat.scope);
+  assert.throws(() => registry.unused(id, () => []));
+  registry.release(fork);
   refs.pop();
   assert.equal(registry.retained(() => refs).length, 1);
   assert.equal(registry.retained(() => refs)[0].state, "unregistered");
@@ -147,4 +153,64 @@ test("fork references, unknown directories, failures and successful move to tras
   });
   assert.throws(() => registry.validate(chat.workspace, chat.scope));
   assert(!existsSync(chat.workspace));
+});
+
+test("parked request is retained and never auto-sent after an unclean shutdown", async t => {
+  const { registry, open } = setup(t);
+  const id = registry.prepare().draftId;
+  let launch!: ChatLaunch;
+  await registry.launch(id, randomUUID(), async req => { launch = req; req.park("session-local"); });
+  assert(!registry.writable(id));
+  assert.deepEqual(registry.retained(() => []), []);
+  const recovered = open();
+  assert.equal(recovered.prepare().draftId, id);
+  assert.equal(recovered.existing(id), launch.workspace);
+  launch.seal();
+  assert.throws(() => open().info(id));
+});
+
+test("actual draft matches partial copies, detachable by name, rejects stale or unsafe files",async t => {
+  const {registry,open,base} = setup(t);
+  const {draftId:id} = registry.prepare();
+  const old = registry.info(id);
+  await assert.rejects(registry.attach(id,async dir => {
+    writeFileSync(path.join(dir,"one.txt"),"first");
+    throw new Error("partial");
+  }),/partial/);
+  assert.throws(() => registry.verify(id,old.revision),/变化/);
+  const current = registry.info(id);
+  assert.deepEqual(current.files,[{name:"one.txt",bytes:5}]);
+  assert.throws(()=>registry.detach(id,"../one.txt",current.revision));
+  registry.detach(id,"one.txt",current.revision);
+  assert.deepEqual(registry.info(id).files,[]);
+  const kept = registry.retained(()=>[]);
+  assert.equal(kept.length,1);
+  assert.equal(readFileSync(path.join(registry.unused(kept[0].id,()=>[]),"one.txt"),"utf8"),"first");
+  const other = registry.prepare(undefined,new Set([id]));
+  assert.notEqual(other.draftId,id);
+  registry.setOptions(id,{mode:"plan",model:"",effort:"medium"});
+  assert.equal(open().info(id).options?.mode,"plan");
+  assert.equal(registry.info(id).others?.length,1);
+  symlinkSync(base,path.join(registry.existing(id)!,"link"),"junction");
+  assert(registry.info(id).unavailable);
+  await assert.rejects(registry.launch(id,randomUUID(),async () => assert.fail(),old.revision));
+});
+
+test("save a copy without overwriting or crossing protected locations",async t => {
+  const {saveCopy} = await import("../src/main/custom/save-copy");
+  const {base,roots,data,registry} = setup(t);
+  const start = await started(registry);
+  const file = path.join(start.workspace,"file");
+  const copy = path.join(base,"copy");
+  const bytes = Buffer.alloc(300000,172);
+  writeFileSync(file,bytes);
+  await saveCopy(file,copy,data,roots);
+  assert.deepEqual(readFileSync(copy),bytes);
+  for (const dst of [copy,path.join(data,"protected"),path.join(start.workspace,"other")]) {
+    await assert.rejects(saveCopy(file,dst,data,roots));
+  }
+  const alias = path.join(base,"alias");
+  symlinkSync(file,alias);
+  await assert.rejects(saveCopy(alias,copy+".new",data,roots));
+  assert(!existsSync(copy+".new"));
 });

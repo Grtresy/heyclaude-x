@@ -21,7 +21,7 @@ export interface PeerSession {
 interface PeerHost {
   live(owner: string): PeerSession[];
   records(owner: string): SessionMeta[];
-  open(owner: string, workspace: string, options: PeerSession["peerStartOptions"], signal: AbortSignal): Promise<PeerSession>;
+  open(owner: string, workspace: string, options: PeerSession["peerStartOptions"], signal: AbortSignal, source: PeerSession): Promise<PeerSession>;
   quitting(): boolean;
 }
 
@@ -149,7 +149,7 @@ export class PeerDirectory implements SessionPeers {
       this.opening.set(source, (this.opening.get(source) ?? 0) + 1);
       let child: PeerSession | undefined;
       try {
-        child = await this.host.open(owner, approval.workspace, options, signal);
+        child = await this.host.open(owner, approval.workspace, options, signal, source);
         signal.throwIfAborted();
         if (!online(source) || !online(child) || this.host.quitting()) throw new Error("会话已断开");
         if (child.peerMode !== approval.mode || source.peerStartOptions.mode !== approval.mode)

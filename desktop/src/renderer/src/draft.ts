@@ -8,7 +8,7 @@ const api = window.heyclaude;
  * files). `key` is the session ID, or "start" for the start page of the current server. Saving waits 300 ms after the
  * last change and happens at once when the composer goes away or the window is hidden or closed.
  */
-export function useDraft(composer: RefObject<ComposerHandle | null>, key: string, owner: string | undefined, enabled = true) {
+export function useDraft(composer: RefObject<ComposerHandle | null>, key: string, owner: string | undefined, enabled = true, skipRestore = false) {
   const target = useRef({ key, owner });
   target.current = { key, owner };
   const typed = useRef(false);
@@ -27,7 +27,7 @@ export function useDraft(composer: RefObject<ComposerHandle | null>, key: string
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    void Promise.all([api.getDraft(key), Promise.resolve().then(() => api.getDraftImages(key)).catch(() => [] as Uint8Array[])]).then(([saved, pictures]) => {
+    if (!skipRestore) void Promise.all([api.getDraft(key), Promise.resolve().then(() => api.getDraftImages(key)).catch(() => [] as Uint8Array[])]).then(([saved, pictures]) => {
       // Something typed or attached meanwhile wins: the saved draft is not merged into it.
       if (!active || typed.current || (!saved && !pictures.length)) return;
       composer.current?.restoreMessage(saved, pictures);

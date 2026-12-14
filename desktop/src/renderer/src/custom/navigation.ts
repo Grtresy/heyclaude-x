@@ -8,6 +8,7 @@ export function useNavigation() {
   const [drawer, setDrawer] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const visible = narrow ? drawer : !collapsed;
+  const dismiss = useCallback(() => setDrawer(false), []);
   const closeDrawer = useCallback(() => {
     setDrawer(false);
     requestAnimationFrame(() => button.current?.focus());
@@ -16,7 +17,7 @@ export function useNavigation() {
     if (narrow) {
       setDrawer(true);
       requestAnimationFrame(() => {
-        if (!document.activeElement?.closest(".sidebar")) document.querySelector<HTMLButtonElement>(".sidebar .new-conversation")?.focus();
+        if (!document.querySelector(".overlay,dialog[open]") && !document.activeElement?.closest(".sidebar")) document.querySelector<HTMLButtonElement>(".sidebar .new-conversation")?.focus();
       });
     } else setCollapsed(false);
   }, [narrow]);
@@ -38,6 +39,6 @@ export function useNavigation() {
     document.addEventListener("keydown", key, true);
     return () => document.removeEventListener("keydown", key, true);
   }, [drawer, open, closeDrawer]);
-  return { button, narrow, visible, drawer, closeDrawer, open,
+  return { button, narrow, visible, drawer, dismiss, closeDrawer, open,
     toggle: () => visible ? narrow ? closeDrawer() : setCollapsed(true) : open() };
 }

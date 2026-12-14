@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync } from "node:fs";
 import path from "node:path";
 import { assertWorkspaceAllowed, isPathWithin } from "../../../../src/client/workspace-safety";
 import { serverKey } from "../../../../src/client/server-key";
-import type { ChatDraft, ConversationScope, RetainedWorkspace } from "../../shared/types";
+import type { ChatDraft, ConversationScope, DraftOptions, RetainedWorkspace } from "../../shared/types";
 import { writePrivateAtomic } from "../state-files";
 
 export const uuid = (s: unknown): s is string =>
@@ -25,9 +25,13 @@ type Allocation = {
   state: "draft" | "creating" | "starting" | "sent" | "discarded";
   fingerprint?: string;
   imports: string[];
+  options?: DraftOptions;
+  holders: string[];
+  requestId?: string;
+  pendingSession?: string;
 };
 
-export type ChatLaunch = { workspace: string; scope: ConversationScope; seal: () => void };
+export type ChatLaunch = { workspace: string; scope: ConversationScope; park: (sessionId: string) => void; seal: () => void };
 const invalid = "独立目录不存在或身份已改变，保留原对话。请恢复原目录或新建 Chat。";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -60,6 +64,14 @@ export class ChatWorkspaces {
       throw new Error("独立目录登记损坏，已停止分配，请检查备份。");
     }
     this.rows = data.rows;
+    for (const field of ["draftId", "workspaceId", "conversationKey"] as const) {
+      if (new Set(this.rows.map(r => r[field])).size !== this.rows.length) throw new Error("独立目录登记重复");
+    }
+    for (const r of this.rows) {
+      // Older registries did not track forks. They must never be released from a missing list entry.
+      r.holders ??= r.state === "sent" ? ["unknown-legacy-reference"] : [];
+      if (!Array.isArray(r.holders) || r.holders.some(k => typeof k !== "string")) throw new Error("引用登记损坏");
+    }
     // A send is impossible before seal() has durably changed 'starting' to 'sent'.
     for (const row of this.rows) if (row.state === "starting") row.state = "draft";
   }
@@ -70,7 +82,9 @@ export class ChatWorkspaces {
     this.rows = next;
   }
   private update(r: Allocation, patch: Partial<Allocation>) {
-    const next = { ...r, ...patch, updatedAt: Date.now() };
+    const current = this.rows.find(row => row.draftId === r.draftId);
+    if (!current) throw new Error("草稿已关闭");
+    const next = { ...current, ...patch, updatedAt: Date.now() };
     this.write(rows => rows.map(entry => entry.draftId === r.draftId ? next : entry));
     return next;
   }
@@ -80,22 +94,65 @@ export class ChatWorkspaces {
     if (!row || row.state !== "draft" || !this.current(row)) throw new Error("草稿已关闭、正在发送或连接身份已变化，请重新打开。");
     return row;
   }
-  prepare(projectId?: string): ChatDraft {
+  private candidates(projectId?: string, skip = new Set<string>()) {
+    return this.rows.filter(r => r.state === "draft" && this.current(r) && r.projectId === projectId && !skip.has(r.draftId))
+      .sort((a,b) => b.updatedAt - a.updatedAt);
+  }
+  prepare(projectId?: string, skip = new Set<string>(), fresh = false): ChatDraft {
     if (projectId !== undefined && !uuid(projectId)) throw new Error("项目编号无效");
-    let row = this.rows.find(r => r.state === "draft" && this.current(r) && r.projectId === projectId);
+    let row = fresh ? undefined : this.candidates(projectId,skip)[0];
     if (!row) {
       row = { draftId: randomUUID(), workspaceId: randomUUID(), conversationKey: randomUUID(), projectId,
-        endpoint: digest(this.endpoint()), updatedAt: Date.now(), state: "draft", imports: [] };
+        endpoint: digest(this.endpoint()), updatedAt: Date.now(), state: "draft", imports: [], holders: [] };
       this.write(rows => [...rows, row!]);
     }
-    return this.info(row.draftId);
+    return this.info(row.draftId,skip);
   }
   writable(id: string) {
     return this.rows.some(r => r.draftId === id && r.state === "draft" && this.current(r));
   }
-  info(id: string): ChatDraft {
+  private listing(r: Allocation) {
+    const entries = [];
+    if (r.fingerprint) {
+      const dir = this.checked(r);
+      for (const name of readdirSync(dir)) {
+        const st = lstatSync(path.join(dir,name), { bigint:true });
+        if (!st.isDirectory() && (!st.isFile() || st.nlink !== 1n)) throw new Error("草稿内存在不支持的文件或链接");
+        entries.push({name,bytes:st.isDirectory() ? undefined : Number(st.size), stamp:[st.dev,st.ino,st.mtimeNs,st.ctimeNs].join(":")});
+      }
+    }
+    const revision = digest(JSON.stringify(entries.sort((a,b) => a.name < b.name ? -1 : 1)));
+    const files = entries.map(({name,bytes}) => ({name,bytes})).sort((a,b) => {
+      const index = (name:string) => r.imports.includes(name) ? r.imports.indexOf(name) : Infinity;
+      return index(a.name)-index(b.name);
+    });
+    return { files, imports: files.map(f => f.name), revision };
+  }
+  info(id: string, skip = new Set<string>()): ChatDraft {
     const r = this.draft(id);
-    return { draftId: id, connectionId: this.owner, projectId: r.projectId, imports: [...r.imports] };
+    const other = this.candidates(r.projectId,skip).filter(row => row !== r);
+    const base = { draftId:id, connectionId:this.owner, projectId:r.projectId, options:r.options,
+      others:other.map(row => ({id:row.draftId,updatedAt:row.updatedAt})) };
+    try { return { ...base, ...this.listing(r) }; }
+    catch { return { ...base, files:[], imports:[], unavailable:true, revision:"" }; }
+  }
+  setOptions(id:string, options:DraftOptions) { this.update(this.draft(id),{options}); }
+  verify(id:string, revision:string) {
+    if (this.listing(this.draft(id)).revision !== revision) throw new Error("草稿文件有变化，请检查更新后的清单再发送。");
+  }
+  detach(id:string, name:string, revision:string) {
+    if (this.busy.has(id)) throw new Error("请等待文件或发送操作完成");
+    const r = this.draft(id);
+    const listing = this.listing(r);
+    if (listing.revision !== revision || !listing.imports.includes(name)) throw new Error("文件有变化，请刷新后重试");
+    const other:Allocation = { draftId:randomUUID(), workspaceId:randomUUID(), conversationKey:randomUUID(),
+      endpoint:r.endpoint, state:"discarded", updatedAt:Date.now(), imports:[name], holders:[] };
+    const dest = this.directory(other.workspaceId);
+    mkdirSync(dest,{mode:0o700});
+    other.fingerprint = this.fingerprint(other.workspaceId);
+    this.write(rows => [...rows,other]);
+    renameSync(path.join(this.checked(r),name),path.join(this.checked(other),name));
+    this.update(r,{imports:listing.imports.filter(v => v !== name)});
   }
   discard(id: string) {
     const r = this.draft(id);
@@ -142,35 +199,56 @@ export class ChatWorkspaces {
     this.busy.add(id);
     try {
       const r = this.allocate(this.draft(id));
-      const paths = await copy(this.checked(r));
-      this.checked(r);
-      this.update(r, { imports: [...r.imports, ...paths] });
-      return paths;
+      let paths: string[] = [];
+      try { return paths = await copy(this.checked(r)); }
+      finally {
+        const listing = this.listing({ ...r,imports:[...r.imports,...paths] });
+        this.update(r, { imports:listing.imports });
+      }
     } finally { this.busy.delete(id); }
   }
-  launch(id: string, requestId: string, start: (options: ChatLaunch) => Promise<void>): Promise<void> {
+  launch(id: string, requestId: string, start: (options: ChatLaunch) => Promise<void>, revision?:string): Promise<void> {
     const existing = this.launches.get(id);
     if (existing && requestId === existing.requestId) return existing.promise;
     if (!uuid(requestId) || this.busy.has(id)) return Promise.reject(new Error("无效或重复的发送请求"));
     this.busy.add(id);
     const promise = Promise.resolve().then(async () => {
-      const r = this.update(this.allocate(this.draft(id)), { state: "starting" });
-      let sealed = false;
+      if (revision !== undefined) this.verify(id,revision);
+      let r = this.update(this.allocate(this.draft(id)), { state: "starting", requestId });
+      let sealed = false, parked = false;
       try {
         await start({ workspace: this.checked(r),
           scope: { surface: "chat", conversationKey: r.conversationKey, workspaceId: r.workspaceId, projectId: r.projectId },
+          park: sessionId => {
+            if (sealed) throw new Error("消息已提交");
+            r = this.update(r, { pendingSession:sessionId });
+            parked = true;
+          },
           seal: () => {
             if (sealed) throw new Error("消息已提交");
             this.checked(r);
-            this.update(r, { state: "sent" });
+            this.update(r, { state: "sent", pendingSession:undefined, holders:[...new Set([...(this.rows.find(row => row.draftId === id)?.holders ?? []),r.conversationKey])] });
             sealed = true;
           } });
       } finally {
-        if (!sealed) this.update(r, { state: "draft" });
+        if (!sealed && !parked) this.update(r, { state: "draft", pendingSession:undefined });
       }
     }).finally(() => { this.busy.delete(id); this.launches.delete(id); });
     this.launches.set(id, { requestId, promise });
     return promise;
+  }
+
+  /** A derived conversation holds its own reference even if the list index is later lost. */
+  retain(scope: ConversationScope) {
+    const r = this.rows.find(row => row.workspaceId === scope.workspaceId);
+    if (!r || !uuid(scope.conversationKey) || !this.current(r) || !["sent","starting"].includes(r.state)) throw new Error(invalid);
+    if (!r.holders.includes(scope.conversationKey)) this.update(r, { holders:[...r.holders,scope.conversationKey] });
+  }
+  release(scope: ConversationScope) {
+    const r = this.rows.find(row => row.workspaceId === scope.workspaceId);
+    if (r && uuid(scope.conversationKey) && r.holders.includes(scope.conversationKey)) {
+      this.update(r, { holders:r.holders.filter(k => k !== scope.conversationKey) });
+    }
   }
 
   retained(references: () => readonly string[]): RetainedWorkspace[] {
@@ -181,7 +259,7 @@ export class ChatWorkspaces {
       const entry = { id: r.workspaceId, updatedAt: r.updatedAt, imports: r.imports.length };
       let dir: string;
       try { dir = this.checked(r); } catch { result.push({ ...entry, state: "unavailable" }); continue; }
-      if (!refs.some(p => isPathWithin(p, dir) || isPathWithin(dir, p))) result.push({ ...entry, state: "unused" });
+      if (!r.holders.length && !refs.some(p => isPathWithin(p, dir) || isPathWithin(dir, p))) result.push({ ...entry, state: "unused" });
     }
     if (existsSync(this.parent)) {
       checkDirectory(this.root); checkDirectory(this.parent);

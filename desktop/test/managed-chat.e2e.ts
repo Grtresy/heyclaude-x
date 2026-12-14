@@ -52,6 +52,8 @@ try {
   assert.equal(await tid("surface-chat").getAttribute("aria-pressed"), "true");
   await lab.shot("home");
   assert(!existsSync(lab.userData+"-Chat-dev"));
+  await tid("mode-menu").click();
+  await tid("mode-plan").click();
   await input().fill("未发的行程");
   await tid("surface-code").click();
   await page.getByLabel("工作文件夹",{exact:true}).waitFor();
@@ -59,13 +61,30 @@ try {
   await input().fill("尚未发送的代码任务");
   await tid("surface-chat").click();
   await waitFor(async () => await input().inputValue() === "未发的行程", "Chat draft was lost");
-  console.log("PASS separate drafts and lazy allocation");
+  await tid("mode-menu").click();
+  assert.equal(await tid("mode-plan").getAttribute("aria-checked"),"true");
+  await tid("mode-ask").click();
+  console.log("PASS separate drafts, mode and lazy allocation");
   await lab.app.evaluate(({dialog},files) => {
     dialog.showOpenDialog = async () => ({canceled:false,filePaths:files});
   },[csv,pdf]);
   await page.locator(".attach-button").click();
   await tid("attach-files").click();
   await waitFor(async () => (await input().inputValue()).includes("minutes.pdf"), "missing PDF");
+  await page.getByLabel("移除副本 brief.csv").click();
+  await page.getByLabel("移除副本 brief.csv").waitFor({state:"detached"});
+  assert.equal(readFileSync(csv,"utf8"),"a,b");
+  await tid("new-session").click();
+  await waitFor(async () => !(await input().inputValue()), "new draft reused text");
+  assert.equal(await page.locator(".draft-file").count(),0);
+  await page.getByLabel("对话范围",{exact:true}).click();
+  await page.getByText("打开草稿",{exact:false}).first().click();
+  await waitFor(async () => (await input().inputValue()).includes("minutes.pdf"), "draft not recoverable");
+  await page.getByLabel("移除副本 minutes.pdf").waitFor();
+  await lab.app.evaluate(({dialog},file) => { dialog.showOpenDialog = async () => ({canceled:false,filePaths:[file]}); },csv);
+  await page.locator(".attach-button").click();
+  await tid("attach-files").click();
+  await page.getByLabel("移除副本 brief.csv").waitFor();
   await page.locator('input[type="file"][accept*="image/png"]').first().setInputFiles({
     name:"dot.png", mimeType:"image/png",
     buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")
@@ -88,11 +107,33 @@ try {
   console.log("PASS first turn, image and document copies, failed handshake and one retry");
   await tool("write_file",{path:"report.txt",content:"first"},"allow");
   assert.equal(readFileSync(path.join(first.workspace,"report.txt"),"utf8"),"first");
+  const dest = path.join(lab.root,"export.txt");
+  await lab.app.evaluate(({dialog},file) => { dialog.showSaveDialog = async () => ({canceled:false,filePath:file}); },dest);
+  await page.evaluate(id => window.heyclaude.saveFileAs(id,"report.txt"),first.id);
+  assert.equal(readFileSync(dest,"utf8"),"first");
+  await assert.rejects(page.evaluate(id => window.heyclaude.saveFileAs(id,"report.txt"),first.id));
   await tool("bash",{command:"printf 'approved' > outcome.txt"},"allow");
   assert.equal(readFileSync(path.join(first.workspace,"outcome.txt"),"utf8"),"approved");
   await tool("bash",{command:"printf 'declined' > declined.txt"},"deny");
   assert(!existsSync(path.join(first.workspace,"declined.txt")));
   console.log("PASS local file and shell approvals and explicit rejection");
+  await page.evaluate(() => window.heyclaude.saveSettings({maxRunning:1}));
+  await tid("new-session").click();
+  await page.getByLabel("对话范围",{exact:true}).waitFor();
+  await input().fill("排队后取回的图文");
+  await page.locator('input[type="file"][accept*="image/png"]').first().setInputFiles({
+    name:"dot.png",mimeType:"image/png",
+    buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")
+  });
+  await page.locator(".composer img").first().waitFor();
+  await tid("send").click();
+  await page.locator(".queued-turn .link").waitFor();
+  assert((await view()).items.some(i => i.kind === "user" && i.text === "排队后取回的图文"));
+  await page.locator(".queued-turn .link").click();
+  await waitFor(async () => (await input().inputValue()).includes("排队后取回的图文"),"cancelled prompt not restored");
+  await page.locator(".composer img").first().waitFor();
+  assert.equal(users().length,1);
+  console.log("PASS no delivery while queued, image and text restored after cancellation");
   lab.sockets.get(first.id)!.send(JSON.stringify({type:"turn_end",subtype:"success"}));
   await tid("new-session").click();
   await page.getByLabel("对话范围",{exact:true}).waitFor();

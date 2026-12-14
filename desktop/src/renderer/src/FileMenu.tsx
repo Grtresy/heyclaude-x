@@ -31,11 +31,14 @@ export function FileMenu({ sessionId, target, onClose, onError, onNotice }: {
     onClose();
     void api.fileAction(sessionId, target.path, action, target.line).then((note) => { if (note) onNotice(note); else if (done) onNotice(done); }).catch(onError);
   };
-  const left = Math.min(target.x, window.innerWidth - 160), top = Math.min(target.y, window.innerHeight - 130);
+  const left = Math.min(target.x, window.innerWidth - 160), top = Math.min(target.y, window.innerHeight - 204);
   return <div ref={root} className="file-menu" role="menu" aria-label={`文件：${target.path}`} data-testid="file-menu" style={{ left, top }}>
     <div className="file-menu-path" title={target.path}>{target.path}{target.line ? `:${target.line}` : ""}</div>
     <button role="menuitem" data-testid="file-menu-editor" onClick={() => run("editor")}>在编辑器中打开</button>
     <button role="menuitem" data-testid="file-menu-finder" onClick={() => run("finder")}>在{fileManager}中显示</button>
+    <button role="menuitem" data-testid="file-menu-save" onClick={() => { onClose();
+      void api.saveFileAs(sessionId,target.path).then(file => { if (file) onNotice("已另存到 " + file); }).catch(onError);
+    }}>另存为…</button>
     <button role="menuitem" data-testid="file-menu-copy" onClick={() => run("copy", "已复制路径")}>复制路径</button>
   </div>;
 }

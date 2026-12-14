@@ -65,14 +65,14 @@ const readPreview = (file: Blob) => new Promise<string | undefined>((resolve) =>
  * message list. `initialDraft` and `onDraftChange` are the seam for keeping a draft per session (issue #20).
  * `onSend` gets the text; the box is cleared at once and the text put back if sending fails.
  */
-export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, onContinue, initialDraft = "", onDraftChange, onImagesChange, ref, welcome, environment, onEnvironment, onModel, filesTarget }: {
+export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, onContinue, initialDraft = "", onDraftChange, onImagesChange, ref, welcome, environment, onEnvironment, onModel, filesTarget, onFilesChange }: {
   view: SessionView; mode: Mode; onMode: (m: Mode) => void; onError: (e: unknown) => void;
   files: string[]; onSend: (text: string, images: Uint8Array[]) => Promise<void>; onContinue?: () => void;
   /** Issue #93: sends the message after the running turn ends (onSend while busy joins the running turn). */
   onQueue?: (text: string, images: Uint8Array[]) => Promise<void>;
   welcome?: boolean; environment?: ReactNode; onEnvironment?: () => void;
   /** Where dropped files resolve: the session (default), or on the start page the chosen folder (undefined: none chosen yet). */
-  filesTarget?: FilesTarget;
+  filesTarget?: FilesTarget; onFilesChange?: () => Promise<void>;
   onModel?: (choice: { model?: string; effort?: EffortLevel | null }) => void;
   initialDraft?: string; onDraftChange?: (text: string) => void; ref?: Ref<ComposerHandle>;
   /** Issue #83: the attached images changed (added, removed, sent, put back). */
@@ -92,8 +92,19 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   latestDraft.current = draft;
   const restoreDraft = (text: string) => setDraft([text, latestDraft.current].filter(Boolean).join("\n"));
   useImperativeHandle(ref, () => ({ setDraft, restoreDraft, focus: () => input.current?.focus(),
-    restoreMessage: (text, images) => { if (text) restoreDraft(text); void restoreImages(images); } }), []);
+    restoreMessage: (text, images) => { if (text) restoreDraft(text); if (images.length) void prepare(restoreImages(images)); } }), []);
   const mounted = useRef(true);
+  const processing = useRef(0);
+  const [preparing,setPreparing] = useState(false);
+  async function prepare(action:Promise<unknown>, refresh = false) {
+    processing.current++;
+    setPreparing(true);
+    try {
+      try { await action; }
+      finally { if (mounted.current && refresh) await onFilesChange?.(); }
+    } catch (e) { onError(e); }
+    finally { processing.current--; if (!processing.current && mounted.current) setPreparing(false); }
+  }
   const shown = useRef(view.meta?.id);
   shown.current = view.meta?.id;
   const [caret, setCaret] = useState(0);
@@ -129,14 +140,14 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   // Issue #17: a server that queues messages takes one while Claude works; it joins the running turn's input.
   const canQueue = view.live && busy && view.aux?.queueMessages === true;
   // While a saved conversation reconnects silently, sending waits for it in the main process.
-  const canSend = view.aux?.queueAhead === undefined && (view.live && (view.status === "ready" || canQueue) || !!view.autoResuming || !!view.resumeOnSend) && (!!draft.trim() || attachments.length > 0);
+  const canSend = !preparing && view.aux?.queueAhead === undefined && (view.live && (view.status === "ready" || canQueue) || !!view.autoResuming || !!view.resumeOnSend) && (!!draft.trim() || attachments.length > 0);
   // “继续” only by clicking: Enter on an empty box does nothing, and it is never focused for you.
   const canContinue = view.aux?.queueAhead === undefined && !!onContinue && view.live && view.status === "ready" && !draft.trim() && canContinueTurn(view.items) && !attachments.length;
   // Issue #93: while Claude works, Enter queues the message for the next turn and ⌘Enter puts it into this one.
-  const canQueueNext = !!onQueue && view.live && busy && view.aux?.queueAhead === undefined && (!!draft.trim() || attachments.length > 0);
+  const canQueueNext = !preparing && !!onQueue && view.live && busy && view.aux?.queueAhead === undefined && (!!draft.trim() || attachments.length > 0);
   const timing = !!onQueue && view.live && busy;
   function send(how: "now" | "next" = "now") {
-    if (importing || copying || (how === "now" ? !canSend : !canQueueNext)) return;
+    if (processing.current || importing || copying || (how === "now" ? !canSend : !canQueueNext)) return;
     const deliver = how === "now" ? onSend : onQueue!;
     const text = draft;
     const images = attachments;
@@ -215,6 +226,10 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   }
   // The start page has no session yet: dropped files resolve against the folder chosen there.
   const target: FilesTarget | undefined = welcome ? filesTarget : view.meta?.id;
+  const targetKey = !target || typeof target === "string" ? target : "draftId" in target ? target.draftId : target.workspace;
+  const activeTarget = useRef(targetKey);
+  activeTarget.current = targetKey;
+  useEffect(() => { setOutside([]); },[targetKey]);
   async function drop(filesToDrop: File[]) {
     if (welcome && !target && filesToDrop.some((file) => !isImageFile(file))) { onError(new Error("先选择工作文件夹，再拖入文件"));
       return; }
@@ -237,7 +252,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
         else refused = true;
       }
     }
-    if (!mounted.current) return;
+    if (!mounted.current || activeTarget.current !== targetKey) return;
     if (paths.length) insert(paths.map((p) => /\s/.test(p) ? `\`${p}\`` : p).join(" "), true);
     if (outside.length) setOutside(outside);
     if (refused) onError(new Error("只能引用当前工作区内的文件；工作区外只能拖入图片"));
@@ -254,7 +269,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
     if (reconnecting || !target) return;
     try {
       const picked = await api.pickFiles(target);
-      if (!picked || !mounted.current) return;
+      if (!picked || !mounted.current || activeTarget.current !== targetKey) return;
       if (picked.problems.length) onError(new Error(picked.problems.join("\n")));
       const paths = [...picked.inside];
       if (picked.outside.length) {
@@ -263,7 +278,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
         catch (error) { onError(error); }
         finally { if (mounted.current) setCopying(false); }
       }
-      if (!mounted.current || shown.current !== session) return;
+      if (!mounted.current || shown.current !== session || activeTarget.current !== targetKey) return;
       if (paths.length) insert(paths.map((p) => /\s/.test(p) ? `\`${p}\`` : p).join(" "), true);
       await attach(picked.images.map((image) => new File([image.bytes as BlobPart], image.name, { type: image.mimeType })));
     } catch (error) { onError(error); }
@@ -273,7 +288,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
     try {
       if (!target) throw new Error("先选择工作文件夹");
       const copied = await api.importToWorkspace(target, outside);
-      if (!mounted.current) return;
+      if (!mounted.current || activeTarget.current !== targetKey) return;
       setOutside([]);
       insert(copied.map((p) => /\s/.test(p) ? `\`${p}\`` : p).join(" "), true);
     } catch (error) { onError(error); }
@@ -287,14 +302,14 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
       onRemove={a => { const rest = viewable.filter(x => x !== a); setViewing(rest[Math.min(viewed, rest.length - 1)]?.id ?? null); setAttachments(attached.current.filter(x => x !== a)); }} />}
     {!!view.aux?.nextQueue?.length && view.meta?.localId && <NextQueue queue={view.aux.nextQueue} paused={!!view.aux.nextPaused} localId={view.meta.localId} onError={onError}
       canInsert={busy ? canQueue : view.live && view.status === "ready"}
-      onWithdraw={(text, images) => { if (text) restoreDraft(text); void restoreImages(images); input.current?.focus(); }} />}
+      onWithdraw={(text, images) => { if (text) restoreDraft(text); if (images.length) void prepare(restoreImages(images)); input.current?.focus(); }} />}
     <div className={`composer ${dragging ? "dragging" : ""}`}
     onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); if (!reconnecting) { e.dataTransfer.dropEffect = "copy"; setDragging(true); } } }}
     onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
-    onDrop={(e) => { e.preventDefault(); setDragging(false); if (!reconnecting) void drop(Array.from(e.dataTransfer.files)); }}>
+    onDrop={(e) => { e.preventDefault(); setDragging(false); if (!reconnecting) void prepare(drop(Array.from(e.dataTransfer.files))); }}>
     {outside.length > 0 && <div className="import-bar" data-testid="import-bar" role="status">
       <span title={outside.join("\n")}>{outside.length === 1 ? `${outside[0].split(/[\\/]/).pop()} 不在工作区里` : `${outside.length} 个文件不在工作区里`}</span>
-      <button className="link" data-testid="import-confirm" disabled={importing} onClick={() => void importOutside()}>{importing ? "正在复制…" : target && typeof target !== "string" && "draftId" in target ? "复制到此对话" : "复制到工作区"}</button>
+      <button className="link" data-testid="import-confirm" disabled={importing} onClick={() => void prepare(importOutside(),true)}>{importing ? "正在复制…" : target && typeof target !== "string" && "draftId" in target ? "复制到此对话" : "复制到工作区"}</button>
       <button className="link muted" data-testid="import-cancel" disabled={importing} onClick={() => setOutside([])}>取消</button>
     </div>}
     {copying && <div className="import-bar" data-testid="import-progress" role="status"><span>正在复制到工作区…</span></div>}
@@ -330,10 +345,10 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
         requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(pos + prefix.length, pos + prefix.length); });
       }}>引用工作区文件</button>}
       <button onClick={() => { attachMenu.current?.hidePopover(); imagePicker.current?.click(); }}>附加图片…</button>
-      <button data-testid="attach-files" disabled={copying} onClick={() => { attachMenu.current?.hidePopover(); void pickFiles(); }}>添加文件…</button>
+      <button data-testid="attach-files" disabled={copying} onClick={() => { attachMenu.current?.hidePopover(); void prepare(pickFiles(),true); }}>添加文件…</button>
     </div>
     <input hidden ref={imagePicker} type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp" onChange={e => {
-      const selected = Array.from(e.target.files ?? []); e.target.value = ""; void attach(selected);
+      const selected = Array.from(e.target.files ?? []); e.target.value = ""; void prepare(attach(selected));
     }} />
     <textarea ref={input} data-testid="composer-input" aria-label="发送消息" value={draft} disabled={reconnecting} placeholder={suggestion ?? (welcome ? "描述任务或提出问题…" : reconnecting ? "重新连接中… 草稿已保留" : timing ? (canQueue ? `Enter 排到下一轮 · ${shortcutLabel}Enter 插入本轮` : "Enter 排到下一轮发送") : canQueue ? "补充一句… Claude 会在下一步读到" : view.status === "ready" || busy || view.autoResuming || view.resumeOnSend ? "回复 Claude… 输入 @ 引用文件" : "正在连接…")} rows={1}
       aria-controls={slashQuery !== null ? "slash-command-options" : query !== null ? "workspace-file-options" : undefined}
@@ -346,8 +361,8 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
         const pasted = pastedFiles(e.clipboardData, (file) => api.droppedFilePath(file));
         if (!pasted.images.length && !pasted.files.length) return;
         e.preventDefault();
-        void attach(pasted.images);
-        if (pasted.files.length) void drop(pasted.files);
+        void prepare(attach(pasted.images));
+        if (pasted.files.length) void prepare(drop(pasted.files));
       }}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing || e.keyCode === 229) return;

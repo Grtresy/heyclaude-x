@@ -40,6 +40,18 @@ export function Sidebar({ surface, onDismiss, sessions, connections = [], states
     return () => document.removeEventListener("keydown", shortcut);
   }, []);
   const [menu, setMenu] = useState<string | null>(null);
+  useEffect(() => {
+    if (!searchOpen && !menu && !groupMenu) return;
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || e.defaultPrevented || document.querySelector(".overlay,dialog[open]")) return;
+      e.preventDefault();
+      if (menu || groupMenu) { setMenu(null); setGroupMenu(false); return; }
+      setSearch(""); setSearchOpen(false);
+      document.querySelector<HTMLButtonElement>(".sidebar [aria-label=搜索会话]")?.focus();
+    };
+    document.addEventListener("keydown", escape, true);
+    return () => document.removeEventListener("keydown", escape, true);
+  }, [searchOpen, menu, groupMenu]);
   const [action, setAction] = useState<{ kind: "rename" | "delete"; session: SessionMeta } | null>(null);
   const [title, setTitle] = useState("");
   const [saving, setSaving] = useState(false);
@@ -135,7 +147,7 @@ export function Sidebar({ surface, onDismiss, sessions, connections = [], states
         onClick={() => { if (selecting) stopSelecting(); else { setMenu(null); setSelecting(true); } }}><Icon name="check" /></button>
     </div>
     {searchOpen && <div className="sidebar-search-wrap"><input ref={searchRef} className="sidebar-search" data-testid="sidebar-search" aria-label="搜索会话" placeholder="搜索会话或文件夹" value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => {
-      if (e.key === "Escape") { e.stopPropagation(); setSearch(""); setSearchOpen(false); document.querySelector<HTMLButtonElement>(".sidebar [aria-label=搜索会话]")?.focus(); }
+      if (!e.defaultPrevented && !e.nativeEvent.isComposing && e.keyCode !== 229 && e.key === "Escape") { e.stopPropagation(); setSearch(""); setSearchOpen(false); document.querySelector<HTMLButtonElement>(".sidebar [aria-label=搜索会话]")?.focus(); }
     }} /></div>}
     <div className="session-list" onMouseEnter={() => setFrozen(activeSessionIds(sessions))} onMouseLeave={() => setFrozen(null)}>
       {!groups.length && <div className="empty">{search ? "没有匹配的会话" : "会话会保存在这里"}</div>}

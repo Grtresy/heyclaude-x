@@ -17,8 +17,8 @@ import { SettingsDialog } from "./SettingsDialog";
 import { TasksDialog } from "./TasksDialog";
 import { Icon, QueueClock } from "./Icon";
 import { useNavigation } from "./custom/navigation";
-import { StartScope, SurfaceSwitch, RetainedFiles, WelcomeTitle } from "./custom/Surfaces";
-import type { ChatDraft, Surface, FirstMessage, StartRestore } from "../../shared/types";
+import { DraftFiles, type LoadDraft, StartScope, SurfaceSwitch, RetainedFiles, WelcomeTitle } from "./custom/Surfaces";
+import type { DraftOptions, ChatDraft, Surface, FirstMessage, StartRestore } from "../../shared/types";
 import { Sidebar, folderName } from "./Sidebar";
 import { Composer, type ComposerHandle } from "./Composer";
 import { useDraft } from "./draft";
@@ -70,12 +70,16 @@ export function App() {
   const [starting, setStarting] = useState(false);
   const [homeSurface, setHomeSurface] = useState<Surface>("chat");
   const surface: Surface = view.meta ? view.meta.surface ?? "code" : view.startRestore ? view.startRestore.chat ? "chat" : "code" : homeSurface;
+  const newDraft = useRef<(() => void) | null>(null);
+  const scope = JSON.stringify(selected && [selected.id,selected.authMode,selected.apiBaseUrl,
+    ...(selected.kind === "direct" ? [selected.serverUrl] : [selected.host,selected.isolation,selected.preinstalledRoot])]) ?? "";
+  const codeChoices = useRef(new Map<string,DraftOptions>());
   const positions = useRef(new Map<string, string>());
   useEffect(() => {
     if (!view.meta || view.archive || !selected || view.meta.connectionId !== selected.id) return;
-    positions.current.set(selected.id + ":" + surface, view.meta.id);
+    positions.current.set(scope + ":" + surface, view.meta.id);
     setHomeSurface(surface);
-  }, [view.meta?.id, view.meta?.connectionId, selected?.id, surface, view.archive]);
+  }, [view.meta?.id, view.meta?.connectionId, scope, surface, view.archive]);
   const [folders, setFolders] = useState<Record<string, string>>({});
   const [focusRequest, setFocusRequest] = useState(0);
   const startLock = useRef(false);
@@ -149,9 +153,9 @@ export function App() {
   useEffect(() => { document.title = view.meta ? `${view.meta.title} · heyClaude` : "heyClaude"; }, [view.meta?.title]);
 
   const recent = [...new Set(sessions.filter(s => s.surface !== "chat").sort((a, b) => b.updatedAt - a.updatedAt).map(s => s.workspace))];
-  const defaultWorkspace = surface === "code" ? view.meta?.workspace ?? folders[selected?.id ?? ""] : undefined;
+  const defaultWorkspace = surface === "code" ? view.meta?.workspace ?? folders[scope] : undefined;
   function chooseFolder(dir: string) {
-    if (selected) setFolders(prev => ({ ...prev, [selected.id]: dir }));
+    if (selected) setFolders(prev => ({ ...prev, [scope]: dir }));
   }
   // Issue #84: a new conversation that did not start reopens the start page in its own folder.
   useEffect(() => { if (view.startRestore && !view.startRestore.chat) chooseFolder(view.startRestore.workspace); }, [view.startRestore?.key]);
@@ -179,19 +183,26 @@ export function App() {
     });
   }
   // Plugins only: "创建插件" opens the start page in the plugin folder with the guide in the composer.
-  const draftRequest = useCreatePluginRequests(dir => { setHomeSurface("code"); chooseFolder(dir); setSettingsDialog(null); setShowTasks(false); void api.showStart().catch(fail); });
+  const pluginOwner = useRef<string>("");
+  const consumedPlugin = useRef<number | undefined>(undefined);
+  const draftRequest = useCreatePluginRequests(dir => { pluginOwner.current = scope; setHomeSurface("code"); chooseFolder(dir); setSettingsDialog(null); setShowTasks(false); void api.showStart().catch(fail); });
   function changeSurface(next: Surface) {
     if (next === surface) return;
     setHomeSurface(next);
     setPane(null);
-    const previous = positions.current.get(selected?.id + ":" + next);
+    const previous = positions.current.get(scope + ":" + next);
     if (previous && sessions.some(s => s.id === previous && (s.surface ?? "code") === next)) {
       void api.openSession(previous).catch(fail);
     } else void api.showStart().catch(fail);
   }
   function showStart() {
-    if (nav.drawer) nav.closeDrawer();
-    positions.current.delete(selected?.id + ":" + surface);
+    nav.dismiss();
+    if (surface === "chat" && !view.meta && newDraft.current && !startLock.current) {
+      newDraft.current();
+      setFocusRequest(n => n + 1);
+      return;
+    }
+    positions.current.delete(scope + ":" + surface);
     setHomeSurface(surface);
     if (defaultWorkspace) chooseFolder(defaultWorkspace);
     setSettingsDialog(null); setShowTasks(false);
@@ -200,38 +211,45 @@ export function App() {
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || document.querySelector("dialog[open]")) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || document.querySelector(".overlay,dialog[open]")) return;
       if (shortcutKey(e) && !e.altKey) {
         if (e.key.toLowerCase() === "n") { e.preventDefault(); showStart(); }
-        if (e.key === ",") { e.preventDefault(); setSettingsDialog({}); }
+        if (e.key === ",") { e.preventDefault(); nav.dismiss(); setSettingsDialog({}); }
         if (e.key === "\\") { e.preventDefault(); setPane((p) => p ? null : view.archive ? "background" : "changes"); }
-      } else if (e.key === "Escape" && view.live && view.status === "busy" && !document.querySelector(".overlay, :popover-open")) {
+      } else if (e.key === "Escape" && !nav.drawer && !document.querySelector(".sidebar-search-wrap,.session-menu,.file-menu,.environment-menu") && view.live && view.status === "busy" && !document.querySelector(".overlay, :popover-open")) {
         e.preventDefault(); void api.interrupt().catch(fail);
       }
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [defaultWorkspace, selected?.id, view.live, view.status, view.archive, surface, nav.drawer]);
-  useEffect(() => { if (nav.drawer) nav.closeDrawer(); }, [view.meta?.id, selected?.id]);
+  }, [defaultWorkspace, scope, view.meta?.id, view.live, view.status, view.archive, surface, nav.drawer]);
+  useEffect(() => { nav.dismiss(); }, [view.meta?.id, view.startRestore?.key, selected?.id, settingsDialog, showTasks]);
 
   return <div data-surface={surface} className={["app", compactChat && "compact-chat", !nav.visible && "nav-closed", nav.drawer && "nav-drawer"].filter(Boolean).join(" ")} ref={appRoot} style={sidebarWidth ? { ["--sidebar-width" as string]: `${sidebarWidth}px` } : undefined}>
     {nav.drawer && <button className="nav-backdrop" aria-label="关闭侧栏" onClick={nav.closeDrawer} />}
     <SidebarResizer root={appRoot} width={sidebarWidth} onWidth={setSidebarWidth} />
-    <Sidebar surface={surface} onDismiss={nav.drawer ? nav.closeDrawer : undefined} key={selected?.id} selectedConnectionId={selected?.id} activity={activity} onSelect={selectConnection} sessions={sessions} selected={view.meta?.id} ready={!!settings} searchRef={searchRef}
+    <Sidebar surface={surface} onDismiss={nav.drawer ? nav.closeDrawer : undefined} key={"sidebar:" + selected?.id} selectedConnectionId={selected?.id} activity={activity} onSelect={selectConnection} sessions={sessions} selected={view.meta?.id} ready={!!settings} searchRef={searchRef}
       onStart={showStart} states={remoteStates} connections={connections} onSettings={() => setSettingsDialog({})} onTasks={() => setShowTasks(true)} onError={fail}
       prefs={settings?.sidebar} onNotice={setToast} footer={<UpdateLine status={updateStatus} />} update={<UpdateButton status={updateStatus} onError={fail} />}
       onPrefs={settings ? (sidebar) => { setSettings({ ...settings, sidebar }); api.saveSettings({ sidebar }).then(setSettings).catch(fail); } : undefined} />
     <main className="main" inert={nav.drawer}>
-      <SurfaceSwitch surface={surface} nav={nav} waiting={sessions.filter(s => s.needsInput).length + activity.filter(a => a.id !== selected?.id).reduce((n,a) => n + a.waiting,0)} onChange={changeSurface} />
+      <SurfaceSwitch onWaiting={() => {
+        const local = sessions.find(s => s.needsInput);
+        const remote = activity.find(a => a.id !== selected?.id && a.waiting);
+        if (local) void api.openSession(local.id).catch(fail);
+        else if (remote) void api.openAttention(remote.id).catch(fail);
+      }} surface={surface} nav={nav} waiting={sessions.filter(s => s.needsInput).length + activity.filter(a => a.id !== selected?.id).reduce((n,a) => n + a.waiting,0)} onChange={changeSurface} />
       {!settingsDialog && remoteState && <div className="remote-status-bar"><RemoteProgress state={remoteState} compact
         name={visibleConnection?.name ?? view.meta?.connectionName} onLogin={login} onRetry={retryAuth} onOpen={visibleConnection ? () => openServerSettings(visibleConnection.id) : undefined} /></div>}
-      {view.memoryLow && selected && <MemoryCard numbers={view.memoryLow} sessions={sessions.filter(s => s.connectionId === selected.id)}
+      {view.memoryLow && selected && <MemoryCard retryLabel={surface === "chat" && !view.meta ? "返回输入框" : undefined} numbers={view.memoryLow} sessions={sessions.filter(s => s.connectionId === selected.id)}
         onClose={id => api.disconnectSession(id, selected.id)} onRetry={() => api.retrySession(selected.id)} onError={fail} />}
       {view.meta ? <Conversation key={JSON.stringify([view.archive, view.meta.connectionId, view.meta.localId ?? view.meta.id])} view={view} serverName={visibleConnection?.name ?? view.meta.connectionName} authMode={visibleConnection?.authMode} mode={view.aux?.mode ?? settings?.mode ?? "auto"}
         onMode={setMode} onError={fail} onRestart={showStart} pane={pane} setPane={setPane} onNotice={setToast} />
-        : <StartScope key={JSON.stringify([surface, selected?.id, view.startRestore?.key])}
+        : <StartScope newDraft={newDraft} key={JSON.stringify([surface, scope, view.startRestore?.key])}
           owner={selected?.id} surface={surface} existingId={view.startRestore?.chat?.draftId} onError={fail}>
-          {chat => <Welcome key={chat?.draftId ?? selected?.id} chat={chat} surface={surface} focusRequest={focusRequest} draftRequest={draftRequest} restore={view.startRestore} recent={recent} onFolder={chooseFolder} model={settings?.model ?? ""} effort={settings?.effort} mode={settings?.mode ?? "auto"} aux={view.aux} onError={fail} connections={connections} selected={selected} states={remoteStates} workspace={defaultWorkspace} starting={starting}
+          {(load,chat) => <Welcome key={chat?.draftId ?? scope} chat={chat} load={load} choices={codeChoices.current} scope={scope}
+            consumePlugin={n => { consumedPlugin.current = n; }} surface={surface} focusRequest={focusRequest} draftRequest={pluginOwner.current === scope && consumedPlugin.current !== draftRequest?.n ? draftRequest : undefined}
+          restore={chat && chat.draftId !== view.startRestore?.chat?.draftId ? undefined : view.startRestore} recent={recent} onFolder={chooseFolder} model={settings?.model ?? ""} effort={settings?.effort} mode={settings?.mode ?? "auto"} aux={view.aux} onError={fail} connections={connections} selected={selected} states={remoteStates} workspace={defaultWorkspace} starting={starting}
           needsSetup={!!settings && settingsNeedSetup(settings)} onStart={start} onSettings={() => openServerSettings(selected?.id)}
           onSelect={selectConnection} onLogin={login} onRetry={retryAuth} />}
         </StartScope>}
@@ -240,7 +258,7 @@ export function App() {
       setCompactChat(enabled);
       storage()?.setItem(COMPACT_CHAT_KEY, String(enabled));
     }} settings={settings} states={remoteStates} {...settingsDialog} updateStatus={updateStatus} onUpdate={setUpdateStatus} onClose={() => setSettingsDialog(null)} onSave={async (p) => { const s = await api.saveSettings(p); setSettings(s); setSettingsDialog(null); }} />}
-    {showTasks && <TasksDialog key={selected?.id} onClose={() => setShowTasks(false)} lastWorkspace={settings?.lastWorkspace} onOpenSession={(id) => { setShowTasks(false); api.openSession(id).catch(fail); }} />}
+    {showTasks && <TasksDialog key={"tasks:" + selected?.id} onClose={() => setShowTasks(false)} lastWorkspace={settings?.lastWorkspace} onOpenSession={(id) => { setShowTasks(false); api.openSession(id).catch(fail); }} />}
     {toast && <div className="toast" role="alert" onClick={() => setToast(null)}>{toast}</div>}
   </div>;
 }
@@ -255,7 +273,8 @@ const pickerStatus = (state?: RemoteState) => {
   }
 };
 
-function Welcome({ surface, chat, connections, selected, states, workspace, recent, onFolder, starting, needsSetup, onStart, onSettings, onSelect, onLogin, onRetry, model, effort, mode, aux, focusRequest, draftRequest, restore, onError }: {
+function Welcome({ surface, chat, load, choices, scope, consumePlugin, connections, selected, states, workspace, recent, onFolder, starting, needsSetup, onStart, onSettings, onSelect, onLogin, onRetry, model, effort, mode, aux, focusRequest, draftRequest, restore, onError }: {
+  load:LoadDraft; choices:Map<string,DraftOptions>; scope:string; consumePlugin:(n:number)=>void;
   chat?: ChatDraft; surface: Surface; connections: Connection[]; selected?: Connection; states: RemoteState[]; workspace?: string; recent: string[];
   /** Issue #84: a new conversation that did not start, opened from the sidebar: its message goes back in the box. */
   restore?: StartRestore;
@@ -264,16 +283,17 @@ function Welcome({ surface, chat, connections, selected, states, workspace, rece
   onStart: (first: FirstMessage, chat?: ChatDraft) => Promise<void>; onSettings: () => void; onSelect: (id: string) => void;
   onFolder: (dir: string) => void; onError: (error: unknown) => void;
 }) {
-  const [choice, setChoice] = useState<Partial<Pick<FirstMessage, "model" | "effort" | "mode">>>({});
+  const [choice, setChoice] = useState<Partial<DraftOptions>>(() =>
+    restore?.options ?? chat?.options ?? (surface === "code" && choices.get(scope) || {}));
   const [menu, setMenu] = useState(false);
   const [servers, setServers] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
   useEffect(() => { if (focusRequest) composer.current?.focus(); }, [focusRequest]);
-  useEffect(() => { if (surface === "code") applyStartDraft(composer.current, draftRequest); }, [draftRequest?.n]);
+  useEffect(() => { if (surface === "code" && draftRequest) { applyStartDraft(composer.current,draftRequest); consumePlugin(draftRequest.n); } }, [draftRequest?.n]);
   // Issue #83: the start page keeps one draft per server, text and images, like a conversation's.
   const isChat = surface === "chat";
-  const draft = useDraft(composer, chat ? "chat:" + chat.draftId : isChat ? "offline-chat" : "start", selected?.id, !restore);
+  const draft = useDraft(composer, chat ? "chat:" + chat.draftId : isChat ? "offline-chat" : "start", selected?.id, true, !!restore || !!draftRequest);
   useEffect(() => {
     if (!restore) return;
     composer.current?.restoreMessage(restore.text, restore.images);
@@ -282,8 +302,8 @@ function Welcome({ surface, chat, connections, selected, states, workspace, rece
   }, [restore?.key]);
   useEffect(() => {
     if (!menu) return;
-    const close = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) setMenu(false); };
-    const blur = () => setMenu(false);
+    const close = (e: MouseEvent) => { if (!(e.target as Element).closest("[data-retained]") && !root.current?.contains(e.target as Node)) setMenu(false); };
+    const blur = () => { if (!document.querySelector("[data-retained]")) setMenu(false); };
     document.addEventListener("mousedown", close);
     window.addEventListener("blur", blur);
     return () => { document.removeEventListener("mousedown", close); window.removeEventListener("blur", blur); };
@@ -294,7 +314,19 @@ function Welcome({ surface, chat, connections, selected, states, workspace, rece
   const offered = aux?.model?.models?.find((m) => m.id === chosenModel || m.resolved === chosenModel)?.efforts;
   const options = { model: chosenModel, effort: concreteEffort(choice.effort ?? effort, offered), mode: choice.mode ?? mode };
   const state = visibleRemoteState(states, selected?.id);
-  const canStart = !!selected && !needsSetup && !starting;
+  const canStart = !!selected && !needsSetup && !starting && !chat?.unavailable;
+  function select(patch:Partial<DraftOptions>) {
+    const next = {...options,...patch};
+    setChoice(next);
+    if (chat) void api.chatOptions(chat,next).catch(onError);
+    else if (!isChat) choices.set(scope,next);
+  }
+  const refresh = async () => { if (chat) await load(chat.draftId).catch(onError); };
+  async function discard() {
+    if (!chat || !window.confirm("放弃草稿中的文字和图片？文件副本将保留，可在「管理留存文件」中查看。")) return;
+    await api.discardChat(chat);
+    await load(undefined,true);
+  }
   return <div className="welcome">
     <div className="welcome-center">
       <WelcomeTitle surface={surface} />
@@ -304,12 +336,16 @@ function Welcome({ surface, chat, connections, selected, states, workspace, rece
       </div>}
       {needsSetup && <button className="primary" onClick={onSettings}>{selected ? "配置服务器" : "添加服务器"}</button>}</div>
     <fieldset className="composer-wrap" disabled={starting}>
-      <Composer ref={composer} welcome filesTarget={chat ?? (workspace ? { workspace } : undefined)} onEnvironment={() => { setMenu(!menu); setServers(false); }} view={{ ...EMPTY, status: "ready", live: canStart, aux: {
+      {chat && <DraftFiles chat={chat} load={load} onError={onError}/>}
+      <Composer ref={composer} welcome onFilesChange={refresh} filesTarget={chat ?? (workspace ? { workspace } : undefined)} onEnvironment={() => { setMenu(!menu); setServers(false); }} view={{ ...EMPTY, status: "ready", live: canStart, aux: {
         // Images go with the first message; a server too old for them gets the text and a note (LiveSession.sendPrompt).
         tasks: [], images: true, memory: aux?.memory, subscription: selected?.authMode === "claude-login" ? aux?.subscription : undefined, commands: aux?.commands, localSkills: aux?.localSkills,
         model: { model: options.model || "默认模型", effort: options.effort, models: aux?.model?.models, canSwitch: true } } }}
-        mode={options.mode} onMode={mode => setChoice(c => ({ ...c, mode }))} onModel={m => setChoice(c => ({ ...c, ...m }))}
-        files={[]} onError={onError} onSend={(text, images) => onStart({ ...options, text, ...(images.length ? { images } : {}) }, chat)}
+        mode={options.mode} onMode={mode => select({mode})} onModel={select}
+        files={[]} onError={onError} onSend={async (text, images) => {
+          try { await onStart({ ...options, text, ...(images.length ? { images } : {}) }, chat); if (!isChat) choices.delete(scope); }
+          catch (error) { await refresh(); throw error; }
+        }}
         onDraftChange={draft.onText} onImagesChange={draft.onImages}
         environment={<div className="environment" ref={root} onKeyDown={e => { if (e.key === "Escape") setMenu(false); }}>
           {isChat ? <button className="environment-trigger" aria-expanded={menu} aria-label="对话范围"
@@ -320,6 +356,11 @@ function Welcome({ surface, chat, connections, selected, states, workspace, rece
           {menu && <div className="environment-menu" role="dialog" aria-label="选择环境">
             {isChat ? <>
               <p className="scope-info">独立目录 · 文件工具仅操作此对话的文件。Shell 命令可能访问其他目录。</p>
+              {chat?.offline && <button onClick={() => { setMenu(false); void api.importOffline(chat).then(value =>
+                composer.current?.restoreMessage(value.text,value.images)).catch(onError); }}>复制未连接时的草稿到这里</button>}
+              {chat?.others?.map(d => <button key={d.id} onClick={() => { setMenu(false); void load(d.id).catch(onError); }}>
+                打开草稿 · {new Date(d.updatedAt).toLocaleString()}</button>)}
+              {chat && <button onClick={() => void discard().catch(onError)}>放弃草稿并新建…</button>}
               {selected && <RetainedFiles owner={selected.id} onError={onError} />}
             </> : <>
             {folders.map(dir => <button key={dir} title={dir} onClick={() => { onFolder(dir); setMenu(false); }}><Icon name="folder" size={15} /><span>{folderName(dir)}</span>{dir === workspace && <Icon name="check" size={15} />}</button>)}
@@ -482,7 +523,8 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
               flushDraft();
               void api.cancelQueued(view.meta!.localId!, view.aux!.queueTicket!).then(result => {
                 if (!result) return;
-                if (result.text) composer.current?.restoreDraft(result.text);
+                if (result.images) composer.current?.restoreMessage(result.text, result.images);
+                else if (result.text) composer.current?.restoreDraft(result.text);
                 if (result.droppedImages) notice("请重新粘贴图片后再发送。");
               }).catch(onError);
             }}>取消</button>
@@ -666,13 +708,20 @@ const storage = () => typeof localStorage === "undefined" ? undefined : localSto
 /** The sidebar's right edge: drag to resize (kept on this computer), double-click for the default width. */
 function SidebarResizer({ root, width, onWidth }: { root: React.RefObject<HTMLDivElement | null>; width?: number; onWidth: (w: number | undefined) => void }) {
   const [dragging, setDragging] = useState(false);
-  const current = () => width ?? root.current?.querySelector<HTMLElement>(".sidebar")?.offsetWidth ?? 224;
+  const maximum = () => Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, (window.innerWidth || 1440) - 580));
+  const [limit, setLimit] = useState(maximum);
+  useEffect(() => {
+    const resize = () => setLimit(maximum());
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+  const current = () => Math.min(limit, width ?? 248);
   return <div className={`sidebar-resizer${dragging ? " dragging" : ""}`} role="separator" aria-orientation="vertical" aria-label="调整侧栏宽度"
-    data-testid="sidebar-resizer" tabIndex={0} aria-valuemin={SIDEBAR_MIN} aria-valuemax={SIDEBAR_MAX} aria-valuenow={width ?? 248}
+    data-testid="sidebar-resizer" tabIndex={0} aria-valuemin={SIDEBAR_MIN} aria-valuemax={limit} aria-valuenow={current()}
     onKeyDown={e => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       e.preventDefault();
-      const next = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, current() + (e.key === "ArrowRight" ? 12 : -12)));
+      const next = Math.min(limit, Math.max(SIDEBAR_MIN, current() + (e.key === "ArrowRight" ? 12 : -12)));
       onWidth(next); storage()?.setItem(SIDEBAR_WIDTH_KEY, String(next));
     }}
     onDoubleClick={() => { storage()?.removeItem(SIDEBAR_WIDTH_KEY); onWidth(undefined); }}
@@ -684,7 +733,7 @@ function SidebarResizer({ root, width, onWidth }: { root: React.RefObject<HTMLDi
       setDragging(true);
       document.body.classList.add("resizing-sidebar");
       let next = from;
-      const move = (m: PointerEvent) => { next = Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, from + m.clientX - start))); onWidth(next); };
+      const move = (m: PointerEvent) => { next = Math.round(Math.min(limit, Math.max(SIDEBAR_MIN, from + m.clientX - start))); onWidth(next); };
       const up = () => {
         handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", up); handle.removeEventListener("pointercancel", up);
         setDragging(false);

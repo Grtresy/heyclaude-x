@@ -1,6 +1,6 @@
 import { windows } from "./host-ui";
 import { Icon } from "./Icon";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AwayAction, Mode, Schedule, ScheduledTask, SchedulerPrefs, TaskDraft } from "../../shared/types";
 import { formatLocalTime } from "../../shared/time";
 
@@ -54,6 +54,7 @@ function fromTask(t?: ScheduledTask, lastWorkspace?: string): Form {
 export function TasksDialog({ onClose, onOpenSession, lastWorkspace }: { onClose: () => void; onOpenSession: (id: string) => void; lastWorkspace?: string }) {
   const [tasks, setTasks] = useState<ScheduledTask[]>([]);
   const [prefs, setPrefs] = useState<SchedulerPrefs>({ keepAwake: false });
+  const dialog = useRef<HTMLDivElement>(null);
   const [form, setForm] = useState<Form | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -62,11 +63,21 @@ export function TasksDialog({ onClose, onOpenSession, lastWorkspace }: { onClose
     return api.onEvent((e) => { if (e.type === "tasks") { setTasks(e.tasks); setPrefs(e.prefs); } });
   }, []);
 
+  useEffect(() => {
+    const focus = requestAnimationFrame(() => { if (!form && !dialog.current?.contains(document.activeElement)) dialog.current?.focus(); });
+    const key = (e:KeyboardEvent) => {
+      if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && !e.defaultPrevented) {
+        e.preventDefault(); form ? setForm(null) : onClose();
+      }
+    };
+    document.addEventListener("keydown",key);
+    return () => { cancelAnimationFrame(focus); document.removeEventListener("keydown",key); };
+  },[form,onClose]);
   const act = (p: Promise<unknown>) => p.then(() => setErr(null)).catch((e) => setErr(clean(e)));
 
   return (
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="dialog tasks-dialog" onKeyDown={(e) => { if (e.key === "Escape") form ? setForm(null) : onClose(); }}>
+      <div className="dialog tasks-dialog" role="dialog" aria-modal="true" aria-label="定时任务" tabIndex={-1} ref={dialog}>
         {form ? (
           <TaskForm form={form} setForm={setForm} onCancel={() => { setForm(null); setErr(null); }}
             onSave={async (draft) => { await api.saveTask(draft); setForm(null); setErr(null); }} />

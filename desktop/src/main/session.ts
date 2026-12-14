@@ -47,6 +47,11 @@ import { isLoopbackHost } from "./preview/net-policy";
 import { fitResult } from "../../../src/client/result-budget";
 import type { ProcessRegistry } from "../../../src/client/process-registry";
 
+interface FirstDispatch {
+  waiting(): void;
+  commit(): void;
+  cancelled(closing: boolean): Uint8Array[] | undefined;
+}
 export interface SessionConfig {
   scope?: import("../shared/types").ConversationScope;
   promptSuggestions?: () => boolean;
@@ -308,7 +313,7 @@ export class LiveSession {
   status: ConnStatus = "connecting";
   queueAhead?: number;
   releasingForQueue?: Promise<void>;
-  private waiting?: { item?: UserItem; original?: UserItem; cancel?: () => void; ticket: string };
+  private waiting?: { item?: UserItem; original?: UserItem; cancel?: (closing: boolean) => Uint8Array[] | void; ticket: string };
   private ws!: SessionSocket;
   private connected = false;
   private detachedStatus: "ready" | "busy" = "ready";
@@ -848,13 +853,13 @@ export class LiveSession {
   // ---- user actions ----
 
   /** images (issue #21): checked blocks built from bytes the user pasted or dropped. */
-  sendUser(text: string, images: UserImageBlock[] = [], nextStepId?: string) {
+  sendUser(text: string, images: UserImageBlock[] = [], nextStepId?: string, dispatch?: FirstDispatch) {
     if (nextStepId !== undefined) {
       const card = this.items.findLast(i => i.kind === "next_step" || i.kind === "user");
       if (nextStepId !== this.activeNextStep || card?.kind !== "next_step" || card.id !== nextStepId ||
           !card.actions?.some(action => action.label === text)) throw new Error("这张下一步卡片已失效");
     }
-    this.sendPrompt(text, { images });
+    this.sendPrompt(text, { images, dispatch });
   }
 
   rename(title: string) {
@@ -931,7 +936,7 @@ export class LiveSession {
    * While Claude works, a server that queues messages (issue #17) takes this one into the same input stream; Claude
    * Code reads it when it is ready. Background events still wait for an idle agent.
    */
-  private sendPrompt(text: string, options: { continued?: boolean; images?: UserImageBlock[] } = {}) {
+  private sendPrompt(text: string, options: { continued?: boolean; images?: UserImageBlock[]; dispatch?: FirstDispatch } = {}) {
     const append = this.canAppend;
     if (this.status !== "ready" && !append) throw new Error(this.status === "busy" ? "上一轮还没结束" : "还没连上服务器");
     this.keepWarmState?.active();
@@ -953,6 +958,7 @@ export class LiveSession {
       this.push(item);
     };
     this.admit(append, () => {
+      options.dispatch?.commit();
       if (append) this.replyInChat();
       const sendImages = images.length > 0 && this.serverCaps.userImages === true;
       const unsent = images.length > 0 && !sendImages;
@@ -978,14 +984,15 @@ export class LiveSession {
       if (this.serverMessageIds) this.sentMessages.set(id, message);
       if (this.transmit(message) && !append) this.setStatus("busy");
       this.save(true);
-    }, { item, display, cancel: () => {
+    }, { item, display: () => { options.dispatch?.waiting(); display(); }, cancel: closing => {
       if (firstTitle && this.meta.title === firstTitle && !this.meta.titleByUser) this.meta.title = "新会话";
+      return options.dispatch?.cancelled(closing);
     } });
   }
 
   /** 所有本机发起的新一轮在这里准入；追加沿用本轮。等候期间只保留本机回调。 */
   private admit(append: boolean, start: () => void, pending: {
-    item?: UserItem; original?: UserItem; display?: () => void; cancel?: () => void;
+    item?: UserItem; original?: UserItem; display?: () => void; cancel?: (closing: boolean) => Uint8Array[] | void;
   } = {}) {
     const queue = this.services.runQueue;
     if (!queue) { start(); return; }
@@ -999,7 +1006,8 @@ export class LiveSession {
       }
     }, () => {
       this.waiting = { item: pending.item, original: pending.original, cancel: pending.cancel, ticket: randomUUID() };
-      pending.display?.();
+      try { pending.display?.(); }
+      catch (error) { this.waiting = undefined; queue.remove(this); throw error; }
     });
   }
 
@@ -1019,7 +1027,7 @@ export class LiveSession {
     const entry = this.waiting;
     if (!entry || ticket !== entry.ticket || !this.services.runQueue?.remove(this)) return;
     this.waiting = undefined;
-    entry.cancel?.();
+    const restored = entry.cancel?.(closing);
     const item = entry.item;
     if (item) {
       if (closing && entry.original) this.push(entry.original);
@@ -1032,7 +1040,7 @@ export class LiveSession {
     this.save(false, !!item);
     this.services.runQueue.drain();
     if (!closing) this.flush(); // 等待用户消息时也可能来了后台事件。
-    return { text: item?.text ?? "", droppedImages: !!item?.images?.length };
+    return { text: item?.text ?? "", droppedImages: !restored && !!item?.images?.length, ...(restored && { images:restored }) };
   }
 
   private finishTurn() {
