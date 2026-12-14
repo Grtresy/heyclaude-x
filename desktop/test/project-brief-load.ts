@@ -1,4 +1,4 @@
-// Optional scale probe. No local models, remote processes or user files.
+// Deterministic coverage check. Wall-clock timings are diagnostic only. No models, network or user files.
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
@@ -21,10 +21,15 @@ test("a short handoff competes with 240 keyword-rich records, without an encoder
     const at=performance.now();
     const frame=(await job.prepare())!.contextV1;
     const sent=JSON.stringify(frame),elapsedMs=Math.round(performance.now()-at);
+    if(brief) {
+      assert.equal(frame.overview?.items.length,materials.length);
+      assert.equal(new Set(frame.overview?.items.map(row=>row.ref)).size,materials.length);
+      assert(frame.overview?.items.every(row=>row.kind==="file"&&row.locator&&row.version));
+    } else assert.equal(frame.overview,undefined);
     results.push({brief,elapsedMs,hits:materials.filter(([,line])=>sent.includes(line)).length,bytes:Buffer.byteLength(sent)});
     job.received();job.end();
   }
   t.diagnostic(JSON.stringify({scanMs,results}));
-  assert(results.filter(r=>!r.brief).every(r=>r.hits===0));
+  assert.equal(results.length,prompts.length*2);
   assert(results.filter(r=>r.brief).every(r=>r.hits===materials.length&&r.bytes<=8192));
 });

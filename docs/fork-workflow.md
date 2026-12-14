@@ -95,6 +95,8 @@ sh scripts/fork-regression.sh
 
 验收通过后在临时分支提交合并，消息中记录上游 SHA。向本 Fork 的 `custom` 提 PR 时选择 **Create a merge commit**。若采用本地合入，先刷新 `custom` 再对已验证的同步分支执行 `git merge --ff-only 分支名`，随后 `git push origin custom`。如主线已前进，在临时分支合入最新主线后重新验收。推送后执行 `git fetch origin` 和 `git merge-base --is-ancestor 上游目标SHA origin/custom` 核对历史。
 
+[Fork 回归](../scripts/fork-regression.sh)包含项目 Chat 新会话的[合成交接对照](v1/project-brief.md)。复测不需要模型文件或服务器。同步上游涉及会话、工具、连接或索引时，同时核对[试用版](v1/trial.md)的授权、原文跳转和撤权路径。模拟回答、自动送达和真实模型效果分别记录。
+
 本 Fork 的[源码检查](../.github/workflows/test.yml)对 `custom`、同步分支的推送及 PR 执行回归。[Windows 检查](../.github/workflows/test-windows.yml)按变更路径触发。完整离线套件仍需在 Linux 执行或手动调度。每次合并以实际检查结果为准。
 
 ## 回退与发布

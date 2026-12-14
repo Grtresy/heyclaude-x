@@ -1,0 +1,176 @@
+{
+  "build": "47dbe9e32299c61424b784928af3f7e1b3765558",
+  "environment": {
+    "platform": "darwin-arm64",
+    "node": "v24.24.0",
+    "electron": "45.3.2"
+  },
+  "syntheticOnly": true,
+  "embedding": false,
+  "optionalReranking": false,
+  "realModelEvaluated": false,
+  "handoff": {
+    "source": "desktop/test/project-brief-load.ts",
+    "indexedFiles": 241,
+    "structuredFiles": 1,
+    "facts": 9,
+    "promptOrder": "desktop/test/fixtures/project-brief.ts#prompts",
+    "hitDefinition": "Exact fixture values found in contextV1 before any tool call",
+    "elapsedScope": "Local prepare after scan, no IPC or inference",
+    "scanMs": 1961,
+    "results": [
+      {
+        "brief": false,
+        "elapsedMs": 4,
+        "hits": 0,
+        "bytes": 34
+      },
+      {
+        "brief": false,
+        "elapsedMs": 2,
+        "hits": 0,
+        "bytes": 34
+      },
+      {
+        "brief": false,
+        "elapsedMs": 2,
+        "hits": 0,
+        "bytes": 34
+      },
+      {
+        "brief": true,
+        "elapsedMs": 10,
+        "hits": 9,
+        "bytes": 1684
+      },
+      {
+        "brief": true,
+        "elapsedMs": 7,
+        "hits": 9,
+        "bytes": 1684
+      },
+      {
+        "brief": true,
+        "elapsedMs": 7,
+        "hits": 9,
+        "bytes": 1684
+      }
+    ],
+    "testSha256": "c7dcbdb620e8a1d7df4ad9b64abfa1d793d352cd16321e3589af89954e067849"
+  },
+  "desktop": {
+    "source": "desktop/test/project-brief.e2e.ts",
+    "backend": "SDK with a scripted loopback response",
+    "first": {
+      "overviewBytes": 1774,
+      "quotedFacts": 9,
+      "confirmedRecords": 1,
+      "toolCalls": 0,
+      "references": 10
+    },
+    "afterRestart": {
+      "renewedGrant": true,
+      "overviewCalls": 1,
+      "references": 10,
+      "onlyCorrectedRecord": true
+    },
+    "optOutChecked": true,
+    "phaseConflictChecked": true,
+    "testSha256": "0b98a7aebbc9956e3d10f94684291636db65f62a5f8c25b7321212362fe8b129"
+  },
+  "compatibility": {
+    "source": "desktop/test/project-compat.e2e.ts",
+    "baseline": "1f1b825",
+    "combinationsPassed": 4
+  },
+  "trial": {
+    "source": "desktop/test/trial.smoke.ts",
+    "bundleId": "local.heyclaude.trial",
+    "signature": "ad-hoc",
+    "release": 0,
+    "updateSource": false,
+    "asarSha256": "669791b0d62812e89cbcd872aadbe59d562da47762f6adb23d148c8094322907",
+    "exampleSha256": "96c2e44ec5e118a49b38c3ac2f502be3b348c25894847c17632e93de0b8bb7fe",
+    "wordAndMarkdownEntriesAfterRestart": 10
+  },
+  "mixedDocuments": {
+    "cpu": "Apple M5",
+    "memoryGiB": 32,
+    "coldMs": 596,
+    "indexMs": 12016,
+    "mix": {
+      "md": {
+        "files": 80,
+        "bytes": 59759,
+        "ready": 80
+      },
+      "txt": {
+        "files": 80,
+        "bytes": 39306,
+        "ready": 80
+      },
+      "docx": {
+        "files": 80,
+        "bytes": 168250,
+        "ready": 80
+      },
+      "pdf": {
+        "files": 80,
+        "bytes": 53900,
+        "ready": 80
+      }
+    },
+    "processBaselineMiB": 503,
+    "processPeakMiB": 711,
+    "databaseBytes": 5234408,
+    "typingMs": {
+      "n": 133,
+      "p50": 6,
+      "p95": 7,
+      "max": 13
+    },
+    "previewMs": {
+      "n": 34,
+      "p50": 26,
+      "p95": 27,
+      "max": 31
+    },
+    "source": "desktop/test/project-load.e2e.ts",
+    "revision": "4db1fdcaf383b6e0162fa2f9d6f194538603a13b"
+  },
+  "checks": {
+    "root": {
+      "tests": 428,
+      "pass": 427,
+      "fail": 0,
+      "skipped": 1
+    },
+    "desktop": {
+      "tests": 1090,
+      "pass": 1089,
+      "fail": 0,
+      "skipped": 1
+    },
+    "forkServer": {
+      "tests": 39,
+      "pass": 39,
+      "fail": 0,
+      "skipped": 0
+    },
+    "forkDesktop": {
+      "tests": 337,
+      "pass": 336,
+      "fail": 0,
+      "skipped": 1
+    },
+    "uiAssertions": {
+      "pass": 230,
+      "fail": 0
+    },
+    "skips": [
+      "Windows executor on macOS",
+      "Real E5 weights intentionally absent"
+    ],
+    "overlappingSuites": true
+  }
+}
