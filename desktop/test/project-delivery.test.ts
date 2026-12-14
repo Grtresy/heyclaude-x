@@ -262,7 +262,7 @@ test("when a visible old decision has no readable successor a file hit cannot im
 });
 
 test("approved corrections survive a full history budget and every delivery surface marks the gap",async t=>{
-  const {index,book,bank,meta,scope,memory}=lab(t);
+  const {index,book,bank,meta,scope,memory,file}=lab(t);
   await index.scan();
   book.saveSettings(book.revision,{enabled:true,history:true,preferences:{},background:false,extract:false});
   const id=randomUUID(),key=randomUUID(),project=scope.id;
@@ -277,7 +277,7 @@ test("approved corrections survive a full history budget and every delivery surf
   const text="第三站晚上住宿";
   const job=memory.begin({id:randomUUID(),meta,read:true,text,valid:()=>true})!;
   const ctx=(await job.prepare())!.contextV1;
-  assert.deepEqual(ctx.items.map(i=>i.excerpt),["第三站晚上住宿暂选甲饭店。",corrected]);
+  assert.deepEqual(ctx.items.map(i=>i.excerpt),[corrected,"第三站晚上住宿暂选甲饭店。"]);
   assert.equal(ctx.coverage,"partial");
   assert(!ctx.changed);
   job.received();
@@ -288,6 +288,16 @@ test("approved corrections survive a full history budget and every delivery surf
   job.reported(reply,args);
   assert.equal(job.receipt("received").coverage,"partial");
   job.end();
+  for(let n=0;n<3;n++)await book.update({project,request:randomUUID(),revision:book.revision,
+    action:{op:"add",data:{status:"proposal",statement:text+"提案"+n}}});
+  file("一.txt",text+"第一份");file("二.txt",text+"第二份");await index.scan();
+  const crowded=memory.begin({id:randomUUID(),meta,read:true,text,valid:()=>true})!;
+  const full=(await crowded.prepare())!.contextV1;
+  assert.equal(full.coverage,"partial");
+  assert.equal(full.items.filter(i=>i.kind==="file").length,2);
+  assert.equal(full.items.filter(i=>i.kind==="decision").length,3);
+  assert.deepEqual(full.items.filter(i=>i.kind==="user").map(i=>i.excerpt),[corrected]);
+  crowded.end();
 });
 
 test("same-turn search rechecks prior versions, including documents first encountered by a tool",async t=>{
@@ -327,4 +337,42 @@ test("same-turn search rechecks prior versions, including documents first encoun
       job.end();
     }
   }
+});
+
+test("a generic reason question cannot pull unrelated private history, even through an unconfirmed decision",async t=>{
+  const {bank,index,meta,scope,memory,book}=lab(t);
+  await index.scan();
+  book.saveSettings(book.revision,{enabled:true,history:true,preferences:{},background:false,extract:false});
+  const reason="当时改回乙城是因为次日有早会。";
+  mkdirSync(bank.dir,{recursive:true});
+  for(const project of [undefined,scope.id]){
+    const id=randomUUID(),key=randomUUID();
+    writeFileSync(path.join(bank.dir,id+".json"),JSON.stringify({meta:{...meta,id,projectId:project,conversationKey:key},
+      items:[reason,"The reason was a personal appointment."].flatMap((text,i)=>[
+        {id:randomUUID(),kind:"user",at:i*2+1,memorySource:true,delivery:"delivered",text},
+        {id:randomUUID(),kind:"turn",subtype:"success",at:i*2+2}])}));
+    await bank.include({owner:"A",identity:meta.memoryIdentity!,project},id,key,async()=>true);
+  }
+  const ask=async(text:string,projectId?:string)=>{
+    const job=memory.begin({id:randomUUID(),meta:{...meta,projectId},read:true,text,valid:()=>true})!;
+    const result=(await job.prepare())?.contextV1.items.filter(r=>r.kind==="user").map(r=>r.excerpt)??[];
+    job.end();
+    return result;
+  };
+  for(const project of [undefined,scope.id]){
+    for(const q of ["为什么天空是蓝色的？","当时为什么没有下雨？","Why was the sky blue?","What was the reason for the delay?"])
+      assert.deepEqual(await ask(q,project),[]);
+    assert.deepEqual(await ask("为什么改回乙城",project),[reason]);
+    assert.deepEqual(await ask("Why the appointment?",project),["The reason was a personal appointment."]);
+  }
+  const why="当时为什么没留在丙城过夜？";
+  const add=async(status:"confirmed"|"proposal",text:string)=>book.update({request:randomUUID(),project:scope.id,
+    action:{op:"add",data:{topic:"第三站",status,statement:text}},revision:book.revision});
+  await add("proposal",statement);
+  assert.deepEqual(await ask(why,scope.id),[]);
+  await add("confirmed",statement);
+  assert.deepEqual(await ask(why,scope.id),[reason]);
+  assert.deepEqual(await ask(why),[]);
+  await add("confirmed","第三站为丙城，丙城过夜。");
+  assert.deepEqual(await ask(why,scope.id),[]);
 });

@@ -109,13 +109,14 @@ export class MemoryTransport {
     this.calls.get(id)?.abort();
     return true;
   }
-  async read(m:Read,send:(reply:Reply)=>boolean) {
+  async read(m:Read,send:(reply:Reply)=>boolean,started?:()=>void) {
     const active=this.active;
     const respond=(result:ToolResult)=>send({type:"tool_result",id:m.id,...result});
     if(!active||active.job.id!==m.messageId||!active.job.grant||m.projectReadGrant!==active.job.grant||
       !this.enabled||active.item.delivery!=="delivered"||this.seen.size>=24) {respond(denied);return;}
     if(this.seen.has(m.id))return;
     this.seen.add(m.id);
+    started?.();
     const stop=new AbortController();
     this.calls.set(m.id,stop);
     let settled=false;

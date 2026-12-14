@@ -127,12 +127,14 @@ export class EvidenceJob {
       } catch {this.verify();this.replace=true;this.extras.changed=true;}
       this.verify();
     }
-    const [decisions,history]=await Promise.all([
+    const scope={owner:meta.connectionId!,identity:meta.memoryIdentity!,project:meta.projectId,exclude:meta.conversationKey};
+    const [decisions,selected]=await Promise.all([
       auth?book.select(auth,text):undefined,
-      this.history?.select({owner:meta.connectionId!,identity:meta.memoryIdentity!,project:meta.projectId,
-        exclude:meta.conversationKey},text,this.stop.signal),
+      this.history?.selected(scope,this.stop.signal),
     ]);
     this.verify();
+    const confirmed=decisions?.records.filter(r=>r.item.status==="confirmed"&&!r.item.conflict).map(r=>r.item.excerpt);
+    const history=selected?this.history?.rank(scope,text,selected,confirmed):undefined;
     this.verifyHistory=history?.verify;
     this.verify();
     if(history?.changed||decisions?.changed) {

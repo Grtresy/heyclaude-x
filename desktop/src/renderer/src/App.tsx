@@ -701,7 +701,7 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
             return <div key={block.key} className={"turn-block"+(block.settled?" settled":"")} data-testid="turn-block">
               {block.entries.map(entry=>{
                 const row=renderEntry(entry);
-                if(!receipt||!evidenceOpen||!view.meta?.connectionId||entry.kind!=="item"||entry.item.kind!=="assistant"||entry.item.id!==replyEnd)return row;
+                if(!receipt||!evidenceOpen||!view.meta?.connectionId||entry.kind!=="item"||entry.item.kind!=="assistant"||entry.item.intermediate||entry.item.id!==replyEnd)return row;
                 return <AnswerEvidence key={entry.item.id} receipt={receipt} owner={view.meta.connectionId} project={view.meta.projectId}
                   answer={entry.item.text} open={evidenceOpen}>{row}</AnswerEvidence>;
               })}
@@ -894,7 +894,7 @@ const Item = memo(function Item({ item, lossLabel, lossTitle, tools, live, files
           item.memoryReceipt.phase==="preparing"?"正在本机核对资料…":item.memoryReceipt.phase==="limited"?item.memoryReceipt.reason
           :item.memoryReceipt.phase==="unconfirmed"?"资料送达状态未知，重发前请核对。":"已提交资料，等待回执…"}</div>}
       <DeliveryNote item={item} live={live} onError={onError} /></>;
-    case "assistant": return <Message text={item.text} files={files} workspace={workspace} onOpenFile={onFile} onFileMenu={onFileMenu} onError={onError} at={item.at} tools={replyEnd} streaming={!!last} />;
+    case "assistant": return <Message text={item.text} files={files} workspace={workspace} onOpenFile={onFile} onFileMenu={onFileMenu} onError={onError} at={item.at} tools={replyEnd&&!item.intermediate} streaming={!!last} />;
     case "tool": return <ToolCard item={item} tools={tools} live={live} presentation="history" onError={onError} />;
     case "turn": return <div className={`turn-end ${item.subtype === "success" ? "" : "warn"}`}>
       {item.subtype !== "success" && `本轮结束：${({ error_during_execution: "执行出错", error_max_turns: "达到轮数限制", interrupted: "已中断" } as Record<string, string>)[item.subtype] ?? item.subtype} · `}

@@ -10,6 +10,7 @@ import {turnLab} from "./fixtures/turn-lab";
 import {LiveSession,type SessionSocket,type SessionConfig} from "../src/main/session";
 import {RunQueue,occupiesRunSlot} from "../src/main/run-queue";
 import {ConversationEvidence} from "../src/main/custom/memory/delivery";
+import {historyRows} from "../src/main/custom/memory/history";
 import {Knowledge} from "../src/main/custom/memory/knowledge";
 import type {ServerCapabilities} from "../../src/protocol";
 import type {SavedSession} from "../src/shared/types";
@@ -873,4 +874,25 @@ test("a failed cleanup cannot leave an explicitly withdrawn message eligible for
   await a.s.close();
   assert.deepEqual(cleanups,["a","b","last"]);
   assert.equal(prompts(a.socket).length,1);
+});
+
+test("only new text after a verified project read can be a final answer",async t=>{
+  const {make}=await setup(t);
+  for(const final of [true,false]){
+    const a=make();
+    a.send();await settle(()=>!!last(a.socket));
+    const m=last(a.socket);
+    a.received();
+    for(const id of ["check","check-again"]) {
+      a.socket.receive({type:"text_delta",text:"暂时猜测"+id});
+      a.socket.receive({type:"tool_call",id,messageId:m.id!,projectReadGrant:m.projectReadGrant!,name:"project_search",input:{query:q}});
+      await settle(()=>a.socket.sent.some(r=>r.type==="tool_result"&&r.id===id));
+    }
+    if(final)a.socket.receive({type:"text_delta",text:line});
+    a.done();
+    await settle(()=>a.s.items.some(i=>i.kind==="turn"));
+    assert.deepEqual(historyRows(a.s.items).map(i=>i.text),final?[q,line]:[q]);
+    assert.equal(a.s.items.filter(i=>i.kind==="assistant"&&i.intermediate).length,2);
+    assert(!a.s.items.some(i=>i.kind==="tool"));
+  }
 });

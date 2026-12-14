@@ -2299,6 +2299,15 @@ export class LiveSession {
               try{send(socket,reply);return true;}catch{this.dropConnection();}
             }
             return false;
+          },()=>{
+            // The project read has no transcript row, but still ends the preceding answer segment.
+            this.assistantId=null;
+            this.thinkingId=null;
+            const prior=this.items.findLast(i=>i.kind==="assistant"||i.kind==="user"||i.kind==="tool"||i.kind==="turn");
+            if(prior?.kind==="assistant"&&!prior.intermediate) {
+              prior.intermediate=true;
+              this.push(prior);
+            }
           });
           break;
         }

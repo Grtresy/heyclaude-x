@@ -9,6 +9,25 @@ import {plain,relevance} from "./knowledge";
 import {sha,stamp} from "./paths";
 import type {Supplement} from "./turn";
 
+// A shared reason word is never enough to disclose an unrelated conversation.
+const reason=/为什么|为何|理由|因为|原因|缘由|导致|\b(?:why|reasons?|because)\b/i;
+const generic=/为什么|怎么|何以|当时|那时|什么|之前|为何|理由|因为|原因|缘由|导致|请问|是否|我们|可以|告诉|没有|这个|一下|现在|情况|由于|\b(?:why|reasons?|because|what|which|about|was|were|the|for|that|this|are|did|does|had|how|from|then|you|can|our|there|have|has|they|and|with|not)\b/g;
+function subjects(text:string) {
+  const cleaned=normalize(text).replace(generic," ");
+  return new Set([...bigrams(cleaned),...cleaned.match(/[a-z0-9_-]{3,}/g)??[]]);
+}
+function reasonGate(query:string,confirmed:readonly string[]) {
+  if(!reason.test(normalize(query))||exactKeys(query).length)return ()=>true;
+  const terms=subjects(query);
+  const overlaps=(other:Set<string>)=>[...other].some(t=>terms.has(t));
+  // A verified decision can tie two different locations together within the same project.
+  const links=confirmed.map(subjects).filter(overlaps);
+  return (text:string)=>{
+    const words=subjects(text);
+    return overlaps(words)||reason.test(text)&&links.some(link=>[...link].some(t=>words.has(t)));
+  };
+}
+
 function excerpt(text:string,question:string) {
   if(Buffer.byteLength(text)<=1720)return {excerpt:text};
   const chars=Array.from(text),width=410;
@@ -74,7 +93,7 @@ export function historyRows(items:ChatItem[]) {
       answer=undefined;
     } else if(i.kind==="event" || i.kind==="error")mixed=true;
     else if(i.kind==="tool")answer=undefined;
-    else if(i.kind==="assistant")answer=i;
+    else if(i.kind==="assistant")answer=i.intermediate?undefined:i;
     else if(i.kind==="turn") {
       if(user&&!mixed&&i.subtype==="success") {
         if(add(user) && answer && !i.sideQuestions)add(answer);
@@ -248,11 +267,15 @@ export class PrivateHistory {
     return {out,partial,revision};
   }
   async select(s:HistoryScope,question:string,signal?:AbortSignal) {
-    const {out,partial,revision}=await this.selected(s,signal);
+    return this.rank(s,question,await this.selected(s,signal));
+  }
+  rank(s:HistoryScope,question:string,{out,partial,revision}:Awaited<ReturnType<PrivateHistory["selected"]>>,confirmed:readonly string[]=[]) {
+    const permitted=reasonGate(question,s.project?confirmed:[]);
     const ranked=out.map(x=>({...x,score:relevance(question,x.row.text)}))
-      .filter(x=>x.score>0)
+      .filter(x=>x.score>0&&permitted(x.row.text))
       .sort((a,b)=>Number(a.row.role!=="user")-Number(b.row.role!=="user") || b.score-a.score || b.row.at-a.row.at);
     const best=ranked.slice(0,1),first=best[0];
+    let corrected=false;
     if(first&&ranked.length>1) {
       const others=ranked.slice(1).filter(r=>r.row.role!==first.row.role||r.row.text!==first.row.text);
       // Surface both accounts. The model must not infer adoption from recency.
@@ -266,12 +289,17 @@ export class PrivateHistory {
         return /更正|修正|纠正|改为|改住|取消|撤回|不再|作废|改成|改订|\b(?:correction|instead|cancelled|canceled|replaced|updated)\b/.test(text)&&
           shared.some(term=>keys.length?exactKeys(text).includes(term):text.includes(term));
       }).sort((a,b)=>b.row.at-a.row.at)[0];
-      if(newer||others[0])best.push(newer||others[0]);
+      if(newer){best.unshift(newer);corrected=true;}
+      else if(others[0])best.push(others[0]);
     }
     const records:Supplement[]=[];
     for(const {row,link} of best) {
       const portion=excerpt(row.text,question);
-      if(portion)records.push({
+      if(!portion||!permitted(portion.excerpt)) {
+        if(corrected)break;
+        continue;
+      }
+      records.push({
         item:{kind:row.role,...portion,asOf:localDay(row.at)},
         local:{kind:row.role,history:link,observedAt:row.at,digest:row.digest,limited:portion.limited},
       });

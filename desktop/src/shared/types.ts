@@ -261,7 +261,7 @@ type Stamped = { at?: number };
 export type ChatItem =
   | UserItem
   | ({ kind: "next_step"; id: string } & import("../../../src/protocol").NextStep & Stamped)
-  | ({ kind: "assistant"; id: string; text: string } & Stamped)
+  | ({ kind: "assistant"; id: string; text: string; intermediate?: true } & Stamped)
   | ToolItem
   // costUnknown (issue #63): Claude Code reported a cost, but this turn's share of it is unknown (the first turn after
   // the conversation was continued from its record or forked).
