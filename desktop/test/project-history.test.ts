@@ -1,37 +1,12 @@
-import {test,type TestContext} from "node:test";
+import {test} from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
-import {mkdirSync,readFileSync,writeFileSync,unlinkSync} from "node:fs";
+import {readFileSync,writeFileSync,unlinkSync} from "node:fs";
 import path from "node:path";
-import type {ChatItem,SavedSession} from "../src/shared/types";
-import {projectLab} from "./fixtures/project-lab";
+import {historyLab as lab,makeTurn,question} from "./fixtures/history-lab";
 import {sha} from "../src/main/custom/memory/paths";
-import {PrivateHistory,historyRows,eligible} from "../src/main/custom/memory/history";
+import {historyRows,eligible} from "../src/main/custom/memory/history";
 
-const question="当时改回乙城是因为次日有早会。";
-const makeTurn=(text:string,at:number):ChatItem[]=>[
-  {id:randomUUID(),kind:"user",text,at,memorySource:true,delivery:"delivered"},
-  {id:randomUUID(),kind:"assistant",text:"过程草稿",at},
-  {id:randomUUID(),kind:"tool",name:"read_file",input:{path:"不可引用"},status:"done",result:"私有输出",at},
-  {id:randomUUID(),kind:"assistant",text:"助手最终回复",at},
-  {id:randomUUID(),kind:"turn",subtype:"success",at},
-];
-function lab(t:TestContext) {
-  const {scope,userData}=projectLab(t);
-  const at=Date.now(),id=randomUUID(),key=randomUUID(),owner="A",s={owner,identity:sha("S1"),project:scope.id};
-  const data:SavedSession={meta:{id,title:"例会",workspace:"目录",model:"test",createdAt:at,updatedAt:at,
-    connectionId:owner,conversationKey:key,surface:"chat",projectId:scope.id,memoryIdentity:s.identity},
-    items:makeTurn(question,at),resume:{secret:"not-to-appear",sessionId:id,serverUrl:"local"}};
-  const dir=path.join(userData,"sessions");
-  mkdirSync(dir);
-  const file=path.join(dir,id+".json");
-  const save=()=>writeFileSync(file,JSON.stringify(data));
-  save();
-  const open=()=>new PrivateHistory(owner,userData);
-  const bank=open();
-  const include=()=>bank.include(s,id,key,async(n,m)=>!!n&&!!m);
-  return {id,key,owner,s,file,open,bank,data,userData,save,include};
-}
 
 test("completed desktop user message plus last answer only, excludes phone, tasks, mixed turns and credentials",t=>{
   const {data,s}=lab(t);

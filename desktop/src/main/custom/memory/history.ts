@@ -137,7 +137,9 @@ export class PrivateHistory {
       };
       if(!current() || !eligible(saved.meta,s) || saved.meta.id!==id || saved.meta.conversationKey!==key ||
         saved.connectionId && saved.connectionId!==s.owner)throw unavailable();
-      return {rows:historyRows(saved.items),current,meta:saved.meta};
+      const rows=historyRows(saved.items);
+      const complete=rows.filter(r=>r.role==="user").length===saved.items.filter(i=>i.kind==="user").length;
+      return {rows,current,complete,meta:saved.meta};
     } catch {throw unavailable();}
   }
   list(scope:HistoryScope,meta:SessionMeta[]):HistoryEntry[] {
@@ -200,6 +202,32 @@ export class PrivateHistory {
     if(!row || !current() || this.readRevision(s.project)!==revision)throw unavailable();
     return {role:row.role,text:row.text,at:row.at};
   }
+  /** A partial conversation might omit a withdrawal. Never mine one for suggested facts. */
+  async approvedUsers(s:HistoryScope,signal:AbortSignal,busy:(key:string)=>boolean) {
+    if(!s.project||s.owner!==this.owner)throw unavailable();
+    const revision=this.readRevision(s.project);
+    const conversations:{key:string;rows:Row[];current:()=>boolean}[]=[];
+    let skipped=0;
+    for(const a of this.ledger.current.included.filter(a=>usable(a,s))){
+      signal.throwIfAborted();
+      if(busy(a.key)){skipped++;continue;}
+      try{
+        const {rows,complete,current}=await this.read(s,a.session,a.key);
+        if(!complete||rows.length!==a.points.length||rows.some((row,i)=>{
+          const p=a.points[i];
+          return p.message!==row.message||p.role!==row.role||p.digest!==row.digest||p.at!==row.at;
+        })){skipped++;continue;}
+        conversations.push({key:a.key,rows:rows.filter(r=>r.role==="user"),current});
+      }catch{skipped++;}
+    }
+    signal.throwIfAborted();
+    const checks=conversations.map(({key,current})=>({key,current}));
+    const current=()=>!signal.aborted&&revision===this.readRevision(s.project)&&
+      checks.every(c=>!busy(c.key)&&c.current());
+    if(!current())throw unavailable();
+    return {conversations,skipped,current};
+  }
+
   async selected(s:HistoryScope,signal?:AbortSignal) {
     if(s.owner!==this.owner)throw unavailable();
     const revision=this.readRevision(s.project),{included}=this.ledger.current;

@@ -120,6 +120,24 @@ export class Knowledge {
   suppressed(project:string,digest:string) {
     return this.ledger.current.suppressed.some(r=>r.project===project&&r.digest===digest);
   }
+  reviewed(project:string,tag:string,text:string) {
+    return this.suppressed(project,tag)||this.suppressed(project,sha(normalize(text)))||
+      this.ledger.current.data.some(d=>d.project===project&&topicKey(d.entry.statement)===topicKey(text));
+  }
+  /** Only called synchronously after the originating conversation was rechecked. No authority to confirm or replace. */
+  review(project:string,tag:string,edit?:{statement:string;topic?:string}) {
+    this.db.catalog.get(project);
+    const {enabled,history,extract}=this.settings(project);
+    if(!enabled||!history||!extract||!digestValid(tag)||this.suppressed(project,tag))throw changed();
+    if(edit&&(!plain(edit.statement,500)||edit.topic!==undefined&&!plain(edit.topic,64)||
+       this.reviewed(project,tag,edit.statement)))throw invalid();
+    this.ledger.change(d=>{
+      if(edit)d.data.push({project,entry:{id:randomUUID(),kind:"decision",status:"proposal",
+        statement:edit.statement.trim(),topic:edit.topic?.trim()||undefined,enabled:true,recordedAt:Date.now()}});
+      d.suppressed.push({project,digest:tag});
+    },true,edit?[project]:[]);
+    if(edit)this.changed(project);
+  }
   remove(project:string) {
     this.ledger.change(d=>{
       d.withoutPreferences=d.withoutPreferences.filter(p=>p!==project);

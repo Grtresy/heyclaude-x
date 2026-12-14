@@ -56,3 +56,21 @@ export interface HistoryApi {
   memoryQuote(owner:string,link:HistoryLink,project?:string):Promise<{role:"user"|"assistant";text:string;at:number}>;
   disableConversationMemory(id:string,owner:string):Promise<void>;
 }
+
+export type CandidateReason="correction"|"explicit"|"decision"|"constraint"|"reason"|"fact";
+export type Candidate={id:string;text:string;at:number;reason:CandidateReason;check?:boolean};
+export type ReviewState="empty"|"waiting"|"running"|"ready"|"stopped"|"expired"|"limit"|"error";
+export type ReviewView={
+  state:ReviewState;
+  available:boolean;
+  background:boolean;
+  processed:number;
+  skipped:number;
+  total:number;
+  items:Candidate[];
+};
+export type ReviewAction={op:"ignore";id:string}|{op:"save";id:string;statement:string;topic?:string};
+export interface ReviewApi {
+  projectReview(owner:string,project:string,command?:"run"|"stop"|"clear"):Promise<ReviewView>;
+  reviewCandidate(owner:string,project:string,action:ReviewAction):Promise<ReviewView>;
+}

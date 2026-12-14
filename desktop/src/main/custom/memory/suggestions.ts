@@ -2,7 +2,7 @@ import {plain} from "./knowledge";
 import {bigrams,exactKeys,normalize} from "./lexical";
 import {concepts} from "./retrieval";
 
-export type Reason="correction"|"explicit"|"decision"|"constraint"|"reason"|"fact";
+import type {CandidateReason as Reason} from "../../../shared/knowledge";
 export type Suggestion={index:number;reason:Reason;check?:boolean};
 // Keep refusals ahead of positive cues. No matcher is stateful.
 const any=(...rules:RegExp[])=>({test:(s:string)=>rules.some(r=>r.test(s))});
@@ -76,9 +76,10 @@ function reasonFor(raw:string,s:string):Reason|undefined {
 
 const words=(text:string)=>new Set([...bigrams(text),...(text.match(/[a-z][a-z0-9_-]{3,}/g)??[])]);
 /** A pointer to the complete input utterance. Never infer an unspoken fact or a confirmation. */
-export function suggest(users:readonly string[]):Suggestion[] {
+export function* suggestionSteps(users:readonly string[]):Generator<void,Suggestion[],void> {
   const active:Array<Suggestion&{key:string;terms:Set<string>;ids:string[];topics:string[][]}>=[];
   for(let index=0;index<users.length;index++) {
+    yield;
     const raw=users[index],key=normalize(raw.trim()).replace(/\s+/g," ");
     const reason=reasonFor(raw,key);
     const changed=reason==="correction"||retract.test(key)&&!/[?？]|假设|假如|如果|要是|例如|举例|\b(?:what if|suppose|if|example)\b/.test(key);
@@ -104,4 +105,8 @@ export function suggest(users:readonly string[]):Suggestion[] {
   return active.map(({index,reason,check})=>({index,reason,...(check?{check}:{})}));
 }
 
+export function suggest(users:readonly string[]):Suggestion[] {
+  const steps=suggestionSteps(users);
+  for(;;){const row=steps.next();if(row.done)return row.value;}
+}
 export const asksToRemember=(s:string)=>explicit.test(normalize(s));
