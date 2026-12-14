@@ -15,7 +15,8 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
   const [retrying,retry]=useState(0);
   const [failed,setFailed]=useState(false);
   const [additional,showOthers]=useState(false);
-  const cycling=useRef(false);
+  const cycling=useRef<boolean|"fresh">(false);
+  const [memoryOff,setMemoryOff]=useState(false);
   const writer=useRef<string|undefined>(undefined);
   const [seed,load]=useState<Seed|undefined>(()=>enabled&&skipRestore?empty:undefined);
   const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
@@ -52,11 +53,12 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
       if(token)void api.writeComposerDraft(key,owner,undefined,undefined,token).catch(()=>{});
     };
     if(skipRestore)load(empty);
-    else void api.readComposerDraft(key,owner,cycling.current,restore,true).then(({text,images,additional,recovered,writer:token})=>{
+    else void api.readComposerDraft(key,owner,cycling.current,restore,true).then(({text,images,additional,recovered,memoryOff:off,writer:token})=>{
       if(!active){release(token);return;}
       writer.current=token;
       cycling.current=false;
       showOthers(!!additional);
+      setMemoryOff(!!off);
       return composerSeed(text,images).then(value=>{
         if(!active)return;
         setFailed(false);
@@ -82,12 +84,12 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
       window.removeEventListener("beforeunload",flush);
     };
   },[enabled,retrying]);
-  const cycle=async()=>{
+  const change=async(mode:true|"fresh")=>{
     if(!await flush()||changes.current.text!==undefined||changes.current.images!==undefined||cycling.current)return;
-    cycling.current=true;
+    cycling.current=mode;
     setFailed(false);
     load(undefined);showOthers(false);
     retry(n=>n+1);
   };
-  return {onText,onImages,flush,seed,failed,additional,cycle,retry:()=>{setFailed(false);retry(n=>n+1);}};
+  return {onText,onImages,flush,seed,failed,additional,memoryOff,cycle:()=>change(true),fresh:()=>change("fresh"),retry:()=>{setFailed(false);retry(n=>n+1);}};
 }

@@ -2376,11 +2376,11 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (!saved) throw new Error("找不到这个会话");
     return (saved.changes ?? []).map(({ undoId: _, ...change }) => change);
   });
-  handle("readComposerDraft",(id:string,owner?:string,cycle?:boolean,restore?:string,edit?:boolean)=>{
+  handle("readComposerDraft",(id:string,owner?:string,cycle?:boolean|"fresh",restore?:string,edit?:boolean)=>{
     if(typeof id!=="string" || (id.startsWith("reply:")||id.startsWith("first-code:")) || (owner||"")!==(selectedId||"") || view.archive ||
         !owner && id!=="offline-chat" && id!=="start")throw Error("请在对应连接下取回草稿");
     const drafts=space(owner||UNASSIGNED).drafts,key=draftKey(id,owner);
-    if(restore&&owner) {
+    if(restore&&owner&&!cycle) {
       // React cleans up the previous editor before the new one reads. All its saved edits
       // therefore precede this swap, including the last keystroke inside the debounce interval.
       const row=savedCodeStarts(owner).find(p=>p.key===restore);
@@ -2393,9 +2393,12 @@ if (primaryInstance) app.whenReady().then(async () => {
       }
     }
     if(owner&&view.meta?.id===key&&view.meta.connectionId===owner) {
-      const value=drafts.openReply(key,draftScope(connectionById(owner)),cycle===true);
+      const value=drafts.openReply(key,draftScope(connectionById(owner)),cycle);
       return edit===true?{...value,writer:drafts.edit(key)}:value;
     }
+    const code=owner?"code:"+draftScope(connectionById(owner)):undefined;
+    if(edit===true&&(id==="offline-chat"||id==="start"||code&&(id===code||id.startsWith(code+":"))))
+      return drafts.openReply(key,"welcome",cycle,true);
     if(cycle)throw Error("请回到原会话取回草稿");
     return drafts.snapshot(key);
   });

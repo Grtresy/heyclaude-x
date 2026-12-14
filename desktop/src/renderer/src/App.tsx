@@ -402,6 +402,9 @@ function Welcome({ reportMemory, boundId, project, openLibrary, surface, chat, l
   // Issue #83: the start page keeps one draft per server, text and images, like a conversation's.
   const isChat = surface === "chat";
   const draft = useDraft(chat ? "chat:" + chat.draftId : isChat ? "offline-chat" : scope ? "code:"+scope : "start", selected?.id,onError,true,!!draftRequest,isChat?undefined:restore?.key);
+  useLayoutEffect(()=>{
+    if(privateCode&&draft.seed&&draft.memoryOff)setChoice(previous=>({...previous,memoryOff:true}));
+  },[draft.seed,draft.memoryOff]);
   useEffect(()=>{if(focusRequest&&draft.seed)composer.current?.focus();},[focusRequest,draft.seed]);
   useEffect(() => {
     if(!restore||!draft.seed)return;
@@ -484,7 +487,9 @@ function Welcome({ reportMemory, boundId, project, openLibrary, surface, chat, l
       {missing && chat && <div className="draft-files" role="alert">原项目已移除或登记暂不可用。草稿和文件仍保留。
         <button className="link" onClick={()=>void api.recoverProjectDraft(chat!.connectionId,chat!.draftId).catch(onError)}>转为独立草稿</button></div>}
       {chat && <DraftFiles chat={chat} removed={name=>composer.current?.forgetImported?.(name)} load={load} onError={onError}/>}
-      {!draft.seed?<DraftLoading draft={draft}/>:<Composer {...draft.seed} ref={composer} welcome onFilesChange={refresh} filesTarget={chat ?? (workspace ? { workspace,projectId:boundId } : undefined)} onEnvironment={() => { setMenu(!menu); setServers(false); }} view={{ ...EMPTY, status: "ready", live: canStart, aux: {
+      {draft.additional&&draft.seed&&<div className="draft-files">还有一份保留的草稿。
+        <button className="link" data-testid="cycle-welcome" onClick={draft.cycle}>切换草稿</button></div>}
+      {!draft.seed?<DraftLoading draft={draft} create={chat?()=>void load(undefined,true).catch(onError):undefined}/>:<Composer {...draft.seed} ref={composer} welcome onFilesChange={refresh} filesTarget={chat ?? (workspace ? { workspace,projectId:boundId } : undefined)} onEnvironment={() => { setMenu(!menu); setServers(false); }} view={{ ...EMPTY, status: "ready", live: canStart, aux: {
         // Before the first handshake images are local. An incompatible server keeps the entire draft here.
         tasks: [], images: true, memory: aux?.memory, subscription: selected?.authMode === "claude-login" ? aux?.subscription : undefined, commands: aux?.commands, localSkills: aux?.localSkills,
         model: { model: options.model || "默认模型", effort: options.effort, models: aux?.model?.models, canSwitch: true } } }}
@@ -751,8 +756,9 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
   </div></TerminalRunner.Provider></ReviewSession.Provider>;
 }
 
-function DraftLoading({draft,session}:{draft:ReturnType<typeof useDraft>;session?:boolean}){
+function DraftLoading({draft,session,create}:{draft:ReturnType<typeof useDraft>;session?:boolean;create?:()=>void}){
   return draft.failed?<div role="alert">未能读完整份草稿，原稿已保留。<button className="link" onClick={draft.retry}>重试</button>
+    <button className="link" data-testid="fresh-draft" onClick={create??draft.fresh}>保留原稿，另写一份</button>
     {session&&<button className="link" data-testid="skip-broken-reply" onClick={draft.cycle}>尝试其他草稿</button>}</div>:
     <div className="muted" role="status">正在读取草稿…</div>;
 }

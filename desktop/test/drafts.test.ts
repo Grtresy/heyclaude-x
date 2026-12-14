@@ -463,3 +463,30 @@ test("an explicit discarded Code start reports failed persistence and a later re
   store.confirmDeletion();
   assert.equal(new DraftStore({file}).listCode("A").length,0);
 });
+
+test("one unreadable composer can be preserved, edited beside, and recovered after repair or restart",async t=>{
+  for(const welcome of [true,false]){
+    const dir=await folder();
+    t.after(()=>rm(dir,{recursive:true,force:true}));
+    const file=path.join(dir,"drafts.json"),store=new DraftStore({file});
+    const id=welcome?"code:workspace":"session",image=Uint8Array.of(1,2);
+    store.update(id,"damaged",[image]);
+    if(welcome)store.memoryOff(id,true);
+    const [name]=await readdir(path.join(dir,"draft-images"));
+    const source=path.join(dir,"draft-images",name),saved=await readFile(source);
+    await writeFile(source,"fault");
+    assert.throws(()=>store.openReply(id,"A",false,welcome),/图片/);
+    const empty=store.openReply(id,"A","fresh",welcome);
+    assert(empty.additional&&!empty.text&&!empty.images.length);
+    assert.equal(!!empty.memoryOff,welcome);
+    assert(!store.openReply(id,"B",false,welcome).additional);
+    store.update(id,"independent",[Uint8Array.of(3)]);
+    const restart=new DraftStore({file});
+    assert.equal(restart.openReply(id,"A",false,welcome).text,"independent");
+    await writeFile(source,saved);
+    const old=restart.openReply(id,"A",true,welcome);
+    assert.equal(old.text,"damaged");
+    assert.deepEqual(old.images,[image]);
+    assert.equal(restart.openReply(id,"A",true,welcome).text,"independent");
+  }
+});

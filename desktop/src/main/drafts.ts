@@ -144,22 +144,36 @@ export class DraftStore {
     };
   }
 
-  openReply(id:string,scope:string,cycle=false) {
+  openReply(id:string,scope:string,cycle:boolean|"fresh"=false,welcome=false) {
     const prefix=scoped(id,scope);
     const waiting=[...this.drafts.keys()].filter(k=>k.startsWith(prefix)&&!this.pending.has(k));
     const before=this.drafts.get(id);
     let recovered=false;
-    if(waiting.length && (cycle||!before)) {
+    if(cycle==="fresh"){
+      // The last image may not even decode. Preserve the exact file and the original scope.
+      if(before&&this.hasContent(id)) {
+        const backup=prefix+randomUUID();
+        this.rename(id,backup);
+        try {
+          if(before.memoryOff)this.put(id,{text:"",memoryOff:true,at:this.now()});
+          this.flushChecked();
+        } catch(e){
+          this.rename(backup,id);
+          throw e;
+        }
+      }
+    }else if(waiting.length && (cycle||!before&&!welcome)) {
       // Leave an unreadable attachment in its own slot. The next intact draft is still available.
       const other=waiting.find(k=>{try{this.snapshot(k);return true;}catch{return false;}});
       if(!other)throw Error("这份草稿图片暂时无法读取，已保留原稿");
-      if(before)this.rename(id,prefix+randomUUID());
+      if(before&&this.hasContent(id))this.rename(id,prefix+randomUUID());
       this.rename(other,id);
+      if(before?.memoryOff)this.drafts.get(id)!.memoryOff=true;
       this.flushChecked();
       recovered=true;
     }
     const additional=[...this.drafts.keys()].some(k=>k.startsWith(prefix)&&!this.pending.has(k));
-    return {...this.snapshot(id),additional,recovered};
+    return {...this.snapshot(id),additional,recovered,...(this.drafts.get(id)?.memoryOff?{memoryOff:true}:{})};
   }
 
   forgetReplies(id:string){
