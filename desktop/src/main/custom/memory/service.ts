@@ -1,7 +1,7 @@
 import { lstatSync } from "node:fs";
 import { installed, modelHome, removeModel } from "./model-files";
 import { randomUUID } from "node:crypto";
-import { utilityProcess, type UtilityProcess } from "electron";
+import type { UtilityProcess } from "electron";
 import type { AccessLevel, Citation, Format } from "../../../shared/projects";
 import { ProjectCatalog, type Authorization } from "./catalog";
 import { type Safety, type Scope, type Folder } from "./paths";
@@ -14,6 +14,7 @@ export class Projects {
   readonly catalog:ProjectCatalog;
   private next=1;
   private worker?:UtilityProcess;
+  private retiring?:UtilityProcess;
   private requests=new Map<number,Pending>();
   private starting=new Map<string,{epoch:string;ready:Promise<void>}>();
   private closed=false;
@@ -33,7 +34,7 @@ export class Projects {
   }
   private changing=new Set<string>();
   private selections=new Map<string,{root:string;identity:string;expires:number}>();
-  constructor(private script:string,private safety:Safety,endpoint:(owner:string)=>string,private changed:(id:string)=>void) {
+  constructor(private fork:(env:NodeJS.ProcessEnv)=>UtilityProcess,private safety:Safety,endpoint:(owner:string)=>string,private changed:(id:string)=>void) {
     this.catalog=new ProjectCatalog(safety,endpoint,undefined,()=>{
       // A broken registry is global. No other project in this process may continue its previous watch.
       this.stop();
@@ -57,15 +58,15 @@ export class Projects {
     return p.id;
   }
   private process() {
-    if(this.closed) throw unavailable();
+    if(this.closed||this.retiring) throw unavailable();
     if(this.worker) return this.worker;
     const env:NodeJS.ProcessEnv={ORT_DISABLE_TELEMETRY:"1"};
     for(const key of ["HOME","USERPROFILE","SystemRoot","TMP","TEMP","TMPDIR","LANG","APPDATA","LOCALAPPDATA"])
       if(process.env[key]) env[key]=process.env[key];
-    const proc=utilityProcess.fork(this.script,[],{env,stdio:"ignore",serviceName:"本机项目索引"});
+    const proc=this.fork(env);
     this.worker=proc;
     proc.on("message",(response:Response)=>{
-      if(proc!==this.worker) return;
+      if(proc!==this.worker || this.retiring || this.closed) return;
       if("changed" in response){ this.changed(response.changed); return; }
       const pending=this.requests.get(response.key);
       if(!pending) return;
@@ -76,15 +77,36 @@ export class Projects {
     });
     proc.on("exit",()=>{
       if(this.worker!==proc) return;
+      const restart=this.retiring===proc;
+      this.retiring=undefined;
       this.worker=undefined;
       this.starting.clear();
       this.cancel();
       this.catalog.revoke();
       if(!this.closed) this.changed("");
+      if(restart && !this.closed) queueMicrotask(()=>this.startAll());
     });
     // Never log the diagnostic report. It may contain private paths or process state.
-    proc.on("error",()=>{ if(this.worker===proc) proc.kill(); });
+    proc.on("error",()=>{ if(this.worker===proc) this.terminate(proc); });
     return proc;
+  }
+  /** Without an acknowledged stop the old watcher could still read a revoked directory. */
+  private retire(proc:UtilityProcess) {
+    if(this.closed || this.retiring || this.worker!==proc)return;
+    this.retiring=proc;
+    this.starting.clear();
+    this.cancel();
+    this.catalog.revoke();
+    this.changed("");
+    this.terminate(proc);
+  }
+  private terminate(proc:UtilityProcess) {
+    // A very early fork may not have a PID yet. Only this exact utility process may be retried.
+    const kill=()=>{try{return this.worker!==proc || proc.kill();}catch{return false;}};
+    if(kill())return;
+    proc.once("spawn",kill);
+    const retry=(left:number)=>setTimeout(()=>{if(!kill() && left>1)retry(left-1);},500).unref();
+    retry(3);
   }
   private cancel(project?:string) {
     for(const [id,req] of this.requests) if(!project || req.project===project) {
@@ -92,7 +114,7 @@ export class Projects {
     }
   }
   private call<K extends Method>(scope:Scope,method:K,data:Operations[K][0],timeout=10_000):Promise<Operations[K][1]> {
-    if(this.requests.size>=128) return Promise.reject(unavailable());
+    if(method!=="stop" && this.requests.size>=128) return Promise.reject(unavailable());
     const key=this.next++;
     return new Promise((resolve,reject)=>{
       const worker=this.process();
@@ -120,6 +142,7 @@ export class Projects {
     return answer;
   }
   startAll(wake=false) {
+    if(this.closed||this.retiring)return;
     for(const p of this.catalog.all) if(p.enabled && !this.changing.has(p.id)) {
       try { void (wake?this.refresh(p.id):this.ensure(this.catalog.get(p.id))).catch(()=>this.changed(p.id)); }
       catch { this.changed(p.id); }
@@ -141,13 +164,17 @@ export class Projects {
       const resume=patch!=="remove" && (next.enabled??scope.enabled);
       this.catalog.configure(id,{...next,enabled:false});
       this.changed(id);
-      await this.call(scope,"stop",{home:this.catalog.home,action:"purge"});
+      const proc=this.process();
+      try {await this.call(scope,"stop",{home:this.catalog.home,action:"purge"});}
+      catch {
+        this.retire(proc);
+        throw new Error("项目登记已暂停，尚未确认后台读取已停止或索引已清理。请退出应用后重试。");
+      }
       if(patch==="remove") {beforeRemoval?.();this.catalog.remove(id);}
       else if(resume) this.catalog.configure(id,{enabled:true});
     } catch(error) {
-      // Even if committing a revocation fails, stop reading the old scope.
+      // Registry write failures stop the whole service via onBlocked.
       this.catalog.revoke(id);
-      void this.call(scope,"stop",{home:this.catalog.home,action:"close"}).catch(()=>{});
       throw error;
     } finally {
       this.changing.delete(id);
@@ -156,6 +183,7 @@ export class Projects {
     if(patch!=="remove" && this.catalog.get(id,true).enabled) await this.ensure(this.catalog.get(id));
   }
   allow(id:string,owner:string,level:AccessLevel,folder?:Folder) {
+    if(level!=="local" && (this.closed||this.retiring||this.changing.has(id)))throw unavailable();
     this.catalog.allow(id,owner,level,folder);
     this.changed(id);
   }
@@ -181,6 +209,6 @@ export class Projects {
     this.cancel();
     this.selections.clear();
     this.catalog.revoke();
-    this.worker?.kill();
+    if(this.worker)this.terminate(this.worker);
   }
 }

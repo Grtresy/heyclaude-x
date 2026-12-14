@@ -29,7 +29,7 @@ import { isClaudeUrl } from "../../../src/client/claude-network";
 import { PreviewManager } from "./preview/manager";
 import { captureWindow } from "./preview/window-capture";
 import type { WindowCaptureService } from "./preview/types";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, protocol, session as electronSession, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, Notification, powerMonitor, powerSaveBlocker, protocol, utilityProcess, session as electronSession, shell, type IpcMainInvokeEvent } from "electron";
 import { execFile, spawn } from "node:child_process";
 import { appendFileSync, existsSync, realpathSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -1722,7 +1722,9 @@ if (primaryInstance) app.whenReady().then(async () => {
   runQueue.setLimit(initial.maxRunning ?? DEFAULT_MAX_RUNNING);
   selectedId = initial.selectedConnectionId ?? "";
   try {
-    projects=new Projects(path.join(here,"memory-worker.js"),{userData:root,managedRoots:chatRoots()},
+    projects=new Projects(
+      env=>utilityProcess.fork(path.join(here,"memory-worker.js"),[],{env,stdio:"ignore",serviceName:"本机项目索引"}),
+      {userData:root,managedRoots:chatRoots()},
       owner=>connectionScope(connectionById(owner)),projectId=>emit({type:"project_changed",projectId}));
     projects.startAll();
     try {
