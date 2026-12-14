@@ -3,11 +3,10 @@ import type { Encode } from "./encoder";
 import { modelHome } from "./model-files";
 import { EmbeddingQueue } from "./embedding-queue";
 import { retrieve } from "./retrieval";
-import { watch, type FSWatcher } from "node:fs";
-import path from "node:path";
+import { ProjectWatch } from "./watch";
 import { ProjectIndex, clearIndex } from "./project-index";
 import { databaseHome } from "./catalog";
-import { allowed, projectRoot, type Safety, type Scope } from "./paths";
+import { projectRoot, type Safety, type Scope } from "./paths";
 import type { Request, Response } from "./rpc";
 
 let encoder:EmbeddingQueue|undefined;
@@ -22,9 +21,7 @@ function encoding(safety:Safety):Encode {
 const reply=(response:Response)=>process.parentPort.postMessage(response);
 class Active {
   readonly index:ProjectIndex;
-  private listener?:FSWatcher;
-  private timer?:NodeJS.Timeout;
-  private refresh:NodeJS.Timeout;
+  private watcher:ProjectWatch;
   private stopped=false;
   private lastPing=0;
   private ping?:NodeJS.Timeout;
@@ -36,33 +33,15 @@ class Active {
       if(now-this.lastPing>=200) {this.lastPing=now; reply({changed:scope.id});}
       else if(!this.ping)this.ping=setTimeout(()=>{this.ping=undefined;reply({changed:scope.id});},200);
     },scope.semantic?encoding(safety):undefined);
-    const schedule=(rel?:string)=>{
-      if(this.stopped) return;
-      try { this.index.invalidate(rel); } catch { this.index.invalidate(); }
-      if(!this.timer) reply({changed:scope.id});
-      clearTimeout(this.timer);
-      this.timer=setTimeout(()=>this.scan(),200);
-    };
-    try {
-      this.listener=watch(scope.root,{recursive:true},(_event,f)=>{
-        const rel=f ? f.split(path.sep).join("/") : undefined;
-        if(!rel || allowed(scope,rel)) schedule(rel);
-      });
-      this.listener.on("error",()=>{this.listener?.close();this.listener=undefined;schedule();});
-    } catch { /* portable fallback below */ }
-    this.refresh=setInterval(()=>{if (!this.index.coverage().scanning) this.scan();},this.listener?120_000:15_000);
+    this.watcher=new ProjectWatch(scope,this.index,()=>reply({changed:scope.id}),()=>this.scan());
     this.scan();
   }
   scan(retry=false) {
-    clearTimeout(this.timer);
-    this.timer=undefined;
     void this.index.scan(retry).catch(()=>{}).finally(()=>{ if(!this.stopped) reply({changed:this.scope.id}); });
   }
   close() {
     this.stopped=true;
-    this.listener?.close();
-    clearTimeout(this.timer);
-    clearInterval(this.refresh);
+    this.watcher.close();
     clearTimeout(this.ping);
     this.index.close();
   }

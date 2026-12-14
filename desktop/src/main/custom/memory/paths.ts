@@ -61,6 +61,7 @@ export function grantFolder(scope:Scope,dir:string):Folder {
 export type Entry = { rel:string; size:number; stamp:string; kind:string; skip?:string };
 export const sourceKind = (rel:string) => path.posix.extname(rel).slice(1).toLowerCase().replace(/^markdown$/,"md");
 const tracked = new Set<string>([...formats,"xlsx","pptx","doc","xls","ppt","rtf","csv","odt","pages","numbers"]);
+export const trackedSource=(relative:string)=>tracked.has(sourceKind(relative));
 function regular(st:BigIntStats) { return st.isFile() && st.nlink === 1n; }
 export function checkFile(scope:Scope,rel:string, expected?:string) {
   if (!allowed(scope,rel) || !scope.formats.includes(sourceKind(rel) as Format)) throw new Error("未授权的来源");

@@ -133,20 +133,22 @@ export class ProjectIndex {
   }
   private row(id:string) { return this.db.prepare("SELECT * FROM sources WHERE id=?").get(id) as unknown as Row|undefined; }
   /** A watcher is advisory. Do not return even a single stale candidate while the next scan is pending. */
+  get scanning(){return !!this.task;}
   invalidate(rel?:string) {
-    if(this.closed) return;
+    if(this.closed) return false;
     if(rel) {
       const rows=this.db.prepare("SELECT * FROM sources WHERE rel=? OR instr(rel,?)=1").all(rel,rel+"/") as unknown as Row[];
-      if(!rows.length)return;
+      if(!rows.length)return false;
       this.task?.abort();
       this.vectors.cancel();
       for(const r of rows)this.invalidateRow(r);
-      return;
+      return true;
     }
     this.generation++;
     this.vectors.cancel();
     this.task?.abort();
     this.ready=false;
+    return true;
   }
   private invalidateRow(r:Row) {
     this.generation++;
