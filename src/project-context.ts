@@ -70,3 +70,28 @@ export function validReadParams(tool:ProjectTool,v:unknown):v is ReadParams {
   return search ? validString(v.query,512) && !/^(?:[a-zA-Z]:[\\/]|\.{0,2}[\\/]|~[\\/]|file:)/.test(v.query.trim()) :
     optional(v.type,["md","txt","docx","pdf"]);
 }
+
+/** Only the bounded, structured reply from a local read can become an MCP result. */
+export function validProjectReply(tool:ProjectTool,value:unknown):boolean {
+  if(!isProjectTool(tool) || !object(value,["items","coverage","next","method","limit"]) ||
+      !Array.isArray(value.items) || value.items.length>(tool==="project_list_sources"?20:tool==="project_search"?10:32) ||
+      value.coverage!=="complete" && value.coverage!=="partial" ||
+      value.method!==undefined && !validString(value.method,96) || value.limit!==undefined && typeof value.limit!=="boolean" ||
+      value.next!==undefined&&!grantValid(value.next))return false;
+  const refs=new Set<string>();
+  for(const item of value.items) {
+    const list=tool==="project_list_sources";
+    if(!object(item,["ref","name","version",...(list?["type","parts","coverage"]:["kind","locator","limited","excerpt"])]) ||
+      !refValid(item.ref)||refs.has(item.ref)||!validString(item.name,160)||/[\\/\r\n]/.test(item.name)||
+      typeof item.version!=="string"||!/^[0-9a-f]{12}$/.test(item.version))return false;
+    refs.add(item.ref);
+    if(list) {
+      if(item.type===undefined || !optional(item.type,["md","txt","docx","pdf"])||
+        typeof item.parts!=="number"||!Number.isSafeInteger(item.parts)||item.parts<1||
+        item.coverage!=="ready"&&item.coverage!=="partial")return false;
+    } else if(item.kind!=="file"||!validString(item.locator,192)||!validString(item.excerpt,MAX_PROJECT_RESULT)||
+        item.limited!==undefined && typeof item.limited!=="boolean" ||
+        tool==="project_search"&&!fits(item,MAX_EVIDENCE))return false;
+  }
+  return fits(value,MAX_PROJECT_RESULT);
+}

@@ -48,7 +48,7 @@ try {
           if (process.env.HC_SAVE) await writeFile(process.env.HC_SAVE, JSON.stringify({ sessionId: msg.sessionId, secret: msg.secret, workspace: work }), { mode: 0o600 });
           sendMsg({ type: "user_message", text: prompt }); break;
         case "permission_request": console.log(`[permission] ${msg.tool}`); sendMsg({ type: "permission_response", id: msg.id, decision: "allow" }); break;
-        case "tool_call": { console.log(`[tool] ${msg.name} ${JSON.stringify(msg.input)}`); const out = await ws.run(msg.name, msg.input); sendMsg({ type: "tool_result", id: msg.id, text: out.text, isError: out.isError }); break; }
+        case "tool_call": { if("projectReadGrant" in msg) break; console.log(`[tool] ${msg.name} ${JSON.stringify(msg.input)}`); const out = await ws.run(msg.name, msg.input); sendMsg({ type: "tool_result", id: msg.id, text: out.text, isError: out.isError }); break; }
         case "text_delta": process.stdout.write(msg.text); break;
         case "error": console.log(`\n[error] ${msg.message}`); break;
         case "turn_end": console.log(`\n[turn_end] ${msg.subtype} cost=${msg.costUsd}`); clearTimeout(timer); resolve(); break;

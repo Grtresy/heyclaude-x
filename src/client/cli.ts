@@ -417,6 +417,7 @@ async function onMessage(msg: ServerMsg) {
       await permission(msg);
       break;
     case "tool_call": {
+      if ("projectReadGrant" in msg) break; // desktop-only, never negotiated here
       const cached = replies.get(`tool_result:${msg.id}`);
       if (cached) { sendReply(cached); break; }
       if (executedCalls.has(msg.id)) break;

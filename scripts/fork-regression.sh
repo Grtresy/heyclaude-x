@@ -2,7 +2,7 @@
 # Focused offline suites. Run from the repository root after installing both sets of dependencies.
 set -eu
 node --import tsx --test --test-reporter=spec \
-  test/project-context.test.ts test/workspace-safety.test.ts test/server-resume.test.ts test/server-fork.test.ts
+  test/project-context.test.ts test/server-projects.test.ts test/workspace-safety.test.ts test/server-resume.test.ts test/server-fork.test.ts
 cd desktop
 node --import tsx --import ./test/fixtures/host-path.mjs --test --test-reporter=spec \
   test/project-history.test.ts test/project-decisions.test.ts test/project-updates.test.ts test/project-turn.test.ts test/project-retrieval.test.ts test/project-model.test.ts \

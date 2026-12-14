@@ -51,6 +51,8 @@ function scriptSteps(text) {
   catch { return ["（模拟）脚本不是有效的 JSON"]; }
 }
 const SCENARIOS = {
+  SCENARIO_PROJECT_READ:["Read using current temporary IDs"],
+  SCENARIO_PROJECT_CHECK:["Check reference metadata"],
   SCENARIO_SCRIPT: [],
   SCENARIO_CONTAINER_CONNECTION: [
     ["mcp__local__read_file", { path: "README.md", limit: 4 }],
@@ -478,6 +480,25 @@ const server = http.createServer((req, res) => {
       // A declined or unattended plan ends here: never issue the post-approval write.
       if (key === "SCENARIO_PLAN" && results.length === 3 && results[2].is_error) {
         events = text(`计划未获批准，已停止：${last.slice(0, 200)}`);
+      } else if (key === "SCENARIO_PROJECT_READ" || key==="SCENARIO_PROJECT_CHECK") {
+        const prompt=blocks[at].text;
+        const take=str=>{try{return JSON.parse(str);}catch{return {};}};
+        const refs=take(prompt.split("<desktop_reference>")[1]?.split("</desktop_reference>")[0]);
+        // The CLI may append a token reminder after the single-line JSON tool result.
+        const payload=take(last.split("\n")[0]);
+        const tag=payload.items?.[0]?.ref;
+        const grantLeak=JSON.stringify(msgs).includes("projectReadGrant") || prompt.includes("cabba9e0-afe0-4d0a-8aa1-dc68bcec3111");
+        const names=b.tools.map(t=>t.name).filter(n=>n.includes("project_"));
+        const head="scope="+(flat(b.system).includes("The user is in Chat")?"chat":flat(b.system).includes("The user is in Code")?"code":"none")+
+          " tools="+names.length+" leak="+grantLeak+" items="+(refs.items?.length??0)+" kinds="+(refs.items?.map(i=>i.kind).join(",")??"")+
+          " lang="+(refs.preferences?.language??"-")+" escaped="+!!refs.items?.some(i=>i.excerpt?.includes("</desktop_reference>"));
+        if(key==="SCENARIO_PROJECT_CHECK")events=text(head);
+        else if(!results.length)events=toolUse("mcp__local__project_list_sources",{limit:2});
+        else if(!tag || results.at(-1).is_error)events=text("read stopped "+head);
+        else if(results.length===1)events=toolUse("mcp__local__project_search",{query:"过夜"});
+        else if(results.length===2)events=toolUse("mcp__local__project_read_source",{ref:tag});
+        else if(payload.next&&results.length<6)events=toolUse("mcp__local__project_read_source",{ref:tag,cursor:payload.next});
+        else events=text(head+" "+(payload.items?.some(i=>i.excerpt?.includes("返回乙城"))?"返回乙城过夜":"未找到")+" ["+tag+"] [R9999999999]");
       } else if (key === "SCENARIO_CONTEXT_PROBE") {
         const markers = [...new Set(msgs.filter((m) => m.role === "user").flatMap((m) => flat(m.content).match(/CTX_[A-Z]+/g) ?? []))];
         events = text(`上下文标记：${markers.join(",") || "无"}`);

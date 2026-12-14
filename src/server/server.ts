@@ -3,6 +3,8 @@
 // and TodoWrite plus Agent orchestration run here without exposing the server's filesystem or shell.
 //
 //   HEYCLAUDE_TOKEN=... npx tsx src/server/server.ts   (listens on 127.0.0.1:8787)
+import { isProjectTool, PROJECT_TOOLS, validReadParams, type ProjectTool } from "../project-context.js";
+import { assistantContract, acceptsContext, withReferences, assistantInstructions, checkedReply, ProjectReads } from "./project-tools.js";
 import { spawn } from "node:child_process";
 import os from "node:os";
 import { cachedNetcheck } from "./netcheck.js";
@@ -292,6 +294,8 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
   // Per connection: an older client does not know `cancel` (or another newer message), so it never receives one
   // (live or replayed); see CLIENT_CAPABILITY.
   let clientCapabilities = hello.capabilities;
+  const assistant=assistantContract(hello.capabilities,hello.surface);
+  const reads=new ProjectReads();
   // Background workers (ClientCapabilities.backgroundAgents): fixed for this run by the client that started it, since the
   // SDK's hook is set once. A worker's tool calls and permission requests carry its Agent call id as parentId.
   const backgroundAllowed = clientAccepts(hello.capabilities, "background_agent");
@@ -403,7 +407,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
   // The short title Claude Code writes into the transcript (ai-title.ts), sent to the client when it is new or changes.
   let aiTitle: string | undefined;
   const titleTimers = new Set<NodeJS.Timeout>();
-  const readTitle = () => { const file = transcripts.transcriptFile(sessionId, transcripts.nativeId(record)); return file ? latestAiTitle(file) : undefined; };
+  const readTitle = () => { if(assistant.context)return; const file = transcripts.transcriptFile(sessionId, transcripts.nativeId(record)); return file ? latestAiTitle(file) : undefined; };
   const publishTitle = () => {
     if (!ended && aiTitle && conn?.readyState === 1 && clientCapabilities?.sessionTitle) send(conn, { type: "session_title", title: aiTitle });
   };
@@ -413,6 +417,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
    * user message a few times early, so a long first turn does not leave the conversation untitled until it ends.
    */
   const watchTitle = (delays: readonly number[]) => {
+    if (assistant.context) return;
     for (const delay of delays) {
       const timer = setTimeout(() => {
         titleTimers.delete(timer);
@@ -466,6 +471,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
     if (!awaiting.has(uuid)) return;
     const id = awaiting.get(uuid);
     awaiting.delete(uuid);
+    reads.started(uuid);
     messageState(id, "delivered");
   };
   /** Claude Code removed the message before any turn took it (the interrupt's cancel_queued). */
@@ -473,6 +479,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
     if (!awaiting.has(uuid)) return;
     const id = awaiting.get(uuid);
     awaiting.delete(uuid);
+    reads.close();
     messageState(id, "cancelled");
     settleCancelled();
   };
@@ -494,8 +501,9 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
   };
 
   // Forward a tool call to the client and wait for its result.
-  const forward = (name: ToolName) => async (input: Record<string, unknown>, extra: unknown) => {
+  const forward = (name: ToolName | ProjectTool) => async (input: Record<string, unknown>, extra: unknown) => {
     const startedIn = generation;
+    const activeRead = reads.current;
     let call: { id: string; parentId?: string };
     try {
       if (interrupted) throw new Error("Turn interrupted; tool was not run.");
@@ -506,6 +514,10 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
       return { content: [{ type: "text" as const, text: String((error as Error).message) }], isError: true };
     }
     const { id, parentId } = call;
+    if (isProjectTool(name) && (!assistant.read || !activeRead || reads.current!==activeRead || conn?.readyState!==1 ||
+        !busy || parentId!==undefined || !validReadParams(name,input))) {
+      return toMcpToolResult({text:"Project evidence unavailable for this turn.",isError:true});
+    }
     if (isSessionPeerTool(name) && (!clientCapabilities?.sessionMessaging || parentId !== undefined))
       return { content: [{ type: "text" as const, text: "Session messaging is unavailable for this caller." }], isError: true };
     // One preview per conversation, and a capture the user confirms: the main agent's alone.
@@ -524,6 +536,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
         settled = true;
         deadline?.cancel();
         signal?.removeEventListener("abort", aborted);
+        reads.finish(id);
         pending.delete(id);
         waitingMessages.delete(id);
         eventLog.write("tool_call", { session: logPrefix, tool: name, durationMs: Math.round(performance.now() - began),
@@ -535,7 +548,9 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
         if (settled || notified) return;
         notified = true;
         notifiedReason = reason;
-        emit({ type: "cancel", target: "tool_call", id, reason });
+        if (isProjectTool(name)) {
+          if(conn?.readyState===1)send(conn,{type:"cancel",target:"tool_call",id,reason});
+        } else emit({ type: "cancel", target: "tool_call", id, reason });
       };
       const cancel = (reason: CancelReason, text: string) => { notify(reason); finish({ text, isError: true }); };
       const aborted = () => cancel("cancelled", interrupted ? "Interrupted by the user." : "The tool call was cancelled.");
@@ -544,11 +559,18 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
       pending.set(id, { finish, cancel, notify, deadline, parentId });
       signal?.addEventListener("abort", aborted, { once: true });
       if (conn?.readyState === 1) deadline?.resume();
+      if (isProjectTool(name)) {
+        const grant=reads.begin(id,()=>cancel("cancelled","The project read has expired."));
+        if(!grant || conn?.readyState!==1){cancel("cancelled","The project read has expired.");return;}
+        // Volatile. Do not put a query or a one-turn capability in ReplayLog or waitingMessages.
+        try {send(conn,{type:"tool_call",id,name,input,...grant});} catch{cancel("cancelled","The project read has expired.");}
+        return;
+      }
       const verdict = (extra as { _meta?: Record<string, unknown> } | undefined)?._meta?.["claudecode/autoModeVerdict"];
       emit({ type: "tool_call", id, name, input, ...(parentId ? { parentId } : {}),
         ...(NATIVE_AUTO && verdict !== undefined ? { autoModeVerdict: verdict } : {}) });
     });
-    return toMcpToolResult(result);
+    return toMcpToolResult(isProjectTool(name)?checkedReply(name,result):result);
   };
 
   const schedule = z.union([
@@ -558,6 +580,17 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
   // The desktop's names for a task's mode; "bypass" only with a client that has the mode (ClientCapabilities.bypassPermissions).
   const scheduleMode = bypassAllowed ? z.enum(["auto", "acceptEdits", "ask", "bypass"]) : z.enum(["auto", "acceptEdits", "ask"]);
   const localTools: SdkMcpToolDefinition<any>[] = [
+    ...(assistant.read ? [
+      tool("project_list_sources","List authorized project sources. A listing does not establish contents. Use an opaque next cursor to continue.",{
+        cursor:z.string().uuid().optional(), type:z.enum(["md","txt","pdf","docx"]).optional(),limit:z.number().int().min(1).max(20).optional(),
+      },forward("project_list_sources")),
+      tool("project_search","Find excerpts in the current project. Try alternative wording or a precise identifier. Cite current refs only.",{
+        query:z.string().min(1).max(512),cursor:z.string().uuid().optional(),limit:z.number().int().min(1).max(10).optional(),
+      },forward("project_search")),
+      tool("project_read_source","Read the authorized source from the start by current ref, following next with the same ref. Report incomplete coverage.",{
+        ref:z.string().regex(/^R[1-9][0-9]{0,9}$/),cursor:z.string().uuid().optional(),
+      },forward("project_read_source")),
+    ] : []),
       ...(sessionMessaging ? [
         tool("list_sessions", "List recent conversations on this server (metadata only).", {}, forward("list_sessions")),
         tool("send_to_session", "Send a message to another online conversation. The first contact requires approval outside Bypass.", {
@@ -673,7 +706,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
     alwaysLoad: true,
     timeout: MCP_TIMEOUT_MS,
     // tool()'s fifth argument accepts annotations, not MCP result-size metadata.
-    tools: localTools.map((definition) => ({ ...definition, annotations: localToolAnnotations(definition.name as ToolName), _meta: { ...definition._meta, "anthropic/maxResultSizeChars": SDK_RESULT_CHARS } })),
+    tools: localTools.map((definition) => ({ ...definition, annotations: isProjectTool(definition.name) ? {readOnlyHint:true,destructiveHint:false,openWorldHint:false} : localToolAnnotations(definition.name as ToolName), _meta: { ...definition._meta, "anthropic/maxResultSizeChars": SDK_RESULT_CHARS } })),
   });
 
   // This SDK accepts this internal field on the returned server configuration (not tool definitions).
@@ -750,12 +783,12 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
         settingSources: [],
         // No built-in filesystem or shell tools. SubagentHandback only carries a worker's report back (subagents.ts).
         tools: [...SERVER_TOOLS, ...INTERACTION_TOOLS, HANDBACK_TOOL],
-        agents: localAgent(systemPrompt(hello.workspace)),
-        hooks: { PreToolUse: [{ hooks: [agentGuard(backgroundAllowed, sessionMessaging, localUi)], onFailure: "block" }] },
+        agents: localAgent(systemPrompt(hello.workspace)+assistantInstructions(assistant,true)),
+        hooks: { PreToolUse: [{ hooks: [agentGuard(backgroundAllowed, sessionMessaging, localUi, assistant.read)], onFailure: "block" }] },
         perTaskStopAffordance: false, // interrupt must also kill any SDK background workers
         forwardSubagentText: true, // receive every nested tool block; AgentMessages suppresses all nested text
         mcpServers: { local, ...(display ? { display } : {}) },
-        allowedTools: [...READ_ONLY_MCP_TOOLS.filter(name => (sessionMessaging || name !== "mcp__local__list_sessions") && (localUi || !isLocalUiTool(name.replace("mcp__local__", "")))), ...SERVER_TOOLS, HANDBACK_TOOL, ...(display ? [NEXT_STEP_TOOL] : [])],
+        allowedTools: [...(assistant.read?PROJECT_TOOLS.map(name=>"mcp__local__"+name):[]), ...READ_ONLY_MCP_TOOLS.filter(name => (sessionMessaging || name !== "mcp__local__list_sessions") && (localUi || !isLocalUiTool(name.replace("mcp__local__", "")))), ...SERVER_TOOLS, HANDBACK_TOOL, ...(display ? [NEXT_STEP_TOOL] : [])],
         permissionMode: sdkPermissionMode(mode, NATIVE_AUTO),
         // Lets the session enter bypassPermissions now or later (set_mode); only for a client that declared the mode.
         ...(bypassAllowed ? { allowDangerouslySkipPermissions: true } : {}),
@@ -764,8 +797,8 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
         includePartialMessages: true,
         persistSession: true,
         // A later client may not support these tools. Never freeze the capability-dependent prompt in its transcript.
-        systemPrompt: { type: "custom", prompt: systemPrompt(hello.workspace, nextStep, backgroundAllowed, localSkills, sessionMessaging, localUi && { autoVerify: hello.capabilities?.localUiAutoVerify === true }),
-          ...(sessionMessaging || localUi ? { snapshot: false } : {}) },
+        systemPrompt: { type: "custom", prompt: systemPrompt(hello.workspace, nextStep, backgroundAllowed, localSkills, sessionMessaging, localUi && { autoVerify: hello.capabilities?.localUiAutoVerify === true })+assistantInstructions(assistant),
+          ...(sessionMessaging || localUi || assistant.surface ? { snapshot: false } : {}) },
         env: sessionEnvironment(process.env, home, hello.apiKey, API_BASE),
       },
     });
@@ -835,10 +868,11 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
       }
       // Compaction, automatic or manual (issue #18). Reported even during an interrupt: it changes what Claude remembers.
       if (m.type === "system" && m.subtype === "status") {
-        if (m.status === "compacting") emit({ type: "compaction", state: "started" });
+        if (m.status === "compacting") { reads.close(); emit({ type: "compaction", state: "started" }); }
         else if (m.compact_result === "failed") emit({ type: "compaction", state: "failed" });
       }
       if (m.type === "system" && m.subtype === "compact_boundary") {
+        reads.close();
         const meta = m.compact_metadata;
         const tokens = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
         const pre = tokens(meta?.pre_tokens);
@@ -875,6 +909,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
         const lifecycle = cliCapabilities.has("msg_lifecycle_v1");
         const continues = (m.queued_turn_count ?? 0) > 0 || (lifecycle && awaiting.size > 0) || held.length > 0;
         generation++;
+        reads.close();
         // A background worker's requests and calls go on after the main turn's result.
         permissions.denyAll("The turn ended before this permission request was answered.", "turn_ended", backgroundCall);
         for (const [id, entry] of [...pending]) if (!backgroundCall(entry.parentId)) { entry.cancel("turn_ended", "The turn ended before the tool completed."); pending.delete(id); }
@@ -925,6 +960,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
    * was delivered before; it does not run again. When nothing else is pending the turn the client waits for is over.
    */
   function alreadyInTranscript(uuid: string) {
+    reads.close();
     started(uuid);
     if (cliTurn || awaiting.size > 0 || !busy || ended) return;
     interrupted = false;
@@ -982,6 +1018,12 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
       // A repeated ID is the same message (a client resending what it could not confirm): report, never run it again.
       const id = typeof msg.id === "string" && USER_MESSAGE_ID.test(msg.id) ? msg.id : undefined;
       if (id && statuses.has(id)) { emit({ type: "user_message_status", id, state: statuses.get(id)! }); return; }
+      if (!acceptsContext(assistant,msg,busy || !!forking && firstPrompt)) {
+        if(id){lastUserMessageId=id;messageState(id,"cancelled");}
+        emit({type:"error",code:"turn_failed",message:"Desktop references refused. Check the connection and retry. Nothing was sent."});
+        if(!busy)settleCancelled("error_during_execution");
+        return;
+      }
       const events = (Array.isArray(msg.events) ? msg.events : []).slice(0, MAX_EVENTS_PER_MESSAGE).map((e) => {
         const source = ["background-task", "monitor", "wakeup", "session"].includes(String(e?.source)) ? e.source : "client";
         // Event text includes command output: keep it from closing the wrapper early.
@@ -994,7 +1036,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
       // reported): then the command runs as before.
       const skill = invokedLocalSkill(typed, localSkills);
       const own = skill && (commandList ?? catalogs.commands)?.some((c) => c.name === skill.name || c.aliases?.includes(skill.name));
-      const text = skill && !own ? localSkillMessage(typed, skill) : typed;
+      const text = withReferences(skill && !own ? localSkillMessage(typed, skill) : typed,msg.contextV1,!!msg.projectReadGrant);
       const prompt = events.length ? events.join("\n") + "\n(The events above were generated by the user's client, not typed by the user.)"
         + (text ? `\n\nThe user's message:\n${text}` : "") : text;
       // Issue #21: images the user attached, checked like a tool result's (header, MIME, size) and never written to the
@@ -1013,15 +1055,18 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
       ] : prompt;
       const uuid = (id ?? randomUUID()) as UUID;
       if (id) { lastUserMessageId = id; messageState(id, "queued"); }
+      reads.close();
       const interruptsBefore = interrupts;
       void modeChanges.then(() => {
         if (ended) return;
         // Still waiting for a mode change when the user pressed stop: it goes with the stopped turn.
-        if (interrupts !== interruptsBefore) { messageState(id, "cancelled"); if (!busy) settleCancelled(); return; }
+        if (interrupts !== interruptsBefore || msg.contextV1 && (conn!==socket || socket.readyState!==1 || busy)) { messageState(id, "cancelled"); if (!busy) settleCancelled(); return; }
         // Pushed now, it would reach the turn the user just stopped: Claude Code would fold it in, or cancel it with
         // that turn's queue. It waits for that turn's result instead (issue #17).
         if (interrupted && busy) { held.push({ uuid, id, prompt: content }); return; }
         interrupted = false;
+        reads.close();
+        if(msg.projectReadGrant && id)reads.queue(uuid,id,msg.projectReadGrant);
         deliver(uuid, id, content);
       }).catch(() => { void stop("The agent could not continue.", "could_not_continue"); });
     }
@@ -1059,7 +1104,9 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
       // SDK 0.3.322 declares interrupt() without arguments, but its implementation forwards { cancelQueued: true } as
       // the control request's cancel_queued (checked in sdk.mjs and against the bundled CLI with the local mock).
       const stopTurn = q ? q.interrupt.bind(q) as (options?: { cancelQueued?: boolean }) => ReturnType<NonNullable<typeof q>["interrupt"]> : undefined;
-      void (stopTurn?.(cancelQueued ? { cancelQueued: true } : undefined) ?? Promise.resolve(undefined)).then((receipt) => {
+      const stopRequest=stopTurn?.(cancelQueued ? { cancelQueued: true } : undefined);
+      reads.close();
+      void (stopRequest ?? Promise.resolve(undefined)).then((receipt) => {
         for (const uuid of receipt?.cancelled ?? []) dropped(uuid);
         // An older CLI without a receipt says nothing about them: assume they still run, which is what it does.
         const kept = receipt ? receipt.still_queued : cancelQueued ? [] : [...awaiting.keys()];
@@ -1125,6 +1172,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
     messages.attribution.clear();
     permissions.denyAll(reason, "cancelled"); // ended: nothing more reaches the client
     for (const entry of [...pending.values()]) entry.finish({ text: reason, isError: true });
+    reads.close();
     waitingMessages.clear();
     eventLog.write("session_ended", { session: logPrefix, stop: code, durationMs: Date.now() - startedAt });
     const within = async (work: Promise<unknown> | undefined, ms: number) => {
@@ -1153,6 +1201,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
   function detach(socket: WebSocket) {
     if (conn !== socket || ended) return;
     conn = undefined;
+    reads.close();
     side.cancel(); // `/btw`: its answer had nowhere to go; a side question is never replayed
     for (const entry of pending.values()) entry.deadline?.pause();
     startGrace();
@@ -1164,7 +1213,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
     grace = setTimeout(() => { void stop("the user's computer went offline", "computer_offline"); }, busy || runningBackground.size ? BUSY_GRACE_MS : GRACE_MS);
   }
 
-  async function attach(socket: WebSocket, lastSeq: number | undefined, capabilities: ClientCapabilities | undefined, installId?: string) {
+  async function attach(socket: WebSocket, lastSeq: number | undefined, capabilities: ClientCapabilities | undefined, installId?: string, surface?: "code"|"chat") {
     if (ended) {
       await stopping;
       send(socket, { type: "resync", sessionId, transcriptKept: transcripts.available(record), reason: "session_ended", ...reservedSeq(record) });
@@ -1173,7 +1222,9 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
     }
     const replay = lastSeq === undefined ? [] : log.after(lastSeq);
     // A live CLI keeps its registered tools. Resume from its transcript before handing control to an older client.
-    const downgrade = (sessionMessaging && capabilities?.sessionMessaging !== true) || (localUi && capabilities?.localUi !== true);
+    const next=assistantContract(capabilities,surface);
+    const downgrade = (assistant.context && !next.context) || (assistant.read && !next.read) ||
+      (!!assistant.surface && assistant.surface!==next.surface) || (sessionMessaging && capabilities?.sessionMessaging !== true) || (localUi && capabilities?.localUi !== true);
     if (downgrade || !replay || (lastSeq !== undefined && lastSeq > record.seq)) {
       await stop(downgrade ? "Continuing with a different client tool catalogue." : "Replay is no longer available.",
         downgrade ? "resumed_elsewhere" : "replay_gap");
@@ -1183,6 +1234,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
       return false;
     }
     const previous = conn;
+    if(previous && previous!==socket)reads.close();
     conn = socket;
     owner = installId;
     if (previous && previous !== socket) { side.cancel(); previous.close(4002, "connection replaced"); }
@@ -1201,8 +1253,8 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
     if (lastSeq !== undefined) log.acknowledge(lastSeq, (message) => (message.type === "tool_call" || message.type === "permission_request") && waitingMessages.has(message.id));
     for (const entry of pending.values()) entry.deadline?.resume();
     emit({ type: "ready", sessionId, model: actualModel ?? requestedModel, nativeAuto: NATIVE_AUTO, secret, protocol: PROTOCOL_VERSION,
-      capabilities: { ...(backgroundAllowed ? { backgroundAgents: true } : {}), ...(bypassAllowed ? { bypassPermissions: true } : {}), ...(localSkillsAllowed ? { localSkills: true } : {}), toolResultContent: true, cancel: true, transcriptWarnings: true, userMessageIds: true, queuedMessages: true,
-        nextStep, promptSuggestions, subscriptionUsage: AUTH_MODE === "claude-login", commands: true, sessionTitle: true, contextUsage: true, compaction: true, toolProgress: true, thinking: true, setModel: true, turnUsage: true, turnCost: true, fork: true, userImages: true,
+      capabilities: { ...assistant.ready, ...(backgroundAllowed ? { backgroundAgents: true } : {}), ...(bypassAllowed ? { bypassPermissions: true } : {}), ...(localSkillsAllowed ? { localSkills: true } : {}), toolResultContent: true, cancel: true, transcriptWarnings: true, userMessageIds: true, queuedMessages: true,
+        nextStep, promptSuggestions, subscriptionUsage: AUTH_MODE === "claude-login", commands: true, sessionTitle: !assistant.context, contextUsage: true, compaction: true, toolProgress: true, thinking: true, setModel: true, turnUsage: true, turnCost: true, fork: true, userImages: true,
         // `/btw`: only when this SDK's query object has the internal side-question request (side-question.ts).
         ...(side.available ? { sideQuestion: true } : {}) },
       resumed: lastSeq !== undefined ? "live" : resumeTranscript ? "transcript" : false, busy, ...(lastUserMessageId ? { lastUserMessageId } : {}),
@@ -1349,7 +1401,7 @@ function handle(conn: WebSocket) {
           eventLog.write("connection_rejected", { transport: "websocket", reason: "invalid_cursor" });
           refuse(conn, "invalid_cursor", "invalid cursor"); return;
         }
-        if (live) { session = live; await session.attach(conn, msg.resume.lastSeq, msg.capabilities, installId); return; }
+        if (live) { session = live; await session.attach(conn, msg.resume.lastSeq, msg.capabilities, installId,msg.surface); return; }
         send(conn, { type: "resync", sessionId: record.sessionId, transcriptKept: transcripts.available(record), reason: "session_ended", ...reservedSeq(record) });
         conn.close(4004, "session ended"); return;
       }
@@ -1408,7 +1460,7 @@ function handle(conn: WebSocket) {
     sessions.set(session.record.sessionId, session);
     eventLog.write("session_started", { session: session.record.sessionId.slice(0, 8), resumed: request ? "transcript" : fork ? "fork" : "new", protocol });
     session.start();
-    await session.attach(conn, undefined, msg.capabilities, installId);
+    await session.attach(conn, undefined, msg.capabilities, installId,msg.surface);
   }
 }
 

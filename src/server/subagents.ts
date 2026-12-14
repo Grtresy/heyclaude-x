@@ -1,4 +1,5 @@
 import type { AgentDefinition, HookCallback, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { isProjectTool, validReadParams, type ProjectTool } from "../project-context.js";
 import { isLocalUiTool, isSessionPeerTool, READ_ONLY_TOOL_NAMES, type ServerMsg, type ToolName } from "../protocol.js";
 
 export const LOCAL_TOOLS: ToolName[] = ["read_file", "write_file", "edit_file", "glob", "grep", "bash", "web_fetch",
@@ -35,11 +36,15 @@ export function localAgent(prompt: string): Record<string, AgentDefinition> {
 // SDK permission requests and the client's final hard-rule gate also cover delegated work.
 // background: the client accepts a background worker's calls between turns (ClientCapabilities.backgroundAgents); the
 // model's run_in_background is kept then, otherwise every worker runs in the foreground.
-export const agentGuard = (background: boolean, sessionMessaging = false, localUi = false): HookCallback => async (event) => {
+export const agentGuard = (background: boolean, sessionMessaging = false, localUi = false, projectRead = false): HookCallback => async (event) => {
   if (event.hook_event_name !== "PreToolUse") return {};
   const deny = (reason: string) => ({ hookSpecificOutput: {
     hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason,
   } });
+  const name=event.tool_name.startsWith("mcp__local__")?event.tool_name.slice("mcp__local__".length):undefined;
+  if (isProjectTool(name)) {
+    return projectRead && !event.agent_id && validReadParams(name,event.tool_input) ? {} : deny("Only the main agent can request authorized project sources.");
+  }
   if (event.tool_name.startsWith("mcp__local__") && isSessionPeerTool(event.tool_name.slice("mcp__local__".length))) {
     return sessionMessaging && !event.agent_id ? {} : deny("Session messaging is available only to the main desktop agent.");
   }
@@ -84,7 +89,7 @@ export class ToolAttribution {
     this.waiting.get(id)?.resolve(call);
   }
 
-  async claim(name: ToolName, extra: unknown, timeoutMs = 5000): Promise<{ id: string; parentId?: string }> {
+  async claim(name: ToolName | ProjectTool, extra: unknown, timeoutMs = 5000): Promise<{ id: string; parentId?: string }> {
     // SDK tool() types extra as unknown. The bundled CLI writes this metadata itself, after any
     // caller metadata; the MCP server passes params._meta through as extra._meta.
     const id = (extra as { _meta?: Record<string, unknown> } | undefined)?._meta?.["claudecode/toolUseId"];

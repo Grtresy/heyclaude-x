@@ -1995,6 +1995,7 @@ export class LiveSession {
         await this.onPermissionRequest(m);
         break;
       case "tool_call":
+        if ("projectReadGrant" in m) break; // only after the desktop negotiated the project transport
         if (!m.parentId) { this.assistantId = null; this.thinkingId = null; }
         this.clearPreparing(m.id);
         await this.onToolCall(m.id, m.name, m.input, m.parentId, m.autoModeVerdict);

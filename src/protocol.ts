@@ -173,7 +173,13 @@ export interface PlanUsage {
   overage?: { enabled: boolean; percent?: number; usedCredits?: number; monthlyLimit?: number; currency?: string };
 }
 export interface SubscriptionUsage { plan?: PlanUsage; rate?: RateNotice }
-export interface ClientCapabilities {
+/** Optional desktop features. A surface alone conveys no data or read grant. */
+interface AssistantCapabilities {
+  assistantSurfaceV1?: boolean;
+  contextV1?: boolean;
+  projectReadV1?: boolean;
+}
+export interface ClientCapabilities extends AssistantCapabilities {
   sessionMessaging?: boolean;
   /** Understands server `cancel` messages; without it the server never sends one. */
   cancel?: boolean;
@@ -227,7 +233,7 @@ export interface ClientCapabilities {
    */
   localUiAutoVerify?: boolean;
 }
-export interface ServerCapabilities {
+export interface ServerCapabilities extends AssistantCapabilities {
   toolResultContent?: boolean;
   /** Delegated workers may run in the background (see ClientCapabilities.backgroundAgents). */
   backgroundAgents?: boolean;
@@ -481,7 +487,7 @@ export type ClientMsg =
   // effort (issue #18): only for a server whose ready.capabilities.setModel is true; older servers ignore it.
   // protocol (issue #22): the client's PROTOCOL_VERSION; absent means 1.
   | { type: "hello"; token: string; apiKey: string; workspace: WorkspaceInfo; model?: string; effort?: EffortLevel; mode?: PermissionMode;
-      protocol?: number; capabilities?: ClientCapabilities;
+      protocol?: number; capabilities?: ClientCapabilities; surface?: "chat" | "code";
       // Issue #62: a random ID the desktop client keeps per installation (data directory). With onlyIfOffline, the
       // server replaces a detached session this installation attached last; older servers ignore it.
       installId?: string;
@@ -503,7 +509,8 @@ export type ClientMsg =
   // ready.capabilities.userMessageIds is true; older servers ignore it.
   // content (issue #21): images the user pasted or dropped, only for a server whose ready.capabilities.userImages is
   // true; older servers ignore it. The text stays in `text`.
-  | { type: "user_message"; text: string; events?: ClientEvent[]; plan?: boolean; id?: string; content?: UserImageBlock[] }
+  | { type: "user_message"; text: string; events?: ClientEvent[]; plan?: boolean; id?: string; content?: UserImageBlock[];
+      contextV1?: import("./project-context.js").ProjectContext; projectReadGrant?: string }
   | ({ type: "tool_result"; id: string } & ToolResult)
   | { type: "set_mode"; mode: PermissionMode }
   // unanswered (issue #17): AskUserQuestion questions, by question text, the user skipped or answered in the chat
@@ -535,6 +542,8 @@ export type ServerMsg = (
   | PermissionRequest
   | { type: "text_delta"; text: string }
   | { type: "tool_call"; id: string; name: ToolName; input: Record<string, unknown>; parentId?: string; autoModeVerdict?: unknown }
+  | { type: "tool_call"; id: string; name: import("./project-context.js").ProjectTool; input: Record<string,unknown>;
+      projectReadGrant: string; messageId: string; parentId?: never; autoModeVerdict?: never }
   | { type: "server_tool"; id: string; name: ServerToolName; input: Record<string, unknown>; parentId?: string } // display only
   // A delegated worker running in the background: `id` is its Agent call's id (its tool calls carry it as parentId).
   // completed / failed / stopped: it ended; Claude Code then starts a turn of its own with the result (turn_started).
