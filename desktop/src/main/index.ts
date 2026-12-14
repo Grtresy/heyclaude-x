@@ -6,7 +6,7 @@ import { RunQueue, occupiesRunSlot } from "./run-queue";
 import { loadInstallId } from "./install-id";
 import { TaskRunGuard } from "./task-run";
 import { DEFAULT_MAX_RUNNING } from "../shared/run-limit";
-import { AUTH_MESSAGE, DEFAULT_PREINSTALLED_ROOT } from "../shared/connections";
+import { AUTH_MESSAGE } from "../shared/connections";
 import { MODEL_ID, EFFORT_LEVELS, PROTOCOL_VERSION } from "../../../src/protocol";
 import { PeerDirectory, type PeerSession } from "./session-peers";
 import { randomUUID, createHash } from "node:crypto";
@@ -45,7 +45,7 @@ import { envContent, openLogFolder, RemoteManager } from "./remote";
 import { fetchCatalog } from "./remote/catalog";
 import { conflictingHostUse, type HostUse } from "./remote/host-conflict";
 import { readSshConfig, sshHostKey } from "./remote/ssh-config";
-import { connectionIdentity, resolveSessionConnection, sessionConnectionMeta } from "./session-connection";
+import { connectionIdentity, connectionScope, serverPlace, resolveSessionConnection, sessionConnectionMeta } from "./session-connection";
 import { syncSpaceSchedulers } from "./space-schedulers";
 import { Scheduler, firstRun, validateSchedule } from "./scheduler";
 import { describeCron } from "./cron";
@@ -1497,10 +1497,12 @@ function showArchive(owner: string, id: string) {
   pushView();
 }
 
-function makeScheduler(id: string) {
+const taskDestination=(id:string)=>sha(JSON.stringify([id,connectionScope(connectionById(id))]));
+function makeScheduler(id: string,migrate=false) {
   if (appReady) void space(id).processes.reapPrevious();
   return new Scheduler({
     file: space(id).paths.schedules,
+    destination:()=>taskDestination(id),migrateOwner:migrate?id:undefined,
     validateWorkspace,
     validateTarget: dir => assertExternalSource(dir, chatRoots()),
     start: async (task, note) => {
@@ -1530,17 +1532,17 @@ function makeScheduler(id: string) {
   });
 }
 
-/** Which server an SSH profile reaches on its host: managed under ~/.heyclaude, or a preinstalled one under its data root. */
-function serverPlace(profile: { kind: string; isolation?: string; preinstalledRoot?: string }): string {
-  return profile.kind === "ssh" && profile.isolation === "preinstalled" ? `preinstalled:${profile.preinstalledRoot ?? DEFAULT_PREINSTALLED_ROOT}` : "managed";
-}
-
-function connectionScope(profile: Connection) {
-  return JSON.stringify([connectionIdentity(profile), serverPlace(profile), profile.authMode, profile.apiBaseUrl]);
-}
 function applySettings(patch: SettingsPatch) {
   const previous = autoResume ? connectionById(selectedId) : undefined;
-  const oldProfiles = patch.connections ? store.getSettings().connections ?? [] : [];
+  const oldProfiles = patch.connections || patch.apiBaseUrl!==undefined ? store.getSettings().connections ?? [] : [];
+  for(const old of oldProfiles){
+    const next=patch.connections?patch.connections.find(c=>c.id===old.id):old;
+    const editsBase=patch.apiBaseUrl!==undefined&&(patch.selectedConnectionId??selectedId)===old.id&&patch.apiBaseUrl!==old.apiBaseUrl;
+    if((!next||connectionIdentity(next)!==connectionIdentity(old)||serverPlace(next)!==serverPlace(old)||
+        next.authMode!==old.authMode||next.apiBaseUrl!==old.apiBaseUrl||editsBase)&&
+       (schedulers.get(old.id)?.hasStarting||inSpace(old.id).some(session=>session.meta.taskId&&session.status!=="closed")))
+      throw new Error("定时任务正在连接或运行，请先结束任务会话再更换目标。");
+  }
   if (patch.connections) {
     for (const old of oldProfiles) {
       if (!inSpace(old.id).length) continue;
@@ -1563,6 +1565,7 @@ function applySettings(patch: SettingsPatch) {
   for (const old of oldProfiles) {
     const next = settings.connections?.find(c => c.id === old.id);
     if (!next || connectionIdentity(old) !== connectionIdentity(next) || old.authMode !== next.authMode || old.apiBaseUrl !== next.apiBaseUrl || serverPlace(old) !== serverPlace(next)) {
+      schedulers.get(old.id)?.destinationChanged();
       projects?.catalog.revoke(undefined,old.id);
       for(const session of inSpace(old.id))session.invalidateMemory();
       try { historyBank(old.id).forget({all:true}); }
@@ -1713,7 +1716,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   });
   // Issue #62: SSH masters a killed or crashed earlier launch left behind.
   void remote.reapStaleMasters().catch(() => {});
-  syncSpaceSchedulers(schedulers, initial.connections!, makeScheduler);
+  syncSpaceSchedulers(schedulers, initial.connections!, id=>makeScheduler(id,true));
   // 自动归档：启动后稍等一会儿（不拖慢启动），之后每小时一次。
   setTimeout(() => autoArchiveSweep(), 15_000).unref();
   setInterval(() => autoArchiveSweep(), 60 * 60_000).unref();
@@ -2399,7 +2402,27 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("cancelWakeup", (sessionId?: string) => actionSession(sessionId)?.cancelWakeup());
 
   handle("listTasks", () => ({ tasks: schedulers.get(selectedId)?.list() ?? [], prefs: schedulers.get(selectedId)?.prefs ?? { keepAwake: false } }));
-  handle("saveTask", (draft: TaskDraft) => activeScheduler().save(draft, "user", store.selectedConnection().id));
+  handle("saveTask", async (draft: TaskDraft) => {
+    const scheduler=activeScheduler(),profile=store.selectedConnection();
+    const before=draft.id&&scheduler.list().find(t=>t.id===draft.id);
+    if(!before||!before.reviewDestination)return scheduler.save(draft,"user",profile.id);
+    const target=taskDestination(profile.id);
+    const checked=scheduler.preview(draft);
+    const reply=await dialog.showMessageBox(win!,{
+      type:"question",message:"将任务「"+checked.title+"」改到当前连接？",
+      detail:["目标连接　"+profile.name+" · "+(profile.kind==="ssh"?profile.host:profile.serverUrl),
+        profile.authMode==="api-key"?"模型服务　"+(profile.apiBaseUrl||"默认地址"):"使用登录账号",
+        "工作文件夹　"+checked.workspace,"运行模式　"+checked.mode,
+        "保存后，运行此任务会把提示词发到这个目标。请先核对任务内容。"].join("\n"),
+      buttons:["取消","核对并重新绑定"],defaultId:0,cancelId:0,
+    });
+    if(reply.response!==1)throw new Error("已取消，任务仍处于暂停状态");
+    checkOrigin(profile.id);
+    if(scheduler!==activeScheduler()||taskDestination(profile.id)!==target||
+      JSON.stringify(scheduler.list().find(t=>t.id===draft.id))!==JSON.stringify(before))
+      throw new Error("任务或连接已变化，请重新核对");
+    return scheduler.save(checked,"user",profile.id,target);
+  });
   handle("deleteTask", (id: string) => activeScheduler().delete(String(id)));
   handle("runTaskNow", (id: string) => activeScheduler().runNow(String(id)));
   handle("setSchedulerPrefs", (p: Partial<SchedulerPrefs>) => { const r = activeScheduler().setPrefs(p ?? {}); updatePowerBlock(); return r; });

@@ -179,3 +179,18 @@ test("task summaries expose schedule and run metadata without task prompts", (t)
   assert.deepEqual(Object.keys(summary).sort(), ["description", "enabled", "id", "last_run", "last_status", "next_run", "schedule", "title"]);
   assert.deepEqual(taskSummary({ ...task, lastRunAt: f.now.value, lastStatus: "success" }), { ...summary, last_run: new Date(f.now.value).toISOString(), last_status: "success" });
 });
+
+test("a moved task disappears from agent lookups and an old update approval expires",t=>{
+  const {file,draft,workspace}=fixture(t);
+  let target="original";
+  const scheduler=new Scheduler({file,destination:()=>target,start:async()=>"never",isRunning:()=>false,onChange:()=>{}});
+  const task=scheduler.save(draft,"user","same");
+  assert.equal(workspaceTasks(scheduler,workspace).length,1);
+  const change=prepareScheduleMutation(scheduler,"update_scheduled_task",{id:task.id,title:"更新"},workspace,"ask","same");
+  target="different";
+  scheduler.destinationChanged();
+  assert.deepEqual(workspaceTasks(scheduler,workspace),[]);
+  assert.throws(()=>change.execute());
+  assert.throws(()=>prepareScheduleMutation(scheduler,"delete_scheduled_task",{id:task.id},workspace,"ask","same"));
+  assert.equal(scheduler.list()[0].title,draft.title);
+});

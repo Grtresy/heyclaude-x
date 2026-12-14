@@ -34,6 +34,9 @@ function validateMode(mode: string): void {
 
 export interface SchedulerDeps {
   file: string;
+  /** A digest of the actual destination, separate from the editable profile ID. */
+  destination?:()=>string;
+  migrateOwner?:string;
   now?: () => number;
   /** Re-check the local workspace policy before every run, including restored tasks. */
   validateWorkspace?(workspace: string): void;
@@ -83,8 +86,10 @@ export function firstRun(s: Schedule, from: number): number | undefined {
 
 const fmt = formatLocalTime;
 
+type StoredTask=ScheduledTask&{destination?:string};
+const needsReview="任务的连接已变化。请在定时任务中核对目标并重新保存。";
 export class Scheduler {
-  private tasks: ScheduledTask[] = [];
+  private tasks: StoredTask[] = [];
   private needsRepair = false;
   prefs: SchedulerPrefs = { keepAwake: false };
   private timer?: NodeJS.Timeout;
@@ -105,6 +110,17 @@ export class Scheduler {
     if (d) {
       this.tasks = d.tasks;
       this.prefs = { keepAwake: !!d.prefs?.keepAwake };
+    }
+    const legacy=deps.migrateOwner&&deps.destination?this.tasks.filter(t=>
+      t.destination===undefined&&(!t.connectionId||t.connectionId===deps.migrateOwner)):[];
+    if(legacy.length){
+      for(const t of legacy)t.destination=deps.destination!();
+      try {this.write();}
+      catch(e){
+        for(const t of legacy)delete t.destination;
+        this.needsRepair=true;
+        deps.onSaveError?.(e);
+      }
     }
     // A run that was in flight when the app quit can't be resumed.
     for (const t of this.tasks) {
@@ -130,15 +146,41 @@ export class Scheduler {
       }
       // A one-off task stays enabled while its run starts (issue #68); one that was starting when the app quit is done.
       if (t.schedule?.type === "once" && t.enabled && t.nextRunAt === undefined && t.retry === undefined) { t.enabled = false; this.needsRepair = true; }
+      if(this.moved(t)){
+        // An old file discovered when adding a connection is not eligible for first-boot migration.
+        if(t.destination===undefined){t.destination="unverified";this.needsRepair=true;}
+        this.pauseMoved(t);
+      }
     }
   }
 
+  private moved(t:StoredTask){
+    if(!this.deps.destination)return false;
+    try {return !t.destination||t.destination!==this.deps.destination();}
+    catch {return true;}
+  }
+  private pauseMoved(t:StoredTask){
+    if(!t.enabled&&!t.retry&&t.nextRunAt===undefined)return;
+    t.enabled=false;
+    delete t.nextRunAt;
+    delete t.retry;
+    this.needsRepair=true;
+  }
+  destinationChanged(){
+    if(!this.tasks.length)return;
+    for(const t of this.tasks)if(this.moved(t))this.pauseMoved(t);
+    this.persistQuietly();
+  }
+  private visible(t:StoredTask):ScheduledTask {
+    const {destination,reviewDestination,...rest}=t;
+    return {...rest,schedule:{...t.schedule},...(this.moved(t)?{reviewDestination:true,enabled:false,nextRunAt:undefined,retry:undefined}:{})};
+  }
   list() {
     return this.tasks.map((t) => {
       let workspaceError: string | undefined;
       try { this.deps.validateWorkspace?.(t.workspace); }
       catch (e: any) { workspaceError = String(e?.message ?? e); }
-      return { ...t, schedule: { ...t.schedule }, workspaceError };
+      return { ...this.visible(t), workspaceError };
     });
   }
 
@@ -166,26 +208,35 @@ export class Scheduler {
     const next = draft.enabled ? firstRun(draft.schedule, now) : undefined;
     if (draft.enabled && next === undefined) throw new Error("这个时间已经过去了");
     if (draft.awayAction !== undefined && draft.awayAction !== "wait" && draft.awayAction !== "deny") throw new Error("无人值守的处理方式无效");
-    return { ...draft, title, prompt, schedule: { ...draft.schedule }, nextRunAt: next };
+    const {id,workspace,mode,enabled,awayAction}=draft;
+    return { ...(id?{id}:{}),workspace,mode,enabled,...(awayAction?{awayAction}:{}), title, prompt, schedule: { ...draft.schedule }, nextRunAt: next };
   }
 
   /** origin: who is saving. The panel saves as "user"; the agent's tools save as "agent". */
-  save(draft: TaskDraft, origin: "user" | "agent" = "user", connectionId?: string): ScheduledTask {
+  save(draft: TaskDraft, origin: "user" | "agent" = "user", connectionId?: string, approvedDestination?:string): ScheduledTask {
     const prepared = this.preview(draft);
     const existing = draft.id ? this.tasks.find((t) => t.id === draft.id) : undefined;
+    const destination=this.deps.destination?.();
+    if(existing&&this.moved(existing)&&(!destination||origin!=="user"||approvedDestination!==destination))throw new Error(needsReview);
     const promptBy = !existing || existing.prompt !== prepared.prompt ? origin : existing.promptBy ?? "user";
-    const task: ScheduledTask = {
-      ...prepared, promptBy, connectionId: existing ? existing.connectionId : connectionId,
+    const task: StoredTask = {
+      ...prepared, promptBy, connectionId: existing ? existing.connectionId : connectionId, ...(destination?{destination}:{}),
       id: existing?.id ?? randomUUID(), createdAt: existing?.createdAt ?? this.now(),
       ...(existing && { lastRunAt: existing.lastRunAt, lastStatus: existing.lastStatus, lastNote: existing.lastNote, lastSessionId: existing.lastSessionId }),
     };
+    const previous=existing&&{...existing};
     if (existing) {
       // Issue #68: a run waiting to be retried is dropped when the user pauses the task or changes when it runs.
       if (!task.enabled || JSON.stringify(existing.schedule) !== JSON.stringify(task.schedule)) delete existing.retry;
       Object.assign(existing, task);
     } else this.tasks.push(task);
-    this.persist();
-    return { ...task, schedule: { ...task.schedule } };
+    try {this.persist();}
+    catch(e){
+      if(existing&&previous)this.tasks[this.tasks.indexOf(existing)]=previous;
+      else this.tasks.pop();
+      throw e;
+    }
+    return this.visible(task);
   }
 
   delete(id: string) {
@@ -199,13 +250,14 @@ export class Scheduler {
     return { ...this.prefs };
   }
 
-  hasEnabled() { return this.tasks.some((t) => t.enabled && (t.nextRunAt !== undefined || t.retry !== undefined)); }
+  hasEnabled() { return this.tasks.some((t) => t.enabled && !this.moved(t) && (t.nextRunAt !== undefined || t.retry !== undefined)); }
   get hasStarting() { return this.starting.size > 0; }
   private isRunning(id: string) { return this.starting.has(id) || this.deps.isRunning(id); }
 
   async runNow(id: string) {
     const t = this.tasks.find((x) => x.id === id);
     if (!t) throw new Error("找不到这个任务");
+    if(this.moved(t))throw new Error(needsReview);
     validateMode(t.mode);
     if (this.isRunning(id)) throw new Error("这个任务上一次还没跑完");
     await this.launch(t, "手动运行");
@@ -256,6 +308,7 @@ export class Scheduler {
       // A copy: a task deleted while an earlier one was starting must not start (issue #72 D).
       for (const t of [...this.tasks]) {
         if (!this.tasks.includes(t) || !t.enabled) continue;
+        if(this.moved(t)){this.pauseMoved(t);changed=true;continue;}
         try {
           const scheduled = t.nextRunAt !== undefined && t.nextRunAt <= now;
           const retry = t.retry && t.retry.at <= now ? t.retry : undefined;
@@ -330,11 +383,11 @@ export class Scheduler {
       try { this.persist(); }
       catch (e) { failure = `定时任务没能保存到磁盘（${(e as NodeJS.ErrnoException)?.code ?? "未知错误"}）`; }
       if (failure === undefined) {
-        try { this.deps.validateWorkspace?.(t.workspace); }
+        try { if(this.moved(t))throw new Error(needsReview);this.deps.validateWorkspace?.(t.workspace);this.deps.validateTarget?.(t.workspace); }
         catch (e) { failure = errorText(e); retryable = false; }
       }
       if (failure === undefined) {
-        try { t.lastSessionId = await this.deps.start({ ...t }, note); }
+        try { t.lastSessionId = await this.deps.start(this.visible(t), note); }
         catch (e) { failure = errorText(e); }
       }
     } finally {
@@ -350,7 +403,7 @@ export class Scheduler {
       t.lastStatus = "error";
       t.lastNote = `没能启动：${failure}${attempts > 0 ? `（已重试 ${attempts} 次）` : ""}`;
       if (auto) {
-        try { this.deps.onLaunchFailed?.({ ...t, schedule: { ...t.schedule } }, t.lastNote); }
+        try { this.deps.onLaunchFailed?.(this.visible(t), t.lastNote); }
         catch { /* a notice must not break the scheduler */ }
       }
     }
@@ -370,8 +423,11 @@ export class Scheduler {
     return true;
   }
 
-  private persist() {
+  private write(){
     writePrivateAtomic(this.deps.file, JSON.stringify({ tasks: this.tasks, prefs: this.prefs }, null, 2));
+  }
+  private persist() {
+    this.write();
     this.needsRepair = false;
     this.deps.onChange(this.list(), { ...this.prefs });
   }

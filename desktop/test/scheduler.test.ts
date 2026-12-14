@@ -370,3 +370,61 @@ test("issue #72 D: after the time zone changes, a recurring task runs at the new
     rmSync(path.dirname(file), { recursive: true, force: true });
   }
 });
+
+test("an unchanged profile id cannot deliver the old prompt to another target, even after a restart",async t=>{
+  const dir=mkdtempSync(path.join(os.tmpdir(),"hc-bound-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"tasks.json"),sent:string[]=[];
+  let target="A",now=1_000;
+  const open=()=>new Scheduler({file,now:()=>now,destination:()=>target,
+    start:async task=>{assert(!("destination" in task));sent.push(target);return "session";},
+    isRunning:()=>false,onChange:()=>{}});
+  const s=open();
+  const task=s.save({...base,title:"A only",schedule:{type:"once",at:2_000}},"user","same");
+  assert(!("destination" in task));
+  assert(!("destination" in s.list()[0]));
+  target="B";
+  now=2_001;
+  await s.tick();
+  const next=open();
+  assert.equal(next.hasEnabled(),false);
+  assert(next.list()[0].reviewDestination);
+  await assert.rejects(next.runNow(task.id),/连接已变化/);
+  const replacement={...task,schedule:{type:"once" as const,at:3000}};
+  assert.throws(()=>next.save(replacement,"user","same"),/连接已变化/);
+  assert.throws(()=>next.save(replacement,"agent","same","B"),/连接已变化/);
+  assert.throws(()=>next.save(replacement,"user","same","C"),/连接已变化/);
+  assert.deepEqual(sent,[]);
+  next.save(replacement,"user","same","B");
+  assert(!next.list()[0].reviewDestination);
+  const ready=open();
+  now=3000;await ready.tick();
+  assert.deepEqual(sent,["B"]);
+});
+
+test("legacy scheduler pinning is one-time and changing destination drops retries, including a missed run",async t=>{
+  const directory=mkdtempSync(path.join(os.tmpdir(),"hc-bound-old-"));
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const file=path.join(directory,"tasks.json"),sent:string[]=[];
+  let target="A",now=1_000;
+  const deps={file,now:()=>now,start:async()=>{sent.push(target);throw Error("test");},
+    isRunning:()=>false,onChange:()=>{}};
+  const task=new Scheduler(deps).save({...base,title:"legacy",schedule:{type:"once",at:2_000}},"user","same");
+  const open=(migrateOwner?:string)=>new Scheduler({...deps,migrateOwner,destination:()=>target});
+  const s=open("same");
+  assert.equal(JSON.parse(readFileSync(file,"utf8")).tasks[0].destination,"A");
+  now=2_001;
+  await s.tick();
+  assert(s.list()[0].retry);
+  target="B";s.destinationChanged();
+  assert(!s.list()[0].enabled&&!s.list()[0].retry);
+  now+=90_000;
+  const next=open("same");
+  await next.tick();
+  assert(next.list()[0].reviewDestination);
+  await assert.rejects(next.runNow(task.id));
+  assert.deepEqual(sent,["A"]);
+  const {destination,...old}=JSON.parse(readFileSync(file,"utf8")).tasks[0];
+  writeFileSync(file,JSON.stringify({tasks:[old]}));
+  assert(open().list()[0].reviewDestination);
+});

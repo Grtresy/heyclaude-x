@@ -2,7 +2,7 @@ import os from "node:os";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DirectConnection, SshConnection } from "../src/shared/types";
-import { connectionIdentity, resolveSessionConnection, taskConnection } from "../src/main/session-connection";
+import { connectionIdentity, connectionScope, resolveSessionConnection, taskConnection } from "../src/main/session-connection";
 import { sshHostKey } from "../src/main/remote/ssh-config";
 import { conflictingHostUse } from "../src/main/remote/host-conflict";
 
@@ -49,4 +49,19 @@ test("SSH aliases, explicit accounts and ports, and actual server configuration 
     assert.equal(conflictingHostUse({ ...target, hostKey: sshHostKey("different") }, [active]), undefined);
     assert.equal(conflictingHostUse(target, []), undefined);
   }
+});
+
+test("scheduler and project destinations follow host, data root and model endpoint but ignore labels",()=>{
+  for(const profile of profiles){
+    const scope=connectionScope(profile);
+    assert.equal(connectionScope({...profile,name:"改名"}),scope);
+    assert.notEqual(connectionScope({...profile,authMode:"claude-login"}),scope);
+    assert.notEqual(connectionScope({...profile,apiBaseUrl:"https://second.invalid"}),scope);
+  }
+  for(const host of ["other@[::1]:2022","dev@[::1]:2023","dev@example.invalid"])
+    assert.notEqual(connectionScope({...ssh,host}),connectionScope(ssh));
+  assert.notEqual(connectionScope({...direct,serverUrl:"ws://localhost:9001"}),connectionScope(direct));
+  const installed={...ssh,isolation:"preinstalled" as const};
+  assert.notEqual(connectionScope(ssh),connectionScope(installed));
+  assert.notEqual(connectionScope(installed),connectionScope({...installed,preinstalledRoot:"/different"}));
 });

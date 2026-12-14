@@ -108,6 +108,7 @@ export function TasksDialog({ onClose, onOpenSession, lastWorkspace }: { onClose
                     <div className="task-sub">
                       <ScheduleText schedule={t.schedule} /> · 下次 {t.enabled ? when(t.retry && !(t.nextRunAt! < t.retry.at) ? t.retry.at : t.nextRunAt) : "—"} · {t.workspace.split(/[\\/]/).filter(Boolean).pop()}
                     </div>
+                    {t.reviewDestination&&<div className="task-last error" role="alert">目标连接已变化或无法核对，已暂停。请编辑核对后重新保存。</div>}
                     {t.workspaceError && <div className="task-last error" role="alert">工作区不可用：{t.workspaceError}</div>}
                     {t.lastRunAt && (
                       <div className={`task-last ${t.lastStatus ?? ""}`}>
@@ -118,7 +119,7 @@ export function TasksDialog({ onClose, onOpenSession, lastWorkspace }: { onClose
                     )}
                   </div>
                   <div className="task-actions">
-                    <button className="icon-button" title="立即运行" aria-label="立即运行" onClick={() => act(api.runTaskNow(t.id))} disabled={t.lastStatus === "queued" || t.lastStatus === "running" || t.lastStatus === "needs_input"}><Icon name="play" size={15} /></button>
+                    <button className="icon-button" title="立即运行" aria-label="立即运行" onClick={() => act(api.runTaskNow(t.id))} disabled={t.reviewDestination||t.lastStatus === "queued" || t.lastStatus === "running" || t.lastStatus === "needs_input"}><Icon name="play" size={15} /></button>
                     <button className="icon-button" title="编辑任务" aria-label="编辑" onClick={() => setForm(fromTask(t))}><Icon name="edit" size={15} /></button>
                     <button className="icon-button delete-task" title="删除任务" aria-label="删除" onClick={() => { if (confirm(`删除任务「${t.title}」？`)) void act(api.deleteTask(t.id)); }}><Icon name="trash" size={15} /></button>
                   </div>

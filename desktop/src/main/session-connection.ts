@@ -1,3 +1,4 @@
+import { DEFAULT_PREINSTALLED_ROOT } from "../shared/connections";
 import type { Connection, SessionMeta, ScheduledTask } from "../shared/types";
 import { parseHost } from "./remote/ssh-config";
 
@@ -46,4 +47,12 @@ export function taskConnection(task: Pick<ScheduledTask, "connectionId">, connec
   const profile = connections.find((c) => c.id === id);
   if (!profile) throw new Error("定时任务所在服务器已删除");
   return profile;
+}
+/** Which server an SSH profile reaches on its host: managed under ~/.heyclaude, or a preinstalled one under its data root. */
+export function serverPlace(profile: { kind: string; isolation?: string; preinstalledRoot?: string }): string {
+  return profile.kind === "ssh" && profile.isolation === "preinstalled" ? `preinstalled:${profile.preinstalledRoot ?? DEFAULT_PREINSTALLED_ROOT}` : "managed";
+}
+
+export function connectionScope(profile: Connection) {
+  return JSON.stringify([connectionIdentity(profile), serverPlace(profile), profile.authMode, profile.apiBaseUrl]);
 }

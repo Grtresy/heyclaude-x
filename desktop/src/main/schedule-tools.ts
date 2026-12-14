@@ -39,7 +39,7 @@ function sameWorkspace(task: ScheduledTask, workspace: string): boolean {
 }
 
 export function workspaceTasks(scheduler: SessionScheduler, workspace: string): ScheduledTask[] {
-  return scheduler.list().filter((t) => sameWorkspace(t, workspace));
+  return scheduler.list().filter((t) => !t.reviewDestination&&sameWorkspace(t, workspace));
 }
 
 export function taskSummary(task: ScheduledTask) {

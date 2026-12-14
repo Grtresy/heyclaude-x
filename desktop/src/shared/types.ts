@@ -445,6 +445,7 @@ export interface ScheduledTask {
    * stands for; `firstFailedAt`: when this run first failed to start (the retry window counts from it).
    */
   retry?: { at: number; attempt: number; due: number; firstFailedAt?: number; note?: string };
+  reviewDestination?:boolean;
   workspaceError?: string; // derived locally for display; never grants permission to start
 }
 
