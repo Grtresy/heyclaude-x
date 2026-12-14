@@ -173,7 +173,7 @@ export function App() {
 
   const recent = [...new Set(sessions.filter(s => s.surface !== "chat").sort((a, b) => b.updatedAt - a.updatedAt).map(s => s.workspace))];
   const defaultWorkspace = surface === "code"
-    ? (!view.archive && view.meta && view.meta.connectionId === selected?.id ? view.meta.workspace : folders[scope]) : undefined;
+    ? (view.startRestore&&consumedRestore.current!==view.startRestore.key?view.startRestore.workspace:undefined)??(!view.archive && view.meta && view.meta.connectionId === selected?.id ? view.meta.workspace : folders[scope]) : undefined;
   const choiceKey=projectId?scope+":"+projectId:surface==="code"&&defaultWorkspace ? scope+":"+JSON.stringify(defaultWorkspace) : scope;
   function chooseFolder(dir: string) {
     if (selected) setFolders(prev => ({ ...prev, [scope]: dir }));
@@ -212,7 +212,7 @@ export function App() {
       }
       const dir = defaultWorkspace ?? await api.pickWorkspace();
       if (!dir) throw new Error("请选择工作文件夹");
-      await api.newSession(dir, selected.id, first, scope, projectId,first.memoryOff);
+      await api.newSession(dir, selected.id, first, scope, projectId,first.memoryOff,!defaultWorkspace);
       chooseFolder(dir);
     } finally { startLock.current = false; setStarting(false); }
   }
@@ -391,15 +391,14 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
   useEffect(() => { if (surface === "code" && draftRequest) { applyStartDraft(composer.current,draftRequest); consumePlugin(draftRequest.n); } }, [draftRequest?.n]);
   // Issue #83: the start page keeps one draft per server, text and images, like a conversation's.
   const isChat = surface === "chat";
-  const draft = useDraft(chat ? "chat:" + chat.draftId : isChat ? "offline-chat" : scope ? "code:"+scope : "start", selected?.id,onError,true,!!restore||!!draftRequest);
+  const draft = useDraft(chat ? "chat:" + chat.draftId : isChat ? "offline-chat" : scope ? "code:"+scope : "start", selected?.id,onError,true,!!draftRequest,isChat?undefined:restore?.key);
   useEffect(()=>{if(focusRequest&&draft.seed)composer.current?.focus();},[focusRequest,draft.seed]);
   useEffect(() => {
-    if (!restore) return;
+    if(!restore||!draft.seed)return;
     consumeRestore(restore.key);
-    composer.current?.restoreMessage(restore.text, restore.images);
     composer.current?.focus();
     onError(new Error(`这条消息上次没能开始新会话：${restore.error}`));
-  }, [restore?.key]);
+  }, [restore?.key,draft.seed]);
   useEffect(() => {
     if (!menu) return;
     const close = (e: MouseEvent) => { if (!(e.target as Element).closest("[data-retained]") && !root.current?.contains(e.target as Node)) setMenu(false); };
@@ -467,11 +466,12 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
         <button className="link" onClick={()=>void api.recoverProjectDraft(chat!.connectionId,chat!.draftId).catch(onError)}>转为独立草稿</button></div>}
       {chat && <DraftFiles chat={chat} removed={name=>composer.current?.forgetImported?.(name)} load={load} onError={onError}/>}
       {!draft.seed?<DraftLoading draft={draft}/>:<Composer {...draft.seed} ref={composer} welcome onFilesChange={refresh} filesTarget={chat ?? (workspace ? { workspace,projectId:boundId } : undefined)} onEnvironment={() => { setMenu(!menu); setServers(false); }} view={{ ...EMPTY, status: "ready", live: canStart, aux: {
-        // Images go with the first message; a server too old for them gets the text and a note (LiveSession.sendPrompt).
+        // Before the first handshake images are local. An incompatible server keeps the entire draft here.
         tasks: [], images: true, memory: aux?.memory, subscription: selected?.authMode === "claude-login" ? aux?.subscription : undefined, commands: aux?.commands, localSkills: aux?.localSkills,
         model: { model: options.model || "默认模型", effort: options.effort, models: aux?.model?.models, canSwitch: true } } }}
         mode={options.mode} onMode={mode => select({mode})} onModel={select}
         files={[]} onError={onError} onSend={async (text, images) => {
+          void draft.flush();
           try { await onStart({ ...options, text, ...(images.length ? { images } : {}) }, chat); if (!isChat) choices.delete(scope); }
           catch (error) { await refresh(); throw error; }
         }}

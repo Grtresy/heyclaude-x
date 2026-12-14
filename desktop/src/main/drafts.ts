@@ -7,6 +7,7 @@ import { randomBytes, randomUUID, createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { MAX_USER_IMAGES, MAX_USER_IMAGE_TOTAL_BYTES } from "../../../src/limits";
+import {codePrefix,storedCodeStart,type CodeStart} from "./custom/code-starts";
 import { isObject, readStateFile, writePrivateAtomic } from "./state-files";
 
 export const DRAFT_MAX_CHARS = 100_000;
@@ -14,7 +15,7 @@ export const DRAFT_MAX_SESSIONS = 200;
 export const DRAFT_MAX_IMAGE_SETS = 20;
 const replyPrefix=(id:string)=>"reply:"+createHash("sha256").update(id).digest("hex")+":";
 const scoped=(id:string,scope:string)=>replyPrefix(id)+createHash("sha256").update(scope).digest("hex")+":";
-const reserved=(key:string)=>key.startsWith("reply:");
+const reserved=(key:string)=>key.startsWith("reply:")||key.startsWith("first-code:");
 const IMAGE_FILE = /^[0-9a-f]{32}\.json$/;
 
 export interface DraftStoreOptions {
@@ -26,7 +27,7 @@ export interface DraftStoreOptions {
   imageDir?: string;
 }
 
-type Entry = { memoryOff?:boolean; text: string; at: number; images?: string };
+type Entry = { code?:CodeStart; memoryOff?:boolean; text: string; at: number; images?: string };
 
 export class DraftStore {
   private drafts = new Map<string, Entry>();
@@ -53,10 +54,13 @@ export class DraftStore {
     for (const [id, entry] of Object.entries(stored ?? {})) {
       if (!isObject(entry) || typeof entry.text !== "string" || typeof entry.at !== "number") continue;
       const images = typeof entry.images === "string" && IMAGE_FILE.test(entry.images) ? entry.images : undefined;
-      if (entry.text || images || entry.memoryOff===true) this.drafts.set(id, { ...(entry.memoryOff===true?{memoryOff:true}:{}), text: entry.text.slice(0, DRAFT_MAX_CHARS), at: entry.at, ...(images ? { images } : {}) });
+      const code=id.startsWith("first-code:")?storedCodeStart(entry.code):undefined;
+      if(id.startsWith("first-code:")&&!code)continue;
+      if (entry.text || images || entry.memoryOff===true) this.drafts.set(id, {code, ...(entry.memoryOff===true?{memoryOff:true}:{}), text: entry.text.slice(0, DRAFT_MAX_CHARS), at: entry.at, ...(images ? { images } : {}) });
     }
     this.committed=this.imageNames();
     this.removeStrayImages();
+    for(const [key,entry] of [...this.drafts])if(entry.code?.waiting)this.unparkCode(key);
   }
 
   /** Leave room for a subsequent ordinary draft; never evict an in-flight attachment. */
@@ -110,6 +114,93 @@ export class DraftStore {
       this.pending.delete(key);
       this.delete(key);
     }
+  }
+
+  reserveCode(origin:string,start:CodeStart,text:string,images:Uint8Array[],from?:string) {
+    const code=storedCodeStart(start);
+    if(!code||!origin||text.length>DRAFT_MAX_CHARS||!text.trim()&&!images.length)
+      throw Error("无法完整保存首条消息，请检查工作目录和消息长度");
+    this.checkRoom(!!images.length);
+    const key=codePrefix(origin)+randomUUID();
+    // Move the editor's exact published image file if available; never consume unrelated content.
+    const source=from&&this.drafts.get(from);
+    const same=source&&source.text===text&&this.matchesImages(from!,images);
+    if(same)this.rename(from!,key);
+    else {
+      this.setImages(key,images);
+      this.set(key,text);
+    }
+    const entry=this.drafts.get(key)!;
+    entry.code=code;
+    entry.memoryOff=code.options.memoryOff||undefined;
+    entry.at=this.now();
+    this.pending.add(key);
+    try {this.flushChecked();}
+    catch(e){
+      this.pending.delete(key);
+      delete entry.code;
+      if(same)this.rename(key,from!);else this.delete(key);
+      throw e;
+    }
+    return key;
+  }
+
+  private matchesImages(id:string,images:Uint8Array[]){
+    const before=this.getImages(id,true);
+    return before.length===images.length&&before.every((image,i)=>image.equals(images[i]));
+  }
+
+  listCode(origin:string) {
+    const prefix=codePrefix(origin);
+    return [...this.drafts.entries()].flatMap(([key,row])=>
+      key.startsWith(prefix)&&row.code&&!this.pending.has(key)?
+        [{key,...row.code,at:row.at,title:row.text.trim().replace(/\s+/g," ").slice(0,40)||"图片"}]:[]);
+  }
+
+  parkCode(key:string,session:string){
+    const code=this.drafts.get(key)?.code;
+    if(!code||!this.pending.has(key))throw Error("找不到待发 Code 草稿");
+    code.waiting=session;
+    this.schedule();
+    this.flushChecked();
+  }
+
+  /** Closing a queued session must also preserve a later, independent draft in that editor. */
+  unparkCode(key:string) {
+    this.pending.delete(key);
+    const code=this.drafts.get(key)?.code;
+    if(!code?.waiting)return;
+    const session=code.waiting;
+    const next=this.drafts.get(session);
+    if(next&&!reserved(session)) {
+      const sibling=key.slice(0,-36)+randomUUID();
+      next.code={...code,waiting:undefined};
+      this.rename(session,sibling);
+    }
+    delete code.waiting;
+    this.schedule();
+    this.flushChecked();
+  }
+
+  openCode(key:string,target:string){
+    const entry=this.drafts.get(key);
+    if(this.pending.has(key)||!entry?.code)throw Error("首条消息已处理或仍在等待");
+    this.snapshot(key);
+    const current=this.drafts.get(target);
+    if(current&&(current.text||current.images)){
+      current.code={...entry.code,options:{model:"",mode:"ask",effort:null,memoryOff:current.memoryOff}};
+      this.rename(target,key.slice(0,-36)+randomUUID());
+    }
+    delete entry.code;
+    this.rename(key,target);
+    this.flushChecked();
+  }
+
+  finishCode(key:string) {
+    this.pending.delete(key);
+    if(!this.drafts.get(key)?.code)return;
+    this.delete(key);
+    this.flush();
   }
 
   entriesWithPrefix(prefix:string) {

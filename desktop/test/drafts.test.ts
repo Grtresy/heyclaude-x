@@ -219,3 +219,48 @@ test("at the picture cap a pending reply cannot lose its bytes to a later draft"
   finish(false);
   assert.deepEqual(store.openReply("s","A").images,[Uint8Array.of(9)]);
 });
+
+test("Code holds only a summary in the sidebar until opened; endpoint changes, drafts and restart keep their boundaries",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"drafts.json"),store=new DraftStore({file});
+  const scope="A/server/one",id="code-draft",image=Uint8Array.of(1,2);
+  const start={workspace:dir,options:{model:"",effort:null,mode:"bypass" as const,memoryOff:true}};
+  store.set(id,"代码问题");
+  store.setImages(id,[image]);
+  const key=store.reserveCode(scope,start,"代码问题",[image],id);
+  assert(!store.get(id));
+  assert(!store.listCode(scope).length);
+  assert.throws(()=>store.openCode(key,id));
+  const disk=await readFile(file,"utf8");
+  assert(!disk.includes(scope));
+  assert(!disk.includes("bypass"));
+  const next=new DraftStore({file});
+  assert.equal(next.listCode(scope)[0].options.mode,"ask");
+  assert.equal(next.listCode(scope)[0].title,"代码问题");
+  assert(!next.listCode("A/server/two").length);
+  next.set(id,"后写的任务");next.setImages(id,[Uint8Array.of(3)]);
+  next.openCode(key,id);
+  assert.deepEqual(next.snapshot(id),{text:"代码问题",images:[image]});
+  assert(next.memoryOff(id));
+  const again=new DraftStore({file});
+  const [later]=again.listCode(scope);
+  assert.equal(later.title,"后写的任务");
+  assert.deepEqual(again.snapshot(later.key).images,[Uint8Array.of(3)]);
+  again.finishCode(later.key);
+  assert(!new DraftStore({file}).listCode(scope).length);
+});
+test("a queued Code start preserves an independently typed follow-up after restart",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"drafts.json"),store=new DraftStore({file});
+  const key=store.reserveCode("A",{workspace:dir,options:{model:"",mode:"plan",effort:null}},"排队中",[]);
+  store.parkCode(key,"session");
+  store.set("session","我还在写");
+  store.setImages("session",[Uint8Array.of(2)]);
+  store.flushChecked();
+  const loaded=new DraftStore({file});
+  assert.deepEqual(loaded.listCode("A").map(d=>d.title).sort(),["我还在写","排队中"].sort());
+  assert.equal(loaded.get("session"),"");
+  assert.equal(new DraftStore({file}).listCode("A").length,2);
+});

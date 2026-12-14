@@ -211,15 +211,13 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
     const images = attachments;
     admitting.current=true;
     lock(true);
-    if(welcome){setDraft("");setAttachments([]);}
     Promise.resolve().then(()=>deliver(text,images.map(a=>a.bytes))).then(()=>{
-      if(!welcome&&mounted.current&&latestDraft.current===text&&attached.current===images){
-        setDraft("");setAttachments([]);
+      if(mounted.current&&latestDraft.current===text&&attached.current===images){
+        // First messages have already been moved or retained by the main process.
+        if(welcome){setDraftState("");setAttachmentsState([]);}
+        else {setDraft("");setAttachments([]);}
       }
-    },e=>{
-      if(welcome&&mounted.current&&!latestDraft.current&&!attached.current.length){setDraft(text);setAttachments(images);}
-      onError(e);
-    }).finally(()=>{
+    },onError).finally(()=>{
       admitting.current=false;
       if(mounted.current)lock(false);
     });

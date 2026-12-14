@@ -502,7 +502,7 @@ export interface TaskRecord {
   key?: string; tail?: string; previous?: boolean; unknown?: boolean;
 }
 
-export interface StartRestore { projectId?:string; options?: DraftOptions; chat?: ChatTarget; key: string; workspace: string; text: string; images: Uint8Array[]; error: string }
+export interface StartRestore { projectId?:string; options?: DraftOptions; chat?: ChatTarget; key: string; workspace: string; error: string }
 
 /** A file shown through the private preview protocol (main/file-preview.ts). */
 export interface FilePreview { kind: "image" | "pdf" | "html"; url: string; mime: string; path: string; size: number }
@@ -625,7 +625,7 @@ export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi, ReviewApi 
   startChat(target: ChatDraft, requestId: string, first: FirstMessage, memoryOff?: boolean): Promise<void>;
   retainedWorkspaces(connectionId: string): Promise<RetainedWorkspace[]>;
   manageWorkspace(connectionId: string, id: string, action: "show" | "trash"): Promise<boolean>;
-  newSession(workspace: string, connectionId: string, first?: FirstMessage, originScope?:string, projectId?:string, memoryOff?:boolean): Promise<void>;
+  newSession(workspace: string, connectionId: string, first?: FirstMessage, originScope?:string, projectId?:string, memoryOff?:boolean,picked?:boolean): Promise<void>;
   spaceActivity(): Promise<SpaceActivity[]>;
   openAttention(owner: string): Promise<void>;
   archivedSessions(): Promise<Array<{ owner: string; meta: SessionMeta }>>;
@@ -668,7 +668,7 @@ export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi, ReviewApi 
   listChanges(sessionId: string): Promise<FileChange[]>;
   taskOutput(sessionId: string, taskId: string): Promise<string>;
   /** Text and images of one local draft. Writes omit unchanged fields. */
-  readComposerDraft(id:string,owner?:string,cycle?:boolean):Promise<{text:string;images:Uint8Array[];additional?:boolean;recovered?:boolean}>;
+  readComposerDraft(id:string,owner?:string,cycle?:boolean,restore?:string):Promise<{text:string;images:Uint8Array[];additional?:boolean;recovered?:boolean}>;
   writeComposerDraft(id:string,owner:string|undefined,text?:string,images?:Uint8Array[]):Promise<void>;
   /** Issue #20: open a workspace file in an editor, show it in Finder, or copy its path. Checked against the workspace first. */
   fileAction(sessionId: string, path: string, action: FileAction, line?: number): Promise<string | undefined>;

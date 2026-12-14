@@ -9,7 +9,7 @@ const empty:Seed={initialDraft:"",initialAttachments:[]};
  * One instance per conversation or scoped start page. The server can rename a live session
  * without replacing the mounted input. Hydrate once per mount and follow the key on writes.
  */
-export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>void,enabled=true,skipRestore=false){
+export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>void,enabled=true,skipRestore=false,restore?:string){
   const target=useRef({key,owner,onError});
   target.current={key,owner,onError};
   const [retrying,retry]=useState(0);
@@ -41,7 +41,7 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
     if(!enabled){load(undefined);return;}
     let active=true;
     if(skipRestore)load(empty);
-    else void api.readComposerDraft(key,owner,cycling.current).then(({text,images,additional,recovered})=>{
+    else void api.readComposerDraft(key,owner,cycling.current,restore).then(({text,images,additional,recovered})=>{
       if(!active)return;
       cycling.current=false;
       showOthers(!!additional);

@@ -356,13 +356,22 @@ function sessionsFor(owner: string, connections?: Connection[]): SessionMeta[] {
 function listSessions() { return selectedId ? sessionsFor(selectedId, store.getSettings().connections) : []; }
 /**
  * Issue #84: new conversations sent from the start page that are not sessions yet: connecting, or failed after the
- * user had moved on (their message is kept here, in memory, until they open the entry or discard it).
+ * user had moved on. Code drafts survive restart. Chat owns its durable draft and separate workspace.
  */
 interface PendingStart { projectId?:string; origin:string; chat?: ChatTarget; key: string; connectionId: string; workspace: string; first: FirstMessage; title: string; at: number; error?: string }
 const pendingStarts = new Map<string, PendingStart>();
 let startCounter = 0;
+function savedCodeStarts(owner:string):PendingStart[]{
+  const origin=draftScope(connectionById(owner));
+  return space(owner).drafts.listCode(origin).map(({key,workspace,projectId,options,title,at})=>({
+    key,workspace,projectId,origin,title,at,connectionId:owner,first:{...options,text:""},
+    error:"上次未能核对送达状态，重新发送前请先检查会话记录",
+  }));
+}
+
 function startPlaceholders(owner: string): SessionMeta[] {
-  return [...pendingStarts.values()].filter(p => p.connectionId === owner && p.origin === draftScope(connectionById(owner))).map(p => ({
+  const entries=[...pendingStarts.values(),...savedCodeStarts(owner).filter(p=>!pendingStarts.has(p.key))];
+  return entries.filter(p => p.connectionId === owner && p.origin === draftScope(connectionById(owner))).map(p => ({
     id: p.key, projectId:p.projectId, surface: p.chat ? "chat" : "code", title: p.title, workspace: p.workspace, model: p.first.model, createdAt: p.at, updatedAt: p.at, connectionId: p.connectionId,
     ...(p.error === undefined ? { starting: true } : { startError: p.error }),
   }));
@@ -1224,7 +1233,7 @@ function userImageBlocks(images: unknown) {
 }
 
 function startInteractive(workspace: string, connectionId: string, first?: FirstMessage,
-  managed?: { target: ChatTarget; launch: ChatLaunch }, codeScope?:ConversationScope,ticket=memoryTicket()) {
+  managed?: { target: ChatTarget; launch: ChatLaunch }, codeScope?:ConversationScope,ticket=memoryTicket(),codeSource?:string) {
   return interactiveRequest(async () => {
     if (connectionId !== selectedId) throw new Error("当前服务器已切换");
     const images = first ? userImageBlocks(first.images) : [];
@@ -1242,12 +1251,16 @@ function startInteractive(workspace: string, connectionId: string, first?: First
     }
     const pending: PendingStart | undefined = first && { projectId:sessionScope?.projectId, origin:draftScope(connectionById(connectionId)), chat: managed?.target, key: `start:${++startCounter}`, connectionId, workspace, first, at: Date.now(),
       title: first.text.replace(/\s+/g, " ").trim().slice(0, 40) || "图片" };
-    if (managed && first) {
-      const drafts = space(connectionId).drafts;
-      const key = "chat:" + managed.target.draftId;
-      drafts.set(key, first.text);
-      drafts.setImages(key, first.images ?? []);
-      drafts.flush();
+    const drafts=space(connectionId).drafts;
+    if(managed&&first) {
+      const key="chat:"+managed.target.draftId;
+      drafts.setImages(key,first.images??[]);
+      drafts.set(key,first.text);
+      drafts.flushChecked();
+    } else if(pending&&first) {
+      const {model,mode,effort}=first;
+      pending.key=drafts.reserveCode(pending.origin,{workspace,projectId:pending.projectId,
+        options:{model,mode,effort,memoryOff:sessionScope?.memoryOff}},first.text,first.images??[],codeSource);
     }
     if (pending) { pendingStarts.set(pending.key, pending); pushSessions(); }
     const stayed = () => selectedId === connectionId && origin === view;
@@ -1255,8 +1268,15 @@ function startInteractive(workspace: string, connectionId: string, first?: First
     try { session = await openInteractive(workspace, connectionById(connectionId), { first, scope: sessionScope }); }
     catch (error) {
       if (!pending || !pendingStarts.has(pending.key)) throw error;
-      if (stayed()) { pendingStarts.delete(pending.key); pushSessions(); throw error; } // the start page puts the message back
+      if(!managed)drafts.unparkCode(pending.key);
+      if(stayed()) {
+        pendingStarts.delete(pending.key);
+        if(!managed&&codeSource)drafts.openCode(pending.key,codeSource);
+        pushSessions();
+        throw error;
+      }
       pending.error = error instanceof Error ? error.message : String(error);
+      pending.first={...pending.first,text:"",images:undefined,memoryOff:sessionScope?.memoryOff??first?.memoryOff};
       pushSessions();
       emit({ type: "link_notice", message: `新会话「${pending.title}」没能开始：${pending.error}。消息已保留，在侧栏点开它可以重试。` });
       return;
@@ -1269,14 +1289,14 @@ function startInteractive(workspace: string, connectionId: string, first?: First
     if (pending) pendingStarts.delete(pending.key);
     // Discarded from the sidebar while it connected: the user does not want it any more.
     if (discarded) { await session.close(); pushSessions(); return; }
-    if (first) {
-      const drafts = space(connectionId).drafts;
+    if (first&&pending) {
       const complete = () => {
         managed!.launch.seal();
         drafts.delete("chat:" + managed!.target.draftId);
       };
       try {
-        session.sendUser(first.text.trim(), images, undefined, managed && {
+        if(images.length&&!session.aux().images)throw Error("当前服务器不支持带图消息，首条图文未发送。");
+        session.sendUser(first.text.trim(), images, undefined, managed ? {
           waiting: () => managed.launch.park(session.meta.id),
           commit: complete,
           cancelled: closing => {
@@ -1287,15 +1307,24 @@ function startInteractive(workspace: string, connectionId: string, first?: First
             if (current===session && !quitting) resetView(managed.target);
             if (!quitting) emit({ type:"link_notice",message:closing ? "排队的消息已保留为草稿。" : "未发送的首条消息已取回。后续输入可在对话范围中打开。" });
           },
-        }, true,ticket===memoryEpoch);
-        if(!managed && sessionScope?.projectId && sessionScope.memoryOff && pending) {
-          const key=projectDraftPrefix(pending.origin)+sessionScope.projectId;
-          // Respect a new, different draft typed while the connection was starting.
-          if(!drafts.get(key)||drafts.get(key)===first.text) {
-            try {drafts.memoryOff(key,false);}catch { /* a stale opt-out is the conservative fallback */ }
-          }
+        } : {
+          waiting:()=>drafts.parkCode(pending.key,session.meta.id),
+          commit:()=>drafts.finishCode(pending.key),
+          cancelled:closing=>{
+            drafts.unparkCode(pending.key);
+            if(current===session&&!quitting&&!closing&&connectionId===selectedId)openPendingStart(pending.key);
+            if(!quitting)pushSessions();
+          },
+        },true,ticket===memoryEpoch);
+      } catch(error) {
+        if(!managed){
+          drafts.unparkCode(pending.key);
+          if(stayed()&&codeSource)drafts.openCode(pending.key,codeSource);
         }
-      } catch (error) { await session.close(); pushSessions(); throw error; }
+        await session.close();
+        pushSessions();
+        throw error;
+      }
     }
     if (stayed()) show(session);
     else pushSessions(); // started in the background: the sidebar shows it working
@@ -1304,7 +1333,7 @@ function startInteractive(workspace: string, connectionId: string, first?: First
 
 /** Issue #84: opening a new conversation that did not start: the start page, with its folder and message back. */
 function openPendingStart(key: string): boolean {
-  const pending = pendingStarts.get(key);
+  const pending = pendingStarts.get(key)??(selectedId&&savedCodeStarts(selectedId).find(p=>p.key===key));
   if (!pending || pending.connectionId !== selectedId || pending.origin !== draftScope(connectionById(selectedId))) return false;
   if (pending.error === undefined) {
     emit({ type: "link_notice", message: `「${pending.title}」还在连接服务器，连上后会在后台开始` });
@@ -1313,7 +1342,7 @@ function openPendingStart(key: string): boolean {
   pendingStarts.delete(key);
   resetView();
   const { model, effort, mode, memoryOff } = pending.first;
-  view.startRestore = { key, projectId:pending.projectId, options:{ model, effort, mode, ...(memoryOff?{memoryOff:true}:{}) }, chat: pending.chat, workspace: pending.workspace, text: pending.first.text, images: pending.first.images ?? [], error: pending.error };
+  view.startRestore = { key, projectId:pending.projectId, options:{ model, effort, mode, ...(memoryOff?{memoryOff:true}:{}) }, chat: pending.chat, workspace:pending.workspace,error:pending.error };
   pushView();
   delete view.startRestore; // given once: a later view update must not put the message back again
   pushSessions();
@@ -2161,12 +2190,13 @@ if (primaryInstance) app.whenReady().then(async () => {
     const key=projectDraftPrefix(draftScope(connectionById(owner)))+project;
     return space(owner).drafts.memoryOff(key,off);
   });
-  handle("newSession", (workspace:string,id:string,first?:FirstMessage,originScope?:string,projectId?:string,memoryOff?:boolean) => {
+  handle("newSession", (workspace:string,id:string,first?:FirstMessage,originScope?:string,projectId?:string,memoryOff?:boolean,picked?:boolean) => {
     if (originScope !== undefined && draftScope(connectionById(id)) !== originScope) throw new Error("连接配置已变化，请检查后重新发送");
     const key=projectId && projectDraftPrefix(draftScope(connectionById(id)))+projectId;
     const off=memoryOff===true||first?.memoryOff===true||!!(key&&space(id).drafts.memoryOff(key));
+    const from=originScope?key||draftKey("code:"+originScope+(picked===true?"":":"+JSON.stringify(workspace)),id):undefined;
     return startInteractive(workspace,id,first,undefined,
-      projectId || off ? {surface:"code",conversationKey:randomUUID(),projectId,memoryOff:off} : undefined);
+      projectId || off ? {surface:"code",conversationKey:randomUUID(),projectId,memoryOff:off} : undefined,memoryTicket(),from);
   });
   function selectSession(id: string) {
     if (autoResume?.saved.meta.id === id) return;
@@ -2176,13 +2206,13 @@ if (primaryInstance) app.whenReady().then(async () => {
   }
   handle("openSession", selectSession);
   handle("discardStart", (key: string) => {
-    const item = pendingStarts.get(key);
-    if (!item || item.connectionId !== selectedId || item.error === undefined) return;
+    const item=pendingStarts.get(key)??(selectedId&&savedCodeStarts(selectedId).find(p=>p.key===key));
+    if(!item||item.connectionId!==selectedId||item.error===undefined||item.origin!==draftScope(connectionById(selectedId)))return;
     if (item.chat) {
       fromChat(item.chat).discard(item.chat.draftId);
       space().drafts.delete("chat:" + item.chat.draftId);
       space().drafts.flush();
-    }
+    }else space().drafts.finishCode(key);
     pendingStarts.delete(key); pushSessions();
   });
   handle("continueSession", (id: string, origin?: string) => { checkOrigin(origin); selectSession(id); });
@@ -2316,17 +2346,29 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (!saved) throw new Error("找不到这个会话");
     return (saved.changes ?? []).map(({ undoId: _, ...change }) => change);
   });
-  handle("readComposerDraft",(id:string,owner?:string,cycle?:boolean)=>{
-    if(typeof id!=="string" || id.startsWith("reply:") || (owner||"")!==(selectedId||"") || view.archive ||
+  handle("readComposerDraft",(id:string,owner?:string,cycle?:boolean,restore?:string)=>{
+    if(typeof id!=="string" || (id.startsWith("reply:")||id.startsWith("first-code:")) || (owner||"")!==(selectedId||"") || view.archive ||
         !owner && id!=="offline-chat" && id!=="start")throw Error("请在对应连接下取回草稿");
     const drafts=space(owner||UNASSIGNED).drafts,key=draftKey(id,owner);
+    if(restore&&owner) {
+      // React cleans up the previous editor before the new one reads. All its saved edits
+      // therefore precede this swap, including the last keystroke inside the debounce interval.
+      const row=savedCodeStarts(owner).find(p=>p.key===restore);
+      if(row){
+        const to=row.projectId?projectDraftPrefix(row.origin)+row.projectId:
+          draftKey("code:"+row.origin+":"+JSON.stringify(row.workspace),owner);
+        if(view.meta||key!==to)throw Error("请从侧栏重新打开原 Code 草稿");
+        drafts.openCode(row.key,to);
+        pushSessions();
+      }
+    }
     if(owner&&view.meta?.id===key&&view.meta.connectionId===owner)
       return drafts.openReply(key,draftScope(connectionById(owner)),cycle===true);
     if(cycle)throw Error("请回到原会话取回草稿");
     return drafts.snapshot(key);
   });
   handle("writeComposerDraft",(id:string,owner?:string,text?:string,images?:unknown)=>{
-    if(typeof id!=="string"||!id||id.startsWith("reply:")||text!==undefined&&typeof text!=="string"||
+    if(typeof id!=="string"||!id||(id.startsWith("reply:")||id.startsWith("first-code:"))||text!==undefined&&typeof text!=="string"||
         images!==undefined&&!Array.isArray(images))throw Error("草稿格式无效");
     if(owner?!schedulers.has(owner):id!=="offline-chat"&&id!=="start")throw Error("找不到所属连接，草稿没有保存");
     if(id.startsWith("chat:") && !chats(owner!).writable(id.slice(5)))return;
