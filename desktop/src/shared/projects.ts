@@ -62,12 +62,18 @@ export type LocalEvidence={
   name?:string;
   observedAt:number;
   digest:string;
+  fingerprint?:string;
+  previous?:string;
   limited?:boolean;
+  catalogue?:boolean;
 };
 export type EvidenceReceipt={
   id:string;
   phase:"preparing"|"sent"|"received"|"limited"|"cancelled"|"unconfirmed";
   reason?:string;
+  preferences?:boolean;
+  coverage?:"complete"|"partial"|"unavailable";
+  changed?:boolean;
   refs:LocalEvidence[];
   calls:number;bytes:number;
 };

@@ -157,6 +157,8 @@ export class PrivateHistory {
       d.included.push({session:id,key,project:s.project,identity:s.identity,points:rows.map(({text,...p})=>p)});
     },true);
   }
+  get revision(){return this.ledger.current.revision;}
+  valid(revision:number){return this.ledger.matches(revision);}
   disabled(key:string) {return this.ledger.current.disabled?.includes(key)??false;}
   disable(key:string) {
     if(!uuid(key))throw unavailable();

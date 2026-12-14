@@ -14,7 +14,7 @@ export type EvidenceItem={
   ref:string;kind:EvidenceKind;excerpt:string;
   name?:string;locator?:string;version?:string;asOf?:string;
   status?:"proposal"|"confirmed"|"superseded";
-  limited?:boolean;conflict?:boolean;
+  limited?:boolean;conflict?:boolean;previous?:string;
 };
 export type ProjectContext={
   items:EvidenceItem[];
@@ -45,7 +45,7 @@ export function validContext(v:unknown):v is ProjectContext {
     v.preferences!==undefined && !validPreferences(v.preferences)) return false;
   const refs=new Set<string>();
   for(const i of v.items) {
-    if(!object(i,["ref","kind","excerpt","name","locator","version","asOf","status","limited","conflict"]) ||
+    if(!object(i,["ref","kind","excerpt","name","locator","version","asOf","status","limited","conflict","previous"]) ||
       !refValid(i.ref) || refs.has(i.ref) || !validString(i.excerpt,MAX_EVIDENCE) ||
       !i.kind || !optional(i.kind,["file","decision","user","assistant","external"]) ||
       i.name!==undefined && (!validString(i.name,160) || /[\\/\r\n]/.test(i.name)) ||
@@ -53,12 +53,13 @@ export function validContext(v:unknown):v is ProjectContext {
       i.version!==undefined && (typeof i.version!=="string" || !/^[a-f0-9]{8,64}$/.test(i.version)) ||
       i.asOf!==undefined && (typeof i.asOf!=="string" || !/^\d{4}-\d\d-\d\d$/.test(i.asOf)) ||
       i.limited!==undefined && typeof i.limited!=="boolean" ||
+      i.previous!==undefined&&(!refValid(i.previous)||i.previous===i.ref) ||
       i.conflict!==undefined && typeof i.conflict!=="boolean" ||
       !optional(i.status,["proposal","confirmed","superseded"]) || (i.status!==undefined && i.kind!=="decision") ||
       !fits(i,MAX_EVIDENCE))return false;
     refs.add(i.ref);
   }
-  return fits(v,MAX_CONTEXT);
+  return !v.items.some(i=>i.previous&&refs.has(i.previous)) && fits(v,MAX_CONTEXT);
 }
 export type ReadParams={query?:string;ref?:string;type?:"md"|"txt"|"docx"|"pdf";cursor?:string;limit?:number};
 export function validReadParams(tool:ProjectTool,v:unknown):v is ReadParams {

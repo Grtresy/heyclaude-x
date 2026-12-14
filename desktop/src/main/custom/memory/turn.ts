@@ -27,7 +27,7 @@ export type Extras={
   records?:Supplement[];
   changed?:boolean;
   verify?:()=>boolean;
-  prior?:ReadonlySet<string>;
+  prior?:ReadonlyMap<string,string>;
 };
 export type SourceTurn={
   owner:string;conversation:string;message:string;
@@ -44,7 +44,7 @@ function cut(item:EvidenceItem):EvidenceItem|undefined {
   if(bytes(item)<=MAX_EVIDENCE)return item;
   const chars=Array.from(item.excerpt);
   let lo=0,hi=chars.length;
-  item.limited=true;
+  item={...item,limited:true};
   while(lo<hi) {
     const n=Math.ceil((lo+hi)/2);
     if(bytes({...item,excerpt:chars.slice(0,n).join("")})>MAX_EVIDENCE)hi=n-1;
@@ -53,6 +53,30 @@ function cut(item:EvidenceItem):EvidenceItem|undefined {
   if(!lo)return;
   const excerpt=intactPrefix(chars,lo);
   return excerpt?{...item,excerpt}:undefined;
+}
+
+/** Shared size and provenance rules for project evidence and approved chat history. */
+export function composeEvidence(extras:Extras,coverage:ProjectContext["coverage"],candidates:Iterable<{item:EvidenceItem;local:LocalEvidence}>) {
+  const context:ProjectContext={items:[],...(coverage?{coverage}:{}),
+    ...(extras.preferences?{preferences:extras.preferences}:{}),...(extras.changed?{changed:true}:{})};
+  const refs:LocalEvidence[]=[];
+  for(const {item,local} of candidates) {
+    if(context.items.length>=6){context.coverage="partial";break;}
+    if(unsafeText([item.name,item.locator,item.excerpt].join("\n"))) {context.coverage="partial";continue;}
+    const fitted=cut(item);
+    if(!fitted){context.coverage="partial";continue;}
+    const {ref,...fields}=fitted;
+    const fingerprint=sha(JSON.stringify([local.record,local.history,local.citation,fields]));
+    const previous=extras.prior?.get(fingerprint);
+    const candidate=previous?{...fitted,previous,excerpt:"同一来源和版本，原文见先前的 ["+previous+"]。"}:fitted;
+    if(!validContext({...context,items:[candidate]}) ||
+      bytes({...context,items:[...context.items,candidate]})>MAX_CONTEXT-16) {context.coverage="partial";continue;}
+    if(candidate.limited)context.coverage="partial";
+    context.items.push(candidate);
+    refs.push({...local,ref,digest:sha(fitted.excerpt),fingerprint,previous,limited:candidate.limited});
+  }
+  if(!validContext(context))throw stop();
+  return {context,refs};
 }
 
 /** One desktop message and one connection grant. All text stays transient. */
@@ -122,31 +146,22 @@ export class ProjectTurn {
     this.check();
     const data=await this.db.search(this.p,retrievalQuery(question),16,this.folder);
     this.check();
-    const result:ProjectContext={items:[],coverage:status(data.coverage),
-      ...(extras.preferences?{preferences:extras.preferences}:{}),...(extras.changed?{changed:true}:{})};
-    const local:LocalEvidence[]=[];
-    const append=(item:EvidenceItem,entry:LocalEvidence)=>{
-      if(result.items.length>=6 || extras.prior?.has(entry.digest))return;
-      if(unsafeText([item.name,item.locator,item.excerpt].join("\n"))) {result.coverage="partial";return;}
-      const candidate=cut(item);
-      if(!candidate || !validContext({...result,items:[candidate]}) ||
-        bytes({...result,items:[...result.items,candidate]})>MAX_CONTEXT-16) {result.coverage="partial";return;}
-      if(candidate.limited)result.coverage="partial";
-      result.items.push(candidate);
-      local.push({...entry,digest:sha(candidate.excerpt),limited:candidate.limited});
-    };
-    for(const {item,local:entry} of extras.records??[]) {
-      if(item.kind!==entry.kind || this.folder && (item.kind!=="decision" || !entry.citation))continue;
+    const candidates:{item:EvidenceItem;local:LocalEvidence}[]=[];
+    let coverage:ProjectContext["coverage"]=status(data.coverage);
+    for(const {item,local} of extras.records??[]) {
+      if(item.kind!==local.kind || this.folder && (item.kind!=="decision" || !local.citation))continue;
       const ref=this.ref();
-      append({...item,ref},{...entry,ref});
+      candidates.push({item:{...item,ref},local:{...local,ref}});
     }
+    const files:{item:EvidenceItem;local:LocalEvidence}[]=[];
     for(const m of data.matches) {
-      if(result.items.length>=6)break;
       const record=this.file(m.source,m,true);
-      if(!record){result.coverage="partial";continue;}
-      append(record.row as EvidenceItem,record.local);
+      if(!record){coverage="partial";continue;}
+      files.push({item:record.row as EvidenceItem,local:record.local});
     }
-    if(!validContext(result))throw stop();
+    // Reserve a place for the source and a counterexample even with a long list of related memories.
+    const supplement=candidates.splice(4);
+    const {context:result,refs:local}=composeEvidence(extras,coverage,[...candidates,...files.slice(0,2),...supplement,...files.slice(2)]);
     await this.verify(local);
     this.check();
     for(const e of local)this.refs.set(e.ref,e);
@@ -213,7 +228,7 @@ export class ProjectTurn {
         if(!s.version || !s.count || fields.type && s.kind!==fields.type || unsafeText(name)) {i++;continue;}
         const ref=this.ref();
         if(!add({source:s,row:{ref,name,type:s.kind,version:s.version.slice(0,12),parts:s.count,coverage:s.state},
-          local:{ref,kind:"file",name,observedAt:s.observedAt,digest:sha(name),limited:true,citation:{id:s.id,version:s.version,part:0}}}))break;
+          local:{ref,kind:"file",name,observedAt:s.observedAt,digest:sha(name),limited:true,catalogue:true,citation:{id:s.id,version:s.version,part:0}}}))break;
         i++;
       }
       if(start+i<page.total)next=start+i;
