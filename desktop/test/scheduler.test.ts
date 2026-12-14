@@ -452,6 +452,7 @@ test("a delayed handshake cannot disable tomorrow's schedule or retry its prompt
     assert.throws(()=>s.save(next),/启动/);
     assert.throws(()=>s.preview({...next,enabled:false}),/启动/);
     assert.throws(()=>s.save(next,"agent"),/启动/);
+    assert.throws(()=>s.delete(first.id),/启动/);
     if(mode==="failed")fail(Error("offline"));
     else finish("today");
     await run;
@@ -485,4 +486,40 @@ test("a modified recurring prompt does not inherit a pending retry for the old p
   now.t+=30_000;
   await f.s.tick();
   assert.deepEqual(f.attempts,["recurring"]);
+});
+
+test("a queued first instruction cannot be edited or deleted after overlapping cron ticks",async t=>{
+  for(const end of ["running","skipped","closed"] as const){
+    const start=T("2026-12-14T12:00:00");
+    const now={t:start},running=new Set<string>();
+    const {s,started,file}=make(now,running);
+    t.after(()=>rmSync(path.dirname(file),{recursive:true,force:true}));
+    const job=s.save({...base,title:"every",schedule:{type:"cron",expr:"* * * * *"}});
+    now.t=start+60_000;
+    await s.tick();
+    running.add(job.id);
+    s.report(job.id,"queued",undefined,"sess-1");
+    const edit={...job,enabled:false,prompt:"later"};
+    for(let i=1;i<=4;i++){
+      now.t=start+i*60_000;
+      if(i===4)running.clear(); // a lagging session registry cannot open a second run
+      await s.tick();
+      const current=s.list()[0];
+      assert.equal(current.lastStatus,"queued");
+      assert.equal(current.lastRunAt,start+60_000);
+      assert.equal(current.lastSessionId,"sess-1");
+      assert.equal(current.nextRunAt,now.t+60_000);
+      if(i>1)assert.match(current.lastNote!,/排队/);
+      assert.throws(()=>s.preview(edit),/排队/);
+      assert.throws(()=>s.save(edit,"agent"),/排队/);
+      assert.throws(()=>s.delete(job.id),/排队/);
+      await assert.rejects(s.runNow(job.id),/还没跑完/);
+    }
+    assert.equal(started.length,1);
+    if(end==="closed")s.notStarted(job.id,"closed");
+    else s.report(job.id,end);
+    assert.equal(s.save(edit).prompt,"later");
+    s.delete(job.id);
+    assert.equal(s.list().length,0);
+  }
 });

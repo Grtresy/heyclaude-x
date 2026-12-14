@@ -192,13 +192,16 @@ export class Scheduler {
   }
   stopTimer() { if (this.timer) clearInterval(this.timer); this.timer = undefined; }
 
+  // The handshake and a parked first prompt own a copy of this schedule until sent or cancelled.
+  private assertMutable(id: string) {
+    if (this.starting.has(id)) throw new Error("这个任务正在启动，请等连接完成后再编辑或删除");
+    if (this.tasks.some(t => t.id === id && t.lastStatus === "queued"))
+      throw new Error("这个任务还在排队，请等它开始运行，或先打开会话取消排队再编辑或删除");
+  }
+
   /** Validate and normalize without persisting, so approval shows exactly what will be saved. */
   preview(draft: TaskDraft): TaskDraft & { nextRunAt?: number } {
-    // The handshake and a locally parked first prompt still own this exact schedule.
-    // Recheck on save too, even when a user or tool already previewed an edit.
-    if (draft.id && this.starting.has(draft.id)) throw new Error("这个任务正在启动，请等连接完成后再编辑");
-    if (draft.id && this.tasks.some(t=>t.id===draft.id && t.lastStatus==="queued"))
-      throw new Error("这个任务还在排队，请等待启动或先取消排队再编辑");
+    if (draft.id) this.assertMutable(draft.id);
     const title = String(draft.title ?? "").trim();
     const prompt = String(draft.prompt ?? "").trim();
     if (!title) throw new Error("请填写标题");
@@ -247,6 +250,7 @@ export class Scheduler {
   }
 
   delete(id: string) {
+    this.assertMutable(id);
     this.tasks = this.tasks.filter((t) => t.id !== id);
     this.persist();
   }
@@ -266,7 +270,7 @@ export class Scheduler {
     if (!t) throw new Error("找不到这个任务");
     if(this.moved(t))throw new Error(needsReview);
     validateMode(t.mode);
-    if (this.isRunning(id)) throw new Error("这个任务上一次还没跑完");
+    if (t.lastStatus === "queued" || this.isRunning(id)) throw new Error("这个任务上一次还没跑完");
     await this.launch(t, "手动运行");
   }
 
@@ -336,10 +340,14 @@ export class Scheduler {
             due = retry!.due;
             note = retry!.note;
           }
-          if (this.isRunning(t.id)) {
+          if (t.lastStatus === "queued" || this.isRunning(t.id)) {
             delete t.retry;
             if (t.schedule.type === "once") t.enabled = false;
-            t.lastStatus = "skipped"; t.lastNote = `${fmt(due)} 那次跳过：上一次还没跑完`; t.lastRunAt = now;
+            if (t.lastStatus === "queued") {
+              t.lastNote = `${fmt(due)} 那次跳过，上一次仍在排队`;
+            } else {
+              t.lastStatus = "skipped"; t.lastNote = `${fmt(due)} 那次跳过：上一次还没跑完`; t.lastRunAt = now;
+            }
             continue;
           }
           await this.launch(t, note, { due, retry: scheduled ? undefined : retry });

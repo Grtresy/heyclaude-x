@@ -1027,7 +1027,7 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
       reconnected: () => { if (current === session) emit({ type: "connection_restored" }); },
       attention: (needs, reason, kind) => {
         touch(session);
-        if (task && !finished && session.status !== "closed") scheduler.report(task.id, needs ? "needs_input" : "running", undefined, session.meta.id);
+        if (task && !finished && (!taskQueued || taskStarted) && session.status !== "closed") scheduler.report(task.id, needs ? "needs_input" : "running", undefined, session.meta.id);
         const question = kind === "question";
         if (needs) notify(question ? "question" : "approval", task ? `定时任务「${task.title}」${question ? "在等你回答" : "需要你确认"}` : question ? "heyClaude 在等你回答" : "heyClaude 需要你确认", reason ?? "有一步操作在等你批准", session);
         updatePowerBlock(); pushSessions();
