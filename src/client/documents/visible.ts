@@ -15,8 +15,23 @@ export async function visibleWord(zip:ZipArchive, xml:XmlTools, budget:number):P
     return text;
   }
   if (!zip.has("word/document.xml") || zip.names.some(n=>/vbaProject|\/(?:embeddings|activeX)\/|\/altChunk/i.test(n))) reject();
+  let main=0,declared=0;
+  scan(await part("_rels/.rels"),(k,tag,s)=>{
+    if(k!==1 && k!==3 || tag!=="Relationship" || !attr(s,"Type")?.endsWith("/officeDocument")) return;
+    if(!["word/document.xml","/word/document.xml"].includes(attr(s,"Target")??"") ||
+        (attr(s,"TargetMode")??"Internal")!=="Internal") reject();
+    main++;
+  });
+  scan(await part("[Content_Types].xml"),(k,tag,s)=>{
+    if(k!==1 && k!==3 || tag!=="Override" || attr(s,"PartName")!=="/word/document.xml") return;
+    if(attr(s,"ContentType")!=="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml") reject();
+    declared++;
+  });
+  if(main!==1 || declared!==1) reject();
   const hidden = new Set(["vanish","webHidden","specVanish","hideMark","hidden","collapsed"]);
   const unsafe=(name:string,props:string)=>hidden.has(name)
+    || name==="highlight" && attr(props,"val")!=="none"
+    || name==="shd" && !["auto","FFFFFF"].includes(attr(props,"fill")??"")
     || name==="color" && /^(?:fff(?:fff)?|f[89a-f]f[89a-f]f[89a-f])$/i.test(attr(props,"val")??"")
     || name==="sz" && Number(attr(props,"val"))<6;
   if (zip.has("word/_rels/document.xml.rels")) {
@@ -26,6 +41,7 @@ export async function visibleWord(zip:ZipArchive, xml:XmlTools, budget:number):P
     });
   }
   type Style={parent?:string; hidden?:boolean; level?:number};
+  const defaultStyles:string[]=[];
   const styles=new Map<string,Style>();
   if (zip.has("word/styles.xml")) {
     let active:Style|undefined,defaults=false;
@@ -36,7 +52,8 @@ export async function visibleWord(zip:ZipArchive, xml:XmlTools, budget:number):P
         const id=attr(s,"styleId")??"";
         if (!id || styles.has(id)) reject();
         styles.set(id,active={});
-        defaults=!!attr(s,"default");
+        defaults=["1","true","on"].includes(attr(s,"default")??"");
+        if(defaults) defaultStyles.push(id);
       } else if(unsafe(tag,s)){
         if(!active || defaults) return reject();
         active.hidden=true;
@@ -62,8 +79,9 @@ export async function visibleWord(zip:ZipArchive, xml:XmlTools, budget:number):P
     }
     return info;
   }
+  for(const id of defaultStyles) if(style(id).hidden) reject();
   const doc=await part("word/document.xml");
-  if(!/<w:document\b/.test(doc) || !/<w:body\b/.test(doc)) reject();
+  if(!/<w:document\b[^>]*\bxmlns:w=["']http:\/\/schemas\.openxmlformats\.org\/wordprocessingml\/2006\/main["']/.test(doc) || !/<w:body\b/.test(doc)) reject();
   const stack:string[]=[], blocks:VisibleBlock[]=[], titles:string[]=[];
   let count=0,omitted=zip.names.some(n=>/^word\/(?:header|footer|footnotes|endnotes|comments|media)/i.test(n)) ? 1 : 0;
   let para="",run="",runHidden=false,paraHidden=false,ignore=0,level:number|undefined;

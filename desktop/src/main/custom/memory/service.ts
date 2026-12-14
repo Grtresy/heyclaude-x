@@ -15,6 +15,7 @@ export class Projects {
   private requests=new Map<number,Pending>();
   private starting=new Map<string,{epoch:string;ready:Promise<void>}>();
   private closed=false;
+  private changing=new Set<string>();
   private selections=new Map<string,{root:string;identity:string;expires:number}>();
   constructor(private script:string,private safety:Safety,endpoint:(owner:string)=>string,private changed:(id:string)=>void) {
     this.catalog=new ProjectCatalog(safety,endpoint);
@@ -90,6 +91,7 @@ export class Projects {
     return ready;
   }
   private async request<K extends Exclude<Method,"start"|"stop">>(id:string,method:K,data:Operations[K][0]) {
+    if(this.changing.has(id)) throw unavailable();
     const scope=this.catalog.get(id);
     await this.ensure(scope);
     if(scope.epoch!==this.catalog.get(id).epoch) throw unavailable();
@@ -98,27 +100,35 @@ export class Projects {
     return answer;
   }
   startAll(wake=false) {
-    for(const p of this.catalog.all) if(p.enabled) {
+    for(const p of this.catalog.all) if(p.enabled && !this.changing.has(p.id)) {
       try { void (wake?this.refresh(p.id):this.ensure(this.catalog.get(p.id))).catch(()=>this.changed(p.id)); }
       catch { this.changed(p.id); }
     }
   }
   async configure(id:string,patch:ProjectChange|"remove"|"rebuild") {
+    if(this.changing.has(id)) throw unavailable();
     const scope=this.catalog.get(id,true);
+    this.changing.add(id);
     this.cancel(id);
     this.starting.delete(id);
     try {
+      // Keep a paused entry until the worker confirms disk cleanup. A crash leaves a retry path.
+      const next=patch==="remove" || patch==="rebuild" ? {} : patch;
+      const resume=patch!=="remove" && (next.enabled??scope.enabled);
+      this.catalog.configure(id,{...next,enabled:false});
+      this.changed(id);
+      await this.call(scope,"stop",{home:this.catalog.home,action:"purge"});
       if(patch==="remove") this.catalog.remove(id);
-      else this.catalog.configure(id,patch==="rebuild"?{}:patch);
+      else if(resume) this.catalog.configure(id,{enabled:true});
     } catch(error) {
       // Even if committing a revocation fails, stop reading the old scope.
       this.catalog.revoke(id);
       void this.call(scope,"stop",{home:this.catalog.home,action:"close"}).catch(()=>{});
-      this.changed(id);
       throw error;
+    } finally {
+      this.changing.delete(id);
+      this.changed(id);
     }
-    this.changed(id);
-    await this.call(scope,"stop",{home:this.catalog.home,action:patch==="rebuild"?"rebuild":"purge"});
     if(patch!=="remove" && this.catalog.get(id,true).enabled) await this.ensure(this.catalog.get(id));
   }
   allow(id:string,owner:string,level:AccessLevel) {

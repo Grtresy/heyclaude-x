@@ -1,8 +1,8 @@
 import { watch, type FSWatcher } from "node:fs";
 import path from "node:path";
-import { ProjectIndex, clearIndex, isolateBrokenIndex } from "./project-index";
+import { ProjectIndex, clearIndex } from "./project-index";
 import { databaseHome } from "./catalog";
-import { projectRoot, type Safety, type Scope } from "./paths";
+import { allowed, projectRoot, type Safety, type Scope } from "./paths";
 import type { Request, Response } from "./rpc";
 
 const reply=(response:Response)=>process.parentPort.postMessage(response);
@@ -23,14 +23,14 @@ class Active {
     const schedule=(rel?:string)=>{
       if(this.stopped) return;
       try { this.index.invalidate(rel); } catch { this.index.invalidate(); }
-      reply({changed:scope.id});
+      if(!this.timer) reply({changed:scope.id});
       clearTimeout(this.timer);
       this.timer=setTimeout(()=>this.scan(),200);
     };
     try {
       this.listener=watch(scope.root,{recursive:true},(_event,f)=>{
         const rel=f ? f.split(path.sep).join("/") : undefined;
-        schedule(rel);
+        if(!rel || allowed(scope,rel)) schedule(rel);
       });
       this.listener.on("error",()=>{this.listener?.close();this.listener=undefined;schedule();});
     } catch { /* portable fallback below */ }
@@ -39,6 +39,7 @@ class Active {
   }
   scan(retry=false) {
     clearTimeout(this.timer);
+    this.timer=undefined;
     void this.index.scan(retry).catch(()=>{}).finally(()=>{ if(!this.stopped) reply({changed:this.scope.id}); });
   }
   close() {
@@ -55,8 +56,7 @@ async function dispatch(m:Request) {
   if(m.method==="stop") {
     existing?.close();
     active.delete(m.project);
-    if (m.data.action==="purge") clearIndex(m.data.home,m.project);
-    if (m.data.action==="rebuild") isolateBrokenIndex(m.data.home,m.project);
+    if (m.data.action!=="close") clearIndex(m.data.home,m.project);
     return;
   }
   if(m.method==="start") {

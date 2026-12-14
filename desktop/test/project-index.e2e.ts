@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { makeDocx,makePdf,wordParagraph } from "../../test/fixtures/documents";
 import { desktopLab } from "./fixtures/desktop-lab";
@@ -78,7 +78,11 @@ try {
   assert(!existsSync(db));
   await lab.page.evaluate(id=>window.heyclaude.configureProject(id,{enabled:true}),project);
   await confirm(async()=>!!(await search("过夜")).matches.length,"resume failed");
+  await lab.page.evaluate(id=>window.heyclaude.configureProject(id,"rebuild"),project);
+  await confirm(async()=>!!(await search("过夜")).matches.length,"rebuild failed");
+  await lab.page.evaluate(([id,c])=>window.heyclaude.projectRead(id,c),[project,citation] as const);
   await lab.page.evaluate(id=>window.heyclaude.configureProject(id,"remove"),project);
+  assert(!readdirSync(path.dirname(db)).some(name=>name.startsWith(path.basename(db))));
   assert(!existsSync(db));
   assert.equal((await lab.page.evaluate(()=>window.heyclaude.projects())).length,0);
   assert(readFileSync(moved,"utf8").includes("新增路标"));

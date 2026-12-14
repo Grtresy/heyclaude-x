@@ -57,3 +57,23 @@ test("PDF: physical page, scan gap, no reading invisible, overpainted or encrypt
     assert.deepEqual((await parseDocument(doc,"pdf")).passages,[]);
   }
 });
+
+test("skip formatted labels, ambiguous main parts, inherited defaults, table values and overlapping PDF text",async()=>{
+  for(const s of ["**密码**： DEMO1234","| 密码 | DEMO1234 |","ｐａｓｓｗｏｒｄ：DEMO1234","https://example:demo@sample.invalid","<!--private-->"]) {
+    assert.equal((await parseDocument(Buffer.from(s),"md")).passages.length,0);
+  }
+  const fenced=await parseDocument(Buffer.from("# 标题\n~~~\n# 假标题\n~~~\n\n正文"),"md");
+  assert.equal(fenced.passages.at(-1)?.heading,"标题");
+  const hidden=WORD_STYLES.replace("</w:styles>",'<w:style w:styleId="Gone"><w:vanish/></w:style><w:style w:default="1" w:styleId="Normal"><w:basedOn w:val="Gone"/></w:style></w:styles>');
+  for(const doc of [
+    makeDocx(wordParagraph("旧版"),{"_rels/.rels":'<Relationships><Relationship Type="test/officeDocument" Target="word/other.xml"/></Relationships>'}),
+    makeDocx(wordParagraph("旧版"),{"[Content_Types].xml":"<Types/>"}),
+    makeDocx(wordParagraph("隐藏"),{"word/styles.xml":hidden}),
+    makeDocx(wordParagraph("",{raw:'<w:r><w:rPr><w:highlight w:val="black"/><w:color w:val="000000"/></w:rPr><w:t>不显示</w:t></w:r>'})),
+    makeDocx(wordTable([["密码：","DEMO_VALUE_123"]]))
+  ]) assert.equal((await parseDocument(doc,"docx")).passages.length,0);
+  const stream=(text:string)=>makePdf([["unused"]],{stream:{filter:"FlateDecode",data:deflateSync(Buffer.from(text))}});
+  const left="BT /F1 12 Tf 72 760 Td (Example) Tj ET";
+  assert.equal((await parseDocument(stream(left+" "+left.replace("Example","XXXXXXX")),"pdf")).passages.length,0);
+  assert.equal((await parseDocument(stream("1 0 0 1 0 0 cm "+left),"pdf")).passages.length,1);
+});

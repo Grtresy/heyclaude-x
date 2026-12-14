@@ -3,7 +3,7 @@ const tokenizer=new Intl.Segmenter("zh-CN",{granularity:"word"});
 const skip=new Set("是否 这个 什么 怎么 一下 可以 哪个 还有 现在 告诉 请问 有关 根据 之前 当时 查找 我们 情况 帮我 找到 then the what when where which with are was were from have".split(" "));
 export const normalize=(s:string)=>s.normalize("NFKC").toLowerCase().replace(/[‐‑‒–—−]/g,"-");
 export function exactKeys(s:string) {
-  const found=normalize(s).match(/(?<![a-z0-9_])(?:[a-z][a-z0-9]{0,20}[-_]\d+[a-z0-9]*(?:[-_][a-z0-9]+)*|[a-z]{1,10}\d{2,}[a-z]?)(?![a-z0-9_-])/g)??[];
+  const found=normalize(s).match(/(?<![a-z0-9_-])(?:[a-z][a-z0-9]{0,20}(?:[-_][a-z0-9]{1,24})*[-_]\d+[a-z0-9]*(?:[-_][a-z0-9]+)*|[a-z]{1,10}\d{2,}[a-z]?)(?![a-z0-9_-])/g)??[];
   return [...new Set(found)];
 }
 function codes(s:string) { return exactKeys(s).map(t=>"k"+Buffer.from(t).toString("hex")); }
@@ -16,9 +16,9 @@ export function bigrams(s:string) {
     return a.slice(1).map((x,i)=>a[i]+x);
   });
 }
-export function lexicalFields(text:string,title:string,context="") {
-  const combined=context+text;
-  return [tokens(combined).join(" "),bigrams(combined).join(" "),codes(title+"\n"+text).join(" "),
+export function lexicalFields(text:string,title:string,adjacent="") {
+  const edge=adjacent ? bigrams(text.slice(-1)+adjacent.slice(0,1)) : [];
+  return [tokens(text).join(" "),[...bigrams(text),...edge].join(" "),codes(title+"\n"+text).join(" "),
     [...tokens(title),...bigrams(title)].join(" ")];
 }
 const clause=(key:string,terms:string[])=>key+" : ("+[...new Set(terms)].slice(0,48)

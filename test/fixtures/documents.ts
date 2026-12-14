@@ -54,7 +54,7 @@ const escapeXml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&
 const relationships = (items: Array<[id: string, type: string, target: string]>) =>
   `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${items.map(([id, type, target]) => `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"/>`).join("")}</Relationships>`;
 const packageFiles = (main: string): ZipEntry[] => [
-  { name: "[Content_Types].xml", data: `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>` },
+  { name: "[Content_Types].xml", data: `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/>${main==="word/document.xml"?'<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>':""}</Types>` },
   { name: "_rels/.rels", data: relationships([["rId1", "officeDocument", main]]) },
 ];
 
@@ -91,7 +91,7 @@ export function makeDocx(body: string, files: Record<string, string | Buffer> = 
     "word/numbering.xml": WORD_NUMBERING,
     ...files,
   };
-  return makeZip([...packageFiles("word/document.xml"), ...Object.entries(parts).map(([name, data]) => ({ name, data }))]);
+  return makeZip([...packageFiles("word/document.xml").filter(p=>!(p.name in parts)), ...Object.entries(parts).map(([name, data]) => ({ name, data }))]);
 }
 
 // ---- Excel ----

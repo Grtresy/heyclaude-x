@@ -59,7 +59,7 @@ export function createPdfExtractor(nodeRequire: NodeJS.Require, importModule: (u
       // Reject unknown operators (including paths, masks, images, transparency, layers or clipping).
       const plain = new Set(["beginText","endText","dependency","setFont","moveText","setLeading",
         "showText","nextLine","setTextMatrix","setLeadingMoveText","setCharSpacing","setWordSpacing",
-        "save","restore","setHScale","setTextRise","setTextRenderingMode","setFillRGBColor"].map(k=>pdfjs.OPS[k]));
+        "save","restore","transform","setHScale","setTextRise","setTextRenderingMode","setFillRGBColor"].map(k=>pdfjs.OPS[k]));
       const visible:VisibleDocument={count:total,blocks:[],omitted:0};
       let budget=config.maxChars ?? 0;
       for(let n=1;n<=Math.min(total,config.maxPages);n++){
@@ -73,7 +73,14 @@ export function createPdfExtractor(nodeRequire: NodeJS.Require, importModule: (u
             const args=argsArray[i];
             if (code===pdfjs.OPS.setTextRenderingMode) return args[0]===0;
             if (code===pdfjs.OPS.setFillRGBColor) return args[0]==="#000000" || (args[0]===0 && args[1]===0 && args[2]===0);
-            if (code===pdfjs.OPS.setFont) return args[1]>=4 && args[1]<=160;
+            if (code===pdfjs.OPS.setFont) {
+              const font=p.commonObjs.get(args[0]);
+              return !!font && !font.isType3Font && !font.error && args[1]>=4 && args[1]<=160;
+            }
+            if (code===pdfjs.OPS.transform) return [1,0,0,1,0,0].every((n,i)=>args[i]===n);
+            if (code===pdfjs.OPS.setHScale) return args[0]>=50 && args[0]<=200;
+            if (code===pdfjs.OPS.setCharSpacing || code===pdfjs.OPS.setWordSpacing) return args[0]>=0;
+            if (code===pdfjs.OPS.showText) return Array.isArray(args[0]) && args[0].every((g:unknown)=>typeof g!=="number" || g<=120);
             if (code===pdfjs.OPS.setTextMatrix) {
               const m=typeof args[0]==="number" ? args : args[0];
               return m[0]>0 && m[1]===0 && m[2]===0 && m[3]>0;
@@ -83,11 +90,19 @@ export function createPdfExtractor(nodeRequire: NodeJS.Require, importModule: (u
           const content=await p.getTextContent({includeMarkedContent:true});
           let raw="",valid=true;
           const [l,b,r,t]=p.view;
+          const boxes:{x:number;y:number;w:number;h:number}[]=[];
+          if(content.items.length>3500) continue;
           for(const item of content.items) {
             if(typeof item.str!=="string") { valid=false; break; }
             const [a,c,d,e,x,y]=item.transform;
             if (item.str.trim() && (!(a>=3 && e>=3 && c===0 && d===0 && item.width>0 && item.height>=3) ||
                 !(x>=l && y>=b && x+item.width<=r+0.01 && y+item.height<=t+0.01))) { valid=false; break; }
+            if(item.str.trim()) {
+              const w=item.width,h=item.height;
+              if(boxes.some(q=>Math.min(x+w,q.x+q.w)-Math.max(x,q.x)>0.25*Math.min(w,q.w) &&
+                  Math.min(y+h,q.y+q.h)-Math.max(y,q.y)>0.45*Math.min(h,q.h))) {valid=false;break;}
+              boxes.push({x,y,w,h});
+            }
             raw+=item.str+(item.hasEOL?"\n":"");
           }
           raw=raw.trim();

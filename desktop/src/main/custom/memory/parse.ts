@@ -2,11 +2,14 @@ import { documentSignature, extractDocument } from "../../../../../src/client/do
 import type { Passage, SourceState } from "../../../shared/projects";
 import { MAX_TEXT } from "./paths";
 
-export const parserVersion = "visible-1";
+export const parserVersion = "visible-2";
 export type Extraction = { state:Exclude<SourceState,"pending">; passages:Passage[]; reason?:string };
-export const unsafeText = (s:string) =>
-  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufffd]/u.test(s) ||
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|sk-(?:ant-)?|AKIA|xox[baprs]-)[\w-]{12,}|(?:password|api[_ -]?key|access[_ -]?token|secret|authorization|口令|密码|私钥|密钥)\s*["']?\s*[:=：]\s*["']?\S{4,}/i.test(s);
+export const unsafeText = (s:string) => {
+  const plain=s.normalize("NFKC").replace(/[\x60*~\u200b-\u200f\ufeff]/g,"").replace(/__+/g,"");
+  return /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufffd]/u.test(plain) ||
+  /[a-z]+:\/\/[^\s\/:@]+:[^\s\/@]+@/i.test(plain) ||
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|sk-(?:ant-)?|AKIA|xox[baprs]-)[\w-]{12,}|(?:password|api[_ -]?key|access[_ -]?token|secret|authorization|口令|密码|私钥|密钥)[ \t]*["']?\s*(?:[:=|]|\n)\s*["']?\S{4,}/i.test(plain);
+};
 
 const refusal=(reason:string):Extraction=>({state:"skipped",passages:[],reason});
 
@@ -19,6 +22,14 @@ function splitText(text:string, emit:(body:string)=>void) {
       let at=end;
       while(at>from+350 && !/[。！？；.!?;\n]/.test(text[at-1])) at--;
       if(at>from+350) end=at;
+      const keyChar=(c:string)=>/[a-z0-9_\-‐‑‒–—−]/i.test(c.normalize("NFKC"));
+      // A split inside H-010 would invent H-01. Keep long runs out of the index.
+      if(keyChar(text[end-1]) && keyChar(text[end])) {
+        let start=end;
+        while(start>from && keyChar(text[start-1])) start--;
+        if(start===from) throw new Error("unbounded identifier");
+        end=start;
+      }
       if(/[\uD800-\uDBFF]/u.test(text[end-1])) end--;
     }
     const slice=text.slice(from,end);
@@ -28,6 +39,8 @@ function splitText(text:string, emit:(body:string)=>void) {
 }
 export function extractPlain(content:string,markdown:boolean):Extraction {
   if(unsafeText(content) || content.startsWith("%PDF-")) return refusal("非普通文本或存在敏感内容");
+  if(markdown && /<!--|<\s*(?:script|style|template)\b|\shidden[\s=>]/i.test(content)) return refusal("含隐藏标记，请手动核对");
+  let fence="";
   const passages:Passage[]=[];
   const headings:string[]=[];
   let first=1, last=1, block="";
@@ -40,7 +53,12 @@ export function extractPlain(content:string,markdown:boolean):Extraction {
   const lines=content.split(/\r\n?|\n/);
   if(lines.length>100_000) return refusal("行数超过安全上限");
   for (const [i,line] of lines.entries()) {
-    const title=markdown && /^(#{1,6})\s+(.+)/.exec(line);
+    const marker=markdown && /^ {0,3}(\x60{3,}|~{3,})(.*)$/.exec(line);
+    if(marker) {
+      if(!fence) fence=marker[1];
+      else if(marker[1].startsWith(fence) && !marker[2].trim()) fence="";
+    }
+    const title=markdown && !fence && /^(#{1,6})\s+(.+)/.exec(line);
     if (!line.trim() || title || (block && block.length+line.length>560)) flush();
     if (!line.trim()) continue;
     if (title) { headings.length=title[1].length-1; headings.push(title[2].trim().slice(0,128)); }
@@ -68,6 +86,7 @@ export async function parseDocument(bytes:Uint8Array,kind:string,signal?:AbortSi
     signal?.throwIfAborted();
     if(result.truncated || !visible?.blocks.length) return refusal(kind==="pdf" ? "扫描、遮盖或无可核验的文本页" : "无可核验的正文");
     const passages:Passage[]=[];
+    if(unsafeText(visible.blocks.map(b=>b.text).join("\n"))) return refusal("可能含敏感内容，请手动核对");
     for(const block of visible.blocks) {
       if(unsafeText(block.text) || unsafeText(block.heading??"")) return refusal("可能含敏感内容，请手动核对");
       splitText(block.text,text=>passages.push({part:passages.length,text,locator:"第 "+block.number+(kind==="pdf"?" 页":" 段"),heading:block.heading}));

@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { renameSync, unlinkSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, renameSync, unlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { makeDocx,makePdf,wordParagraph } from "../../test/fixtures/documents";
 import { projectLab } from "./fixtures/project-lab";
-import { dbFile, isolateBrokenIndex, ProjectIndex } from "../src/main/custom/memory/project-index";
+import { dbFile, clearIndex, ProjectIndex } from "../src/main/custom/memory/project-index";
 import { parseDocument } from "../src/main/custom/memory/parse";
 
 test("actual SQLite: mixed formats, CJK short words, exact keys, source paging and isolated projects",async t=>{
@@ -126,11 +128,73 @@ test("corruption stops the affected index only. Explicit recovery keeps exclusio
   writeFileSync(name,"corrupt");
   assert.throws(()=>new ProjectIndex(next,catalog.home),/损坏/);
   assert.equal(readFileSync(name,"utf8"),"corrupt");
-  isolateBrokenIndex(catalog.home,next.id);
+  const old=name+".damaged-"+randomUUID();
+  writeFileSync(old,"obsolete copy");
+  writeFileSync(old+"-wal","old pages");
+  writeFileSync(name+".other","unrelated");
+  clearIndex(catalog.home,next.id);
+  assert(!existsSync(old) && !existsSync(old+"-wal") && existsSync(name+".other"));
   const db=new ProjectIndex(next,catalog.home);
   t.after(()=>db.close());
   await db.scan();
   assert.equal(db.list().total,1);
   assert.equal(db.lookup("原文").matches.length,1);
   assert.equal(readFileSync(visible,"utf8"),"保留原文");
+});
+
+test("no cross-page snippets, intact identifiers, short words, and only real same-paragraph bridges",async t=>{
+  const {scope,catalog,file}=projectLab(t);
+  file("1.pdf",makePdf([["flightconfirmation"],["other"]]));
+  file("2.docx",makeDocx(wordParagraph("橙色晚霞")+wordParagraph("无关事项")));
+  file("3.md","段".repeat(556)+"H-010 乙组");
+  file("4.txt","行".repeat(559)+"火车票");
+  file("5.txt","A-H-01 北");
+  file("6.txt","H-01 北京出发");
+  const db=new ProjectIndex(scope,catalog.home);
+  t.after(()=>db.close());
+  await db.scan();
+  assert.deepEqual(db.lookup("flightconfirmation").matches.map(m=>m.locator),["第 1 页"]);
+  assert.deepEqual(db.lookup("晚霞").matches.map(m=>m.locator),["第 1 段"]);
+  assert.deepEqual(db.lookup("H-010").matches.map(m=>m.source.name),["3.md"]);
+  assert.deepEqual(db.lookup("H-01").matches.map(m=>m.source.name),["6.txt"]);
+  assert.deepEqual(db.lookup("A-H-01").matches.map(m=>m.source.name),["5.txt"]);
+  assert.equal(db.lookup("北").matches.length,2);
+  const [hit]=db.lookup("火车").matches;
+  assert.match(hit.text,/火车票/);
+  assert.equal(db.read(hit.source.id,hit.source.version).passages.map(p=>p.text).join(""),"行".repeat(559)+"火车票");
+});
+
+test("an earlier file changed while checking a later reference invalidates the whole set",async t=>{
+  const {scope,catalog,file}=projectLab(t);
+  const original=file("1.txt","甲地集合");
+  file("2.txt","乙地解散");
+  const db=new ProjectIndex(scope,catalog.home);
+  t.after(()=>db.close());
+  await db.scan();
+  const refs=db.list().sources;
+  const prior=db["requireSource"].bind(db);
+  let changed=false;
+  db["requireSource"]=(id:string,v:string)=>{
+    if(!changed && id===refs[1].id) {writeFileSync(original,"集合安排有变");changed=true;}
+    return prior(id,v);
+  };
+  await assert.rejects(db.validate(refs));
+  assert(changed);
+});
+
+test("refresh after parser upgrade discards stale postings and preserves only matching location identities",async t=>{
+  const {scope,catalog,file}=projectLab(t);
+  file("1.md","正常材料");
+  const db=new ProjectIndex(scope,catalog.home,async()=>({state:"ready",passages:[{part:0,text:"旧版残留",locator:"第 1 行"}]}));
+  await db.scan();
+  const old=db.list().sources[0];
+  db.close();
+  const raw=new DatabaseSync(dbFile(catalog.home,scope.id));
+  raw.exec("UPDATE meta SET parser='obsolete'");
+  raw.close();
+  const fresh=new ProjectIndex(scope,catalog.home);
+  t.after(()=>fresh.close());
+  await fresh.scan();
+  assert.equal(fresh.lookup("旧版残留").matches.length,0);
+  assert.equal(fresh.lookup("正常材料").matches[0].source.id,old.id);
 });

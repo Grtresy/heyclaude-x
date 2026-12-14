@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, renameSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readdirSync, unlinkSync } from "node:fs";
 import { setImmediate as yieldLoop } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
@@ -34,23 +33,23 @@ export const dbFile=(home:string,id:string)=>{
 };
 function inspectDb(file:string) {
   for(const extra of ["","-wal","-shm","-journal"]) {
-    if (!existsSync(file+extra)) continue;
-    const st=lstatSync(file+extra);
+    const st=lstatSync(file+extra,{throwIfNoEntry:false});
+    if (!st) continue;
     if (!st.isFile() || st.nlink!==1 || (process.getuid && st.uid!==process.getuid())) throw new Error("索引文件无效");
   }
 }
 export function clearIndex(home:string,id:string) {
   const name=dbFile(home,id);
   privateFolder(home);
-  inspectDb(name);
-  for(const suffix of ["-wal","-shm","-journal",""]) if(existsSync(name+suffix)) unlinkSync(name+suffix);
-}
-/** Rebuilding never touches the catalog, decisions or source documents. Keep a damaged file out of the active path. */
-export function isolateBrokenIndex(home:string,id:string) {
-  const name=dbFile(home,id);
-  inspectDb(name);
-  const backup=name+".damaged-"+randomUUID();
-  for(const suffix of ["","-wal","-shm","-journal"]) if(existsSync(name+suffix)) renameSync(name+suffix,backup+suffix);
+  const files=new Set([name]);
+  const prefix=path.basename(name)+".damaged-";
+  for(const file of readdirSync(home)) {
+    if (!file.startsWith(prefix)) continue;
+    const tag=file.slice(prefix.length).replace(/-(?:wal|shm|journal)$/,"");
+    if(uuid(tag)) files.add(name+".damaged-"+tag);
+  }
+  for (const file of files) inspectDb(file);
+  for (const file of files) for(const suffix of ["-wal","-shm","-journal",""]) if(existsSync(file+suffix)) unlinkSync(file+suffix);
 }
 const source=(r:Row):Source=>({id:r.id,name:r.rel,version:r.version,size:r.size,state:r.state,
   kind:r.kind,reason:r.reason??undefined,count:r.count,observedAt:r.observedAt});
@@ -102,6 +101,7 @@ export class ProjectIndex {
     catch(error){ this.db.exec("ROLLBACK"); throw error; }
   }
   purge() {
+    this.generation++;
     this.task?.abort();
     this.ready=false;
     this.transaction(()=>{
@@ -132,6 +132,7 @@ export class ProjectIndex {
     else this.ready=false;
   }
   private invalidateRow(r:Row) {
+    this.generation++;
     this.transaction(()=>{
       this.db.prepare("DELETE FROM parts WHERE source=?").run(r.id);
       this.db.prepare("UPDATE sources SET state='pending',reason=NULL,count=0,version='',digest=NULL WHERE id=?").run(r.id);
@@ -170,7 +171,7 @@ export class ProjectIndex {
         const old=before.get(entry.rel);
         before.delete(entry.rel);
         if(old && old.stamp===entry.stamp && old.state!=="pending" && !(retry && old.state==="failed")) continue;
-        const id=old?.id??randomUUID();
+        const id=old?.id??sha(JSON.stringify([this.scope.id,entry.rel])).slice(0,32);
         if(old) remove.run(id);
         insert.run(id,entry.rel,entry.stamp,entry.kind,entry.size,"",entry.skip ? "skipped":"pending",entry.skip??null,Date.now());
         if(!entry.skip) pending.push({id,entry});
@@ -181,11 +182,11 @@ export class ProjectIndex {
   }
   private async publish(id:string,entry:Entry,digest:string,result:Extraction,signal:AbortSignal) {
     const entries:{p:Passage;fields:string[]}[]=[];
-    let previous="";
     for (const p of result.passages) {
       const title=path.basename(entry.rel)+" "+(p.heading??"");
-      entries.push({p,fields:lexicalFields(p.text,title,previous)});
-      previous=p.text.slice(-60)+" ";
+      const next=result.passages[p.part+1];
+      const adjacent=next?.locator===p.locator && next.heading===p.heading ? next.text : "";
+      entries.push({p,fields:lexicalFields(p.text,title,adjacent)});
       if(entries.length%64===0) {await yieldLoop(); signal.throwIfAborted();}
     }
     const version=sha(JSON.stringify([this.scope.id,entry.rel,entry.stamp,digest,parserVersion]));
@@ -259,12 +260,15 @@ export class ProjectIndex {
   async validate(citations:readonly Pick<Citation,"id"|"version">[]) {
     this.assertUsable();
     const generation=this.generation;
-    for (const c of new Map(citations.map(c=>[c.id+":"+c.version,c])).values()) {
+    const refs=[...new Map(citations.map(c=>[c.id+":"+c.version,c])).values()];
+    for (const c of refs) {
       const r=this.requireSource(c.id,c.version);
       const bytes=await readSource(this.scope,r);
       if(this.closed || this.generation!==generation || sha(bytes)!==r.digest) throw new Error("来源已改变");
-      this.requireSource(c.id,c.version);
     }
+    // The first file could have moved while the last hash was being checked.
+    this.assertUsable();
+    for (const c of refs) this.requireSource(c.id,c.version);
   }
   read(id:string,version:string,start=0,limit=16):Reading {
     const r=this.requireSource(id,version);
@@ -282,15 +286,29 @@ export class ProjectIndex {
     const hits=(query ? this.db.prepare(fields+"JOIN ft ON ft.rowid=p.id WHERE ft MATCH ? ORDER BY bm25(ft,2,1,12,3),s.rel,p.part LIMIT ?")
       .all(query,Math.max(48,limit*2)) : []) as unknown as Hit[];
     const needle=normalize(q.trim());
-    if(needle && needle.length<=2 && !hits.length) hits.push(...this.db.prepare(fields+"WHERE instr(lower(p.body),?)>0 OR instr(lower(s.rel),?)>0 ORDER BY s.rel,p.part LIMIT ?")
+    if(needle && needle.length<=2) hits.push(...this.db.prepare(fields+"WHERE instr(lower(p.body),?)>0 OR instr(lower(s.rel),?)>0 ORDER BY s.rel,p.part LIMIT ?")
       .all(needle,needle,limit) as unknown as Hit[]);
+    const seen=new Set<string>();
     const live=new Map<string,boolean>();
     const matches:Match[]=[];
     for (const row of hits) {
+      const key=row.id+":"+row.part;
+      if(seen.has(key)) continue;
+      seen.add(key);
       if(!live.has(row.id)) live.set(row.id,this.current(row));
       if(!live.get(row.id) || !exactAllowed(q,row.rel+"\n"+(row.heading??"")+"\n"+row.body)) continue;
-      if(needle.length<=2 && !normalize(row.rel+row.body+(row.heading??"")).includes(needle)) continue;
-      matches.push({...passage(row),source:source(row)});
+      const hit=passage(row);
+      if(row.part+1<row.count && !normalize(row.body).includes(needle)) {
+        // Only a pair crossing a split within one page/paragraph needs the adjoining span.
+        const next=this.db.prepare("SELECT body FROM parts WHERE source=? AND part=? AND locator=?").get(row.id,row.part+1,row.locator);
+        if(next) {
+          const right=String(next.body).slice(0,96).replace(/[\uD800-\uDBFF]$/u,"");
+          const pair=normalize(row.body.slice(-1)+right.slice(0,1));
+          if(pair.length===2 && needle.includes(pair)) hit.text+=right;
+        }
+      }
+      if(needle.length<=2 && ![row.rel,hit.text,row.heading??""].some(text=>normalize(text).includes(needle))) continue;
+      matches.push({...hit,source:source(row)});
       if(matches.length===limit) break;
     }
     return {matches,coverage:this.coverage(),method:"词法"};
