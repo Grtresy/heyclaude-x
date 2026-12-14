@@ -33,7 +33,7 @@ export interface Coverage {
 }
 export interface SourcePage { stamp?:string; sources: Source[]; total:number; coverage:Coverage }
 export interface Reading { source:Source; passages:Passage[]; next?:number }
-export interface SearchResult { matches:Match[]; coverage:Coverage; method:string }
+export interface SearchResult { truncated?:boolean; matches:Match[]; coverage:Coverage; method:string }
 
 export interface ProjectApi {
   projects():Promise<Project[]>;

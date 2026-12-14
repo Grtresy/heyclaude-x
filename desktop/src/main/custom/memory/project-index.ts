@@ -346,7 +346,17 @@ export class ProjectIndex {
     const needle=normalize(q.trim());
     const join="JOIN ft ON ft.rowid=p.id WHERE ft MATCH ? AND instr(s.rel,?)=1 ";
     const cap=Math.max(48,limit*2);
-    let hits:Hit[]=[];
+    let hits:Hit[]=[],truncated=false;
+    // The initial ranked candidates can be almost identical in a ledger or exported report.
+    // Expand only duplicate-heavy queries. Keep a hard physical bound and report incomplete coverage.
+    const take=(fetch:(n:number)=>Hit[])=>{
+      for(let n=cap;;n=Math.min(n*4,1024)){
+        const rows=fetch(n);
+        if(rows.length<n)return rows;
+        const distinct=new Set(rows.map(row=>JSON.stringify([row.id,row.heading,row.body])));
+        if(distinct.size>limit||n>=1024){truncated=true;return rows;}
+      }
+    };
     if(query && (folder || exactKeys(q).length || [...needle].length<=2)) {
       // Only the authorized subset contributes to ranking. Round-robin sources BEFORE truncating.
       const terms=[...new Set([needle,...bigrams(q),...(needle.match(/[a-z0-9_-]{2,}/g)??[])])].slice(0,12);
@@ -354,11 +364,17 @@ export class ProjectIndex {
       const sql="WITH scoped AS MATERIALIZED ("+fields.replace(" FROM parts",",("+rank+") AS score FROM parts")+join+
         ") SELECT * FROM (SELECT *,row_number() OVER(PARTITION BY id ORDER BY score DESC,part) AS pos FROM scoped) "+
         "ORDER BY pos,score DESC,rel,part LIMIT ?";
-      hits=this.db.prepare(sql).all(...terms,query,prefix,cap) as unknown as Hit[];
-    } else if(query) hits=this.db.prepare(fields+join+"ORDER BY bm25(ft,2,1,12,3),s.rel,p.part LIMIT ?")
-      .all(query,prefix,cap) as unknown as Hit[];
-    if(needle && needle.length<=2) hits.push(...this.db.prepare(fields+"WHERE instr(s.rel,?)=1 AND (instr(lower(p.body),?)>0 OR instr(lower(s.rel),?)>0) ORDER BY s.rel,p.part LIMIT ?")
-      .all(prefix,needle,needle,limit) as unknown as Hit[]);
+      const scoped=this.db.prepare(sql);
+      hits=take(n=>scoped.all(...terms,query,prefix,n) as unknown as Hit[]);
+    } else if(query) {
+      const ranked=this.db.prepare(fields+join+"ORDER BY bm25(ft,2,1,12,3),s.rel,p.part LIMIT ?");
+      hits=take(n=>ranked.all(query,prefix,n) as unknown as Hit[]);
+    }
+    if(needle && needle.length<=2) {
+      const short=this.db.prepare(fields+"WHERE instr(s.rel,?)=1 AND (instr(lower(p.body),?)>0 OR instr(lower(s.rel),?)>0) ORDER BY s.rel,p.part LIMIT ?");
+      hits.push(...take(n=>short.all(prefix,needle,needle,n) as unknown as Hit[]));
+    }
+    const distinct=new Set<string>();
     const seen=new Set<string>();
     const live=new Map<string,boolean>();
     const matches:Match[]=[];
@@ -381,9 +397,12 @@ export class ProjectIndex {
         }
       }
       if(needle.length<=2 && ![path.posix.basename(row.rel),hit.text,row.heading??""].some(text=>normalize(text).includes(needle))) continue;
+      const identity=JSON.stringify([row.id,row.heading,hit.text]);
+      if(distinct.has(identity))continue;
+      distinct.add(identity);
+      if(matches.length===limit){truncated=true;break;}
       matches.push({...hit,source:source(row)});
-      if(matches.length===limit) break;
     }
-    return {matches,coverage:this.coverage(folder),method:"词法"};
+    return {matches,coverage:this.coverage(folder),method:"词法",...(truncated?{truncated}:{} )};
   }
 }

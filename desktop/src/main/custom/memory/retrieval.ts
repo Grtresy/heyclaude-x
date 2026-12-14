@@ -35,7 +35,7 @@ export function diverse(ranked:Match[],limit:number) {
   const known=new Set<string>();
   const counts=new Map<string,number>();
   for(const hit of ranked) {
-    const fingerprint=hit.source.id+"\n"+hit.text;
+    const fingerprint=JSON.stringify([hit.source.id,hit.heading,hit.text]);
     if(known.has(fingerprint))continue;
     known.add(fingerprint);
     const total=counts.get(hit.source.id)??0;
@@ -61,7 +61,7 @@ export async function retrieve(db:ProjectIndex,q:string,limit=10,{folder,method=
   const short=[...query].length<=2;
   if(!query || exact || short || method==="lexical") {
     const result=db.lookup(query,n,folder);
-    return {...result,matches:diverse(result.matches,amount),method:exact?"编号精确匹配":"词法"};
+    return {...result,...(result.matches.length>amount?{truncated:true}:{}),matches:diverse(result.matches,amount),method:exact?"编号精确匹配":"词法"};
   }
   const hasVectors=!!db.coverage(folder).semantic?.done;
   let vector:Match[]=[],late=false;
@@ -77,13 +77,15 @@ export async function retrieve(db:ProjectIndex,q:string,limit=10,{folder,method=
     finally {clearTimeout(timer);}
   }
   signal?.throwIfAborted();
-  if(method==="vector")return {matches:vector.slice(0,amount),coverage:db.coverage(folder),method:vector.length?"语义":"语义不可用"};
+  if(method==="vector")return {matches:diverse(vector,amount),...(late||vector.length>=n||vector.length>amount?{truncated:true}:{}),coverage:db.coverage(folder),method:vector.length?"语义":"语义不可用"};
   const base=db.lookup(query,n,folder);
   const groups=method==="hybrid"?concepts(query):[];
   const lists=[base.matches];
-  if(groups.length)lists.push(db.lookup(groups.flat().join(" ").slice(0,512),n,folder).matches);
+  const related=groups.length?db.lookup(groups.flat().join(" ").slice(0,512),n,folder):undefined;
+  if(related)lists.push(related.matches);
   if(vector.length)lists.push(vector);
-  const matches=diverse(fuse(lists),amount);
+  const matches=diverse(fuse(lists),amount+1);
+  const truncated=!!(base.truncated||related?.truncated||late||vector.length>=n||matches.length>amount);
   const label=vector.length ? "词法 + 本地语义" : late ? "语义超时或不可用 · 词法" : "词法";
-  return {matches,coverage:db.coverage(folder),method:label+(groups.length?" + 关联词":"")};
+  return {matches:matches.slice(0,amount),...(truncated?{truncated}:{}),coverage:db.coverage(folder),method:label+(groups.length?" + 关联词":"")};
 }

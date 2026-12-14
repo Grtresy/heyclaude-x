@@ -9,7 +9,8 @@ import type { Citation,Coverage,LocalEvidence,Passage,Source } from "../../../sh
 import type { ToolResult } from "../../../../../src/protocol";
 import type { Authorization } from "./catalog";
 import type { Projects } from "./service";
-import { exactKeys,exactAllowed,intactPrefix,retrievalQuery } from "./lexical";
+import {cut} from "./excerpt";
+import { exactKeys,exactAllowed,retrievalQuery } from "./lexical";
 import { sha } from "./paths";
 import { unsafeText } from "./parse";
 
@@ -41,25 +42,6 @@ type Payload={items:Record<string,unknown>[];coverage:"complete"|"partial";next?
 type Prepared={row:Record<string,unknown>;local:LocalEvidence;source:Source};
 const reference=(s:Source,p:Passage):Citation=>({id:s.id,version:s.version,part:p.part,through:p.through});
 const maxCount=2; // initial budget plus one user-approved increase
-function cut(item:EvidenceItem,budget=MAX_EVIDENCE,key?:string,tail=false):EvidenceItem|undefined {
-  if(bytes(item)<=budget)return item;
-  const chars=Array.from(item.excerpt);
-  if(tail)chars.reverse();
-  let lo=0,hi=chars.length;
-  item={...item,limited:true};
-  while(lo<hi) {
-    const n=Math.ceil((lo+hi)/2);
-    if(bytes({...item,excerpt:chars.slice(0,n).join("")})>budget)hi=n-1;
-    else lo=n;
-  }
-  if(!lo)return;
-  const fragment=intactPrefix(chars,lo);
-  const excerpt=tail?[...fragment].reverse().join(""):fragment;
-  if(key&&!exactAllowed(key,[excerpt,item.name,item.locator].join(" ")))
-    return tail?undefined:cut(item,budget,key,true);
-  return excerpt.trim()?{...item,excerpt}:undefined;
-}
-
 /** Shared size and provenance rules for project evidence and approved chat history. */
 export function composeEvidence(extras:Extras,coverage:ProjectContext["coverage"],candidates:Iterable<{item:EvidenceItem;local:LocalEvidence}>,query?:string) {
   const context:ProjectContext={items:[],...(coverage?{coverage}:{}),
@@ -74,11 +56,10 @@ export function composeEvidence(extras:Extras,coverage:ProjectContext["coverage"
     if(sizes[i]>fair){cap=fair;break;}
     remaining-=sizes[i];
   }
-  const key=query&&exactKeys(query).length?query:undefined;
   for(const {item,local} of list) {
     if(context.items.length>=6){context.coverage="partial";break;}
     if(unsafeText([item.name,item.locator,item.excerpt].join("\n"))) {context.coverage="partial";continue;}
-    const fitted=cut(item,cap,key);
+    const fitted=cut(item,cap,query);
     if(!fitted){context.coverage="partial";continue;}
     const {ref,...fields}=fitted;
     const fingerprint=sha(JSON.stringify([local.record,local.history,local.citation,fields]));
@@ -159,7 +140,7 @@ export class ProjectTurn {
     let item:EvidenceItem={ref,name,locator:place,version:source.version.slice(0,12),kind:"file",excerpt:part.text,
       ...(part.limited||source.state==="partial"?{limited:true}:{})};
     if(excerptOnly) {
-      const result=cut(item,MAX_EVIDENCE,keys.length?question:undefined);
+      const result=cut(item,MAX_EVIDENCE,question);
       if(!result || (keys.length&&!exactAllowed(question,[result.excerpt,heading,name].join(" "))))return;
       item=result;
     }
@@ -174,7 +155,7 @@ export class ProjectTurn {
     const data=await this.db.search(this.p,retrievalQuery(question),16,this.folder);
     this.check();
     const candidates:{item:EvidenceItem;local:LocalEvidence}[]=[];
-    let coverage:ProjectContext["coverage"]=extras.partial?"partial":status(data.coverage);
+    let coverage:ProjectContext["coverage"]=extras.partial||data.truncated?"partial":status(data.coverage);
     for(const {item,local} of extras.records??[]) {
       if(item.kind!==local.kind || this.folder && (item.kind!=="decision" || !local.citation))continue;
       const ref=this.ref();
@@ -271,7 +252,7 @@ export class ProjectTurn {
         if(!entry){body.coverage="partial";continue;}
         if(body.items.length>=(fields.limit??10) || !add(entry)){next=i;break;}
       }
-      if(data.matches.length>=80)body.limit=true;
+      if(data.truncated||data.matches.length>=80){body.limit=true;body.coverage="partial";}
     } else {
       const source=this.refs.get(fields.ref!)?.citation;
       if(!source)return error();

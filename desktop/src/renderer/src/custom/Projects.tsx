@@ -302,7 +302,7 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
         onChange={e=>{setQuery(e.target.value);if(e.target.value.trim()!==trimmed)setResult(undefined);setOffset(0);}} /></div>
       <div className="library-results">
         {coverage && (coverage.ignored>0 || coverage.clipped) && <p>已自动跳过 {coverage.ignored} 个位置。{coverage.clipped && "部分目录无法核验或已达扫描上限。"}</p>}
-        {trimmed && result && <p>{result.method} · {result.matches.length?"显示 "+result.matches.length+" 条匹配":"未找到可核验的匹配，请尝试换词或检查覆盖范围"}</p>}
+        {trimmed && result && <p>{result.method} · {result.matches.length?"显示 "+result.matches.length+" 条匹配":"未找到可核验的匹配，请尝试换词或检查覆盖范围"}{result.truncated?" · 仅展示部分结果，请缩小范围":""}</p>}
         {(!trimmed && listing?.total===0 && !coverage?.scanning) && <p>没有可用的资料。请检查文件夹和允许的格式。</p>}
         {(trimmed ? result?.matches : listing?.sources)?.map((row:Match|Source)=>{
           const hit="source" in row?row:undefined;

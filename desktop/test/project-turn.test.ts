@@ -234,3 +234,56 @@ test("a crowded evidence packet reserves bytes for original and counterexample w
   assert(ctx.items.every(i=>i.limited));
   assert(Buffer.byteLength(JSON.stringify(ctx))<=8192);
 });
+
+test("a long opening with obsolete details cannot outrank the subject in the middle or at the end",async t=>{
+  const {begin,index,file}=turnLab(t);
+  const prefix="旧安排是住在丙城。";
+  const change="第三站住宿改为回乙城过夜。";
+  const long=prefix+"常规材料。".repeat(98)+change;
+  file("新方案.txt",long);
+  file("另一版.txt",prefix+"行程简介。".repeat(50)+change+"行程附记。".repeat(50));
+  await index.scan();
+  const records=(["decision","decision","decision","user"] as const).map((kind,i)=>({
+    item:{kind,excerpt:long,...(i<3?{status:"confirmed" as const,conflict:true}:{})},
+    local:{kind,digest:"x",record:String(i),observedAt:1},
+  }));
+  const ctx=await begin().prepare("第三站住宿？",{records});
+  assert.equal(ctx.items.length,6);
+  assert(ctx.items.every(i=>i.limited&&i.excerpt.includes(change)));
+  assert(validContext(ctx));
+});
+
+test("repeated ledger entries cannot hide a final approval across both search paths",async t=>{
+  const {begin,index,file}=turnLab(t);
+  file("台账.md","H-01 等待审核。\n\n".repeat(90)+"H-01 审批通过。");
+  await index.scan();
+  const query="H-01 现在是什么状态？",turn=begin();
+  const ctx=await turn.prepare(query);
+  assert(ctx.items.some(i=>i.excerpt==="H-01 审批通过。"));
+  assert.equal(ctx.items.length,2);
+  const result=await turn.call(turn.grant,"check","project_search",{query});
+  assert.match(result.text,/审批通过/);
+  assert.equal(JSON.parse(result.text).items.length,2);
+});
+
+test("distinct heading contexts survive, and hitting the query ceiling is disclosed",async t=>{
+  const {begin,index,file}=turnLab(t);
+  file("审批.md","# 甲组\n\nH-33 待审\n\n# 乙组\n\nH-33 待审");
+  file("超长台账.md","H-22 仍在讨论\n\n".repeat(1026)+"H-22 已定稿");
+  await index.scan();
+  const turn=begin();
+  assert.equal((await turn.prepare("H-33")).items.length,2);
+  const result=JSON.parse((await turn.call(turn.grant,"cap","project_search",{query:"H-22"})).text);
+  assert.equal(result.coverage,"partial");
+  assert(result.limit);
+});
+
+test("the final byte budget still keeps an exact key in the middle of a long entry",async()=>{
+  const {cut}=await import("../src/main/custom/memory/excerpt");
+  const text="甲".repeat(195)+"H-010 预算不变。"+"乙".repeat(180)+"H-01 预算另议。"+"丙".repeat(210);
+  const item=cut({ref:"R15",kind:"file",excerpt:text,name:"H-01.txt"},360,"H-01 预算");
+  assert(item?.limited&&item.excerpt.includes("H-01 预算另议"));
+  assert(!item.excerpt.includes("H-010"));
+  assert(Buffer.byteLength(JSON.stringify(item))<=360);
+  assert(item.excerpt.startsWith("…")&&item.excerpt.endsWith("…"));
+});
