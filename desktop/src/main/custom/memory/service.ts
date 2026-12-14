@@ -1,3 +1,5 @@
+import { lstatSync } from "node:fs";
+import { installed, modelHome, removeModel } from "./model-files";
 import { randomUUID } from "node:crypto";
 import { utilityProcess, type UtilityProcess } from "electron";
 import type { AccessLevel, Citation, Format } from "../../../shared/projects";
@@ -5,7 +7,7 @@ import { ProjectCatalog, type Authorization } from "./catalog";
 import { type Safety, type Scope } from "./paths";
 import type { Method, Operations, Request, Response } from "./rpc";
 
-export type ProjectChange={enabled?:boolean;formats?:Format[];exclude?:string;include?:string};
+export type ProjectChange={semantic?:boolean;enabled?:boolean;formats?:Format[];exclude?:string;include?:string};
 type Pending={project:string;done:(value:unknown)=>void;fail:(e:Error)=>void;timer:NodeJS.Timeout};
 const unavailable=()=>new Error("本机资料暂不可用，请刷新项目或重新打开应用");
 export class Projects {
@@ -15,6 +17,20 @@ export class Projects {
   private requests=new Map<number,Pending>();
   private starting=new Map<string,{epoch:string;ready:Promise<void>}>();
   private closed=false;
+  private removing=false;
+  modelInfo(){
+    const present=!!lstatSync(modelHome(this.safety.userData),{throwIfNoEntry:false});
+    return {present,installed:installed(this.safety.userData)};
+  }
+  async removeModel(){
+    if(this.removing || this.changing.size)throw unavailable();
+    this.removing=true;
+    try {
+      for(const p of this.catalog.all) if(p.semantic) await this.configure(p.id,{semantic:false});
+      await removeModel(this.safety.userData);
+      this.changed("");
+    } finally {this.removing=false;}
+  }
   private changing=new Set<string>();
   private selections=new Map<string,{root:string;identity:string;expires:number}>();
   constructor(private script:string,private safety:Safety,endpoint:(owner:string)=>string,private changed:(id:string)=>void) {
@@ -108,6 +124,8 @@ export class Projects {
   async configure(id:string,patch:ProjectChange|"remove"|"rebuild") {
     if(this.changing.has(id)) throw unavailable();
     const scope=this.catalog.get(id,true);
+    if(typeof patch==="object" && patch.semantic===true && (this.removing || !installed(this.safety.userData)))
+      throw new Error("请先导入校验通过的模型");
     this.changing.add(id);
     this.cancel(id);
     this.starting.delete(id);

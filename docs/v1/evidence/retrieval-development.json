@@ -1,0 +1,529 @@
+{
+  "caseSha256": "768743a43f275d9a76e6a8d3025b5ac3213d6874743ab678b0dae9a66ece651e",
+  "model": "761b726dd34fb83930e26aab4e9ac3899aa1fa78",
+  "readyMs": 483,
+  "scores": {
+    "lexical": {
+      "key": 4,
+      "phrase": 1,
+      "cross": 0,
+      "multi": 1
+    },
+    "vector": {
+      "key": 4,
+      "phrase": 7,
+      "cross": 4,
+      "multi": 2
+    },
+    "fusion": {
+      "key": 4,
+      "phrase": 7,
+      "cross": 4,
+      "multi": 2
+    },
+    "hybrid": {
+      "key": 4,
+      "phrase": 8,
+      "cross": 4,
+      "multi": 2
+    }
+  },
+  "queries": [
+    {
+      "question": "H-01",
+      "targets": [
+        "F5"
+      ],
+      "ranks": {
+        "lexical": [
+          1
+        ],
+        "vector": [
+          1
+        ],
+        "fusion": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "H-010",
+      "targets": [
+        "F6"
+      ],
+      "ranks": {
+        "lexical": [
+          1
+        ],
+        "vector": [
+          1
+        ],
+        "fusion": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "D-12 负责人",
+      "targets": [
+        "F14"
+      ],
+      "ranks": {
+        "lexical": [
+          1
+        ],
+        "vector": [
+          1
+        ],
+        "fusion": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "E-07 要求",
+      "targets": [
+        "F11"
+      ],
+      "ranks": {
+        "lexical": [
+          1
+        ],
+        "vector": [
+          1
+        ],
+        "fusion": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "第三站晚上住哪？",
+      "targets": [
+        "F2"
+      ],
+      "ranks": {
+        "lexical": [
+          9
+        ],
+        "vector": [
+          6
+        ],
+        "fusion": [
+          8
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "遇到下雨怎么调整活动？",
+      "targets": [
+        "F16"
+      ],
+      "ranks": {
+        "lexical": [
+          0
+        ],
+        "vector": [
+          1
+        ],
+        "fusion": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "访谈对象能否在对外报道中实名出现？",
+      "targets": [
+        "F9"
+      ],
+      "ranks": {
+        "lexical": [
+          0
+        ],
+        "vector": [
+          2
+        ],
+        "fusion": [
+          2
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "飞机停飞以后怎么走？",
+      "targets": [
+        "F8"
+      ],
+      "ranks": {
+        "lexical": [
+          0
+        ],
+        "vector": [
+          1
+        ],
+        "fusion": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "借来的器材何时要还？",
+      "targets": [
+        "F20"
+      ],
+      "ranks": {
+        "lexical": [
+          0
+        ],
+        "vector": [
+          1
+        ],
+        "fusion": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "国外看病的费用靠什么保障？",
+      "targets": [
+        "F7"
+      ],
+      "ranks": {
+        "lexical": [
+          0
+        ],
+        "vector": [
+          1
+        ],
+        "fusion": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "学术交流有翻译吗？",
+      "targets": [
+        "F17"
+      ],
+      "ranks": {
+        "lexical": [
+          1
+        ],
+        "vector": [
+          1
+        ],
+        "fusion": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "交通开支如何拿回钱？",
+      "targets": [
+        "F10"
+      ],
+      "ranks": {
+        "lexical": [
+          0
+        ],
+        "vector": [
+          1
+        ],
+        "fusion": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "Why was the visit called off?",
+      "targets": [
+        "F13"
+      ],
+      "ranks": {
+        "lexical": [
+          0
+        ],
+        "vector": [
+          1
+        ],
+        "fusion": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "What adapter should I pack?",
+      "targets": [
+        "F12"
+      ],
+      "ranks": {
+        "lexical": [
+          0
+        ],
+        "vector": [
+          1
+        ],
+        "fusion": [
+          1
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "When is the CV due?",
+      "targets": [
+        "F15"
+      ],
+      "ranks": {
+        "lexical": [
+          0
+        ],
+        "vector": [
+          4
+        ],
+        "fusion": [
+          4
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "How can I claim a travel reimbursement?",
+      "targets": [
+        "F10"
+      ],
+      "ranks": {
+        "lexical": [
+          0
+        ],
+        "vector": [
+          3
+        ],
+        "fusion": [
+          4
+        ],
+        "hybrid": [
+          1
+        ]
+      }
+    },
+    {
+      "question": "第三站的过夜安排及后来变动提议",
+      "targets": [
+        "F2",
+        "F3"
+      ],
+      "ranks": {
+        "lexical": [
+          2,
+          0
+        ],
+        "vector": [
+          1,
+          13
+        ],
+        "fusion": [
+          1,
+          13
+        ],
+        "hybrid": [
+          1,
+          10
+        ]
+      }
+    },
+    {
+      "question": "去丙城那天住在哪里，为什么？",
+      "targets": [
+        "F2",
+        "F4"
+      ],
+      "ranks": {
+        "lexical": [
+          3,
+          0
+        ],
+        "vector": [
+          2,
+          4
+        ],
+        "fusion": [
+          3,
+          4
+        ],
+        "hybrid": [
+          4,
+          2
+        ]
+      }
+    },
+    {
+      "question": "联系不上队员，应该查什么文件、先找谁？",
+      "targets": [
+        "F18",
+        "F19"
+      ],
+      "ranks": {
+        "lexical": [
+          0,
+          0
+        ],
+        "vector": [
+          11,
+          1
+        ],
+        "fusion": [
+          11,
+          1
+        ],
+        "hybrid": [
+          11,
+          2
+        ]
+      }
+    },
+    {
+      "question": "确认两件事，做英文履历的截止时间和研讨语言。",
+      "targets": [
+        "F15",
+        "F17"
+      ],
+      "ranks": {
+        "lexical": [
+          2,
+          3
+        ],
+        "vector": [
+          1,
+          2
+        ],
+        "fusion": [
+          1,
+          2
+        ],
+        "hybrid": [
+          1,
+          2
+        ]
+      }
+    }
+  ],
+  "performanceData": [
+    {
+      "count": 1000,
+      "lexicalMs": 420,
+      "totalMs": 2551,
+      "disk": 6176512,
+      "peakRSSKiB": 863904,
+      "results": {
+        "lexical": {
+          "n": 100,
+          "p50": 1,
+          "p95": 1,
+          "max": 2,
+          "fallback": 0
+        },
+        "vector": {
+          "n": 100,
+          "p50": 5,
+          "p95": 6,
+          "max": 13,
+          "fallback": 0
+        },
+        "fusion": {
+          "n": 100,
+          "p50": 5,
+          "p95": 7,
+          "max": 7,
+          "fallback": 0
+        },
+        "hybrid": {
+          "n": 100,
+          "p50": 7,
+          "p95": 8,
+          "max": 9,
+          "fallback": 0
+        }
+      }
+    },
+    {
+      "count": 10000,
+      "lexicalMs": 4544,
+      "totalMs": 26006,
+      "disk": 29045200,
+      "peakRSSKiB": 872336,
+      "results": {
+        "lexical": {
+          "n": 100,
+          "p50": 4,
+          "p95": 8,
+          "max": 12,
+          "fallback": 0
+        },
+        "vector": {
+          "n": 100,
+          "p50": 23,
+          "p95": 24,
+          "max": 24,
+          "fallback": 0
+        },
+        "fusion": {
+          "n": 100,
+          "p50": 26,
+          "p95": 31,
+          "max": 33,
+          "fallback": 0
+        },
+        "hybrid": {
+          "n": 100,
+          "p50": 32,
+          "p95": 38,
+          "max": 60,
+          "fallback": 0
+        }
+      }
+    }
+  ]
+}

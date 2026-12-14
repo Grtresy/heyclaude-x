@@ -2,6 +2,8 @@ import { chmodSync, existsSync, lstatSync, readdirSync, unlinkSync } from "node:
 import { setImmediate as yieldLoop } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
+import type { Encode } from "./encoder";
+import { Vectors } from "./vectors";
 import type { Citation, Coverage, Match, Passage, Reading, SearchResult, Source, SourcePage } from "../../../shared/projects";
 import { uuid } from "../chat-workspaces";
 import { privateFolder } from "./catalog";
@@ -71,7 +73,8 @@ export class ProjectIndex {
   private lastScan?:number;
   private error?:string;
   private generation=0;
-  constructor(readonly scope:Scope,home:string,private parse:Parse=parseDocument,private notify:()=>void=()=>{}) {
+  private readonly vectors:Vectors;
+  constructor(readonly scope:Scope,home:string,private parse:Parse=parseDocument,private notify:()=>void=()=>{},encode?:Encode) {
     privateFolder(home);
     const name=dbFile(home,scope.id);
     inspectDb(name);
@@ -88,6 +91,7 @@ export class ProjectIndex {
         db.prepare("INSERT INTO meta VALUES (?,?,?)").run(scope.id,scope.epoch,parserVersion);
       });
       const meta=db.prepare("SELECT * FROM meta").get();
+      this.vectors=new Vectors(db,encode,this.notify);
       if(!meta || meta.project!==scope.id) throw new Error("wrong project");
       if(meta.epoch!==scope.epoch || meta.parser!==parserVersion || !scope.enabled) this.purge();
     } catch {
@@ -102,6 +106,7 @@ export class ProjectIndex {
   }
   purge() {
     this.generation++;
+    this.vectors.cancel();
     this.task?.abort();
     this.ready=false;
     this.transaction(()=>{
@@ -111,6 +116,7 @@ export class ProjectIndex {
     this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   }
   close() {
+    this.vectors.cancel();
     this.task?.abort();
     this.closed=true;
     this.ready=false;
@@ -125,6 +131,7 @@ export class ProjectIndex {
   invalidate(rel?:string) {
     if(this.closed) return;
     this.generation++;
+    this.vectors.cancel();
     this.task?.abort();
     if(!rel) { this.ready=false; return; }
     const r=this.db.prepare("SELECT * FROM sources WHERE rel=?").get(rel) as unknown as Row|undefined;
@@ -144,7 +151,7 @@ export class ProjectIndex {
     catch { this.invalidateRow(r); this.notify(); return false; }
   }
   coverage():Coverage {
-    const c:Coverage={total:0,complete:0,partial:0,skipped:0,failed:0,pending:0,
+    const c:Coverage={semantic:this.vectors.progress(),total:0,complete:0,partial:0,skipped:0,failed:0,pending:0,
       ignored:this.ignored,clipped:this.clipped,scanning:!!this.task,lastScan:this.lastScan,error:this.error};
     for(const row of this.db.prepare("SELECT state, count(*) AS n FROM sources GROUP BY state").all()) {
       const state=row.state as Source["state"];
@@ -211,6 +218,7 @@ export class ProjectIndex {
   }
   async scan(retry=false) {
     if (this.closed || !this.scope.enabled) throw new Error("索引已停用");
+    this.vectors.cancel();
     this.task?.abort();
     const job=this.task=new AbortController();
     const {signal}=job;
@@ -241,6 +249,7 @@ export class ProjectIndex {
         this.notify();
       }
       this.lastScan=Date.now();
+      this.vectors.build();
     } catch {
       if(!signal.aborted) {
         this.ready=false;
@@ -276,6 +285,23 @@ export class ProjectIndex {
       .all(r.id,bounded(start,0,Math.max(0,r.count-1)),bounded(limit,16,64,1)) as unknown as Hit[];
     const next=start+rows.length;
     return {source:source(r),passages:rows.map(passage),next:next<r.count ? next : undefined};
+  }
+  encoded(){return this.vectors.settled();}
+  async semantic(q:string,limit=20,signal?:AbortSignal):Promise<Match[]> {
+    this.assertUsable();
+    const generation=this.generation;
+    const rows=await this.vectors.nearest(q,bounded(limit,20,80,1),signal);
+    signal?.throwIfAborted();
+    this.assertUsable();
+    if(generation!==this.generation)throw new Error("来源已改变");
+    const read=this.db.prepare("SELECT s.*,p.part,p.locator,p.heading,p.body FROM parts p JOIN sources s ON s.id=p.source WHERE p.id=?");
+    const matches:Match[]=[];
+    for(const key of rows) {
+      const row=read.get(key) as unknown as Hit|undefined;
+      if(row && this.current(row) && exactAllowed(q,row.rel+"\n"+(row.heading??"")+"\n"+row.body))
+        matches.push({...passage(row),source:source(row)});
+    }
+    return matches;
   }
   lookup(q:string,limit=10):SearchResult {
     this.assertUsable();

@@ -29,7 +29,7 @@ function validate(data:Registry) {
   if (data?.schema !== 1 || !Number.isSafeInteger(data.revision) || !Array.isArray(data.projects)) throw new Error(corrupt);
   const keys = new Set<string>();
   for (const p of data.projects) {
-    if (!p || !uuid(p.id) || !uuid(p.epoch) || keys.has(p.id) || typeof p.enabled !== "boolean" ||
+    if (!p || !uuid(p.id) || !uuid(p.epoch) || keys.has(p.id) || typeof p.enabled !== "boolean" || (p.semantic!==undefined && typeof p.semantic!=="boolean") ||
         typeof p.root !== "string" || !path.isAbsolute(p.root) || typeof p.identity !== "string" ||
         !Array.isArray(p.excluded) || !p.excluded.every(legalRelative)) throw new Error(corrupt);
     kinds(p.formats);
@@ -101,11 +101,11 @@ export class ProjectCatalog {
   }
   list(owner?:string):Project[] {
     if (this.blocked) throw new Error(corrupt);
-    return this.all.map(({id,root,name,formats,enabled,excluded})=>{
+    return this.all.map(({id,root,name,formats,enabled,excluded,semantic})=>{
       let unavailable=false;
       try { verifyRoot(this.get(id,true)); } catch { unavailable=true; }
       const access = !unavailable && owner ? this.access(id,owner)?.level ?? "local" : "local";
-      return {id,name,root,formats,enabled,excluded,access,unavailable};
+      return {id,name,root,formats,enabled,excluded,access,unavailable,semantic};
     });
   }
   inspect(root:string) { return projectRoot(root,this.safety,this.data.projects); }
@@ -117,9 +117,13 @@ export class ProjectCatalog {
     return structuredClone(scope);
   }
   /** Apply revocations before any asynchronous cleanup. A regrant always gets a fresh epoch. */
-  configure(id:string,patch:{enabled?:boolean;formats?:Format[];exclude?:string;include?:string}) {
+  configure(id:string,patch:{semantic?:boolean;enabled?:boolean;formats?:Format[];exclude?:string;include?:string}) {
     const old=this.get(id,true);
     const next={...old,epoch:randomUUID()};
+    if (patch.semantic!==undefined) {
+      if(typeof patch.semantic!=="boolean") throw new Error("语义检索选项无效");
+      next.semantic=patch.semantic;
+    }
     if (patch.formats!==undefined) next.formats=kinds(patch.formats);
     if (patch.enabled!==undefined) {
       if (typeof patch.enabled!=="boolean") throw new Error("项目状态无效");

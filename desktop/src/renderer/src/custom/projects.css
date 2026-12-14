@@ -102,3 +102,9 @@
   .library .library-buttons button,.access-level button { font-size:12px; padding:7px 9px; }
   .project-chip small { display:none; }
 }
+
+.library-model { margin-top:auto; font-size:12px; color:var(--ink-2); padding:10px 5px; overflow:auto; max-height:50%; border-top:1px solid var(--line); flex:none; }
+.library-model summary { cursor:pointer; line-height:1.6; }
+.library .library-model p { overflow-wrap:anywhere; font-size:12px; margin:8px 0; }
+.library .library-model .link { margin-top:6px; }
+.project-settings > label { display:flex; align-items:center; gap:6px; font-size:13px; }

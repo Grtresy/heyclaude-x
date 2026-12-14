@@ -1,3 +1,7 @@
+import { fileURLToPath } from "node:url";
+import { modelHome } from "./model-files";
+import { EmbeddingQueue } from "./embedding-queue";
+import { retrieve } from "./retrieval";
 import { watch, type FSWatcher } from "node:fs";
 import path from "node:path";
 import { ProjectIndex, clearIndex } from "./project-index";
@@ -5,6 +9,11 @@ import { databaseHome } from "./catalog";
 import { allowed, projectRoot, type Safety, type Scope } from "./paths";
 import type { Request, Response } from "./rpc";
 
+let encoder:EmbeddingQueue|undefined;
+function encoding(safety:Safety){
+  encoder??=new EmbeddingQueue(fileURLToPath(new URL("./encoder-worker.js",import.meta.url)),modelHome(safety.userData));
+  return encoder.encode;
+}
 const reply=(response:Response)=>process.parentPort.postMessage(response);
 class Active {
   readonly index:ProjectIndex;
@@ -13,13 +22,15 @@ class Active {
   private refresh:NodeJS.Timeout;
   private stopped=false;
   private lastPing=0;
+  private ping?:NodeJS.Timeout;
   constructor(readonly scope:Scope,safety:Safety) {
     const root=projectRoot(scope.root,safety);
     if(root.identity!==scope.identity || !scope.enabled) throw new Error("目录身份已改变");
     this.index=new ProjectIndex(scope,databaseHome(safety.userData),undefined,()=>{
       const now=Date.now();
       if(now-this.lastPing>=200) {this.lastPing=now; reply({changed:scope.id});}
-    });
+      else if(!this.ping)this.ping=setTimeout(()=>{this.ping=undefined;reply({changed:scope.id});},200);
+    },scope.semantic?encoding(safety):undefined);
     const schedule=(rel?:string)=>{
       if(this.stopped) return;
       try { this.index.invalidate(rel); } catch { this.index.invalidate(); }
@@ -47,6 +58,7 @@ class Active {
     this.listener?.close();
     clearTimeout(this.timer);
     clearInterval(this.refresh);
+    clearTimeout(this.ping);
     this.index.close();
   }
 }
@@ -56,6 +68,7 @@ async function dispatch(m:Request) {
   if(m.method==="stop") {
     existing?.close();
     active.delete(m.project);
+    if(encoder && ![...active.values()].some(a=>a.scope.semantic)){encoder.stop();encoder=undefined;}
     if (m.data.action!=="close") clearIndex(m.data.home,m.project);
     return;
   }
@@ -71,7 +84,7 @@ async function dispatch(m:Request) {
   switch(m.method) {
     case "refresh":return existing.scan(m.data.retry);
     case "list":return db.list(m.data.offset,m.data.limit);
-    case "search":return db.lookup(m.data.q,m.data.limit);
+    case "search":return retrieve(db,m.data.q,m.data.limit);
     case "read":return db.read(m.data.id,m.data.version,m.data.start,m.data.limit);
     case "validate":return db.validate(m.data.refs);
   }

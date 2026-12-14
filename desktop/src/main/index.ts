@@ -12,6 +12,7 @@ import { PeerDirectory, type PeerSession } from "./session-peers";
 import { randomUUID, createHash } from "node:crypto";
 import { draftScope } from "../shared/types";
 import { ChatWorkspaces, managedRoots, uuid, assertExternalSource, type ChatLaunch } from "./custom/chat-workspaces";
+import { importModel } from "./custom/memory/model-files";
 import { Projects, type ProjectChange } from "./custom/memory/service";
 import { allowed, sourceKind, verifyRoot } from "./custom/memory/paths";
 import type { AccessLevel, Citation, Format } from "../shared/projects";
@@ -1723,6 +1724,24 @@ if (primaryInstance) app.whenReady().then(async () => {
   // Issue #62: only from the settings button, after the user confirmed that the server's sessions end.
   handle("restartService", async (id: string) => { sshConnection(id); await remote.restartService(id); return remote.getState(id); });
   handle("projects",()=>projectService().catalog.list(selectedId));
+  handle("projectModelInfo",()=>projectService().modelInfo());
+  let modelBusy=false;
+  handle("installProjectModel",async()=>{
+    if(modelBusy) throw new Error("请等待模型操作结束");
+    modelBusy=true;
+    try {
+      const picked=await dialog.showOpenDialog(win!,{title:"导入 E5 离线模型文件夹",properties:["openDirectory"]});
+      if(picked.canceled || !picked.filePaths[0])return;
+      await importModel(app.getPath("userData"),picked.filePaths[0]);
+      emit({type:"project_changed",projectId:""});
+    } finally {modelBusy=false;}
+  });
+  handle("deleteProjectModel",async()=>{
+    if(modelBusy) throw new Error("请等待模型操作结束");
+    modelBusy=true;
+    try {await projectService().removeModel();}
+    finally {modelBusy=false;}
+  });
   handle("pickProject",async()=>{
     const selected=await dialog.showOpenDialog(win!,{title:"选择仅在本机索引的项目目录",properties:["openDirectory","createDirectory"]});
     if(selected.canceled || !selected.filePaths[0]) return;

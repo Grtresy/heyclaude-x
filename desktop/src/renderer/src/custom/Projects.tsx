@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { projectModel } from "../../../shared/project-model";
 import { Icon } from "../Icon";
 import { formats, type Project, type AccessLevel, type Format, type Citation, type SourcePage, type Source, type SearchResult, type Match, type Reading } from "../../../shared/projects";
 import type { Connection, Surface } from "../../../shared/types";
@@ -52,6 +53,9 @@ export function ProjectLinks({library,open}:{library:Library;open:(id?:string)=>
 export function ProjectLibrary({library,owner,start,canQuote,currentProject}:{currentProject?:string;library:Library;owner?:Connection;start:StartProject;canQuote:boolean}) {
   const ref=useRef<HTMLDialogElement>(null);
   const {page,records,open,error:registrationError}=library;
+  const [model,setModel]=useState<{installed:boolean;present:boolean}>();
+  const loadModel=()=>void api.projectModelInfo?.().then(setModel).catch(()=>setModel(undefined));
+  useEffect(()=>{loadModel();},[library.tick]);
   const [selection,setSelection]=useState(page?.project);
   const [newFolder,setNewFolder]=useState<{root:string;ticket:string}>();
   const [name,setName]=useState("");
@@ -68,7 +72,7 @@ export function ProjectLibrary({library,owner,start,canQuote,currentProject}:{cu
     setBusy(true); setError("");
     try { await action(); await library.load(); }
     catch(e){ setError(friendly(e)); }
-    finally {setBusy(false);}
+    finally {setBusy(false);loadModel();}
   }
   function pick() {
     void act(async()=>{
@@ -89,6 +93,16 @@ export function ProjectLibrary({library,owner,start,canQuote,currentProject}:{cu
         <button className="secondary add-project" data-testid="add-project" disabled={busy || !!registrationError} onClick={pick}><Icon name="plus" size={15}/>新建项目</button>
         <div className="library-list">{records.map(p=><button key={p.id} aria-current={!newFolder && p.id===project?.id} title={p.root}
           onClick={()=>choose(p.id)}><Icon name="folder" size={16}/><span>{p.name}</span></button>)}</div>
+        {model && <details className="library-model">
+          <summary>本地语义模型 · {model.installed?"已导入":model.present?"待处理":"未安装"}</summary>
+          <p>多语 E5 small · 约 129 MiB。原模型 MIT。权重由 Xenova 转换，只导入校验通过的本地副本。</p>
+          <details><summary>核验文件</summary>
+            {projectModel.files.map(f=><p key={f.name}>{f.name}<br/>SHA-256<br/>{f.hash}</p>)}
+          </details>
+          {model.present ? <button className="link" data-testid="delete-model" disabled={busy}
+            onClick={()=>{if(confirm("移除本应用的模型副本？使用语义检索的项目将重建本机索引并撤销发送许可。"))void act(()=>api.deleteProjectModel());}}>移除模型…</button>
+            : <button className="link" disabled={busy} data-testid="install-model" onClick={()=>void act(()=>api.installProjectModel())}>导入模型文件夹…</button>}
+        </details>}
       </aside>
       <section className="library-pane">
         <button data-testid="close-projects" aria-label="关闭项目" className="icon-button library-close" onClick={()=>open(undefined)}><Icon name="close"/></button>
@@ -107,7 +121,7 @@ export function ProjectLibrary({library,owner,start,canQuote,currentProject}:{cu
           <p>索引保存在此电脑。发送给服务器或允许模型按需查阅需另外授权。</p>
           <div className="library-buttons"><button type="button" className="secondary" onClick={()=>setNewFolder(undefined)}>取消</button>
             <button className="primary" data-testid="confirm-project" disabled={!kinds.length||!name.trim()||busy}>开始本机索引</button></div>
-        </form> : project ? <ProjectDetails key={project.id} p={project} library={library} start={start} owner={owner}
+        </form> : project ? <ProjectDetails installed={!!model?.installed} key={project.id} p={project} library={library} start={start} owner={owner}
           act={act} busy={busy} canQuote={canQuote&&(!currentProject||currentProject===project.id)} removed={()=>choose()} /> :
           <div className="library-empty"><Icon name="folder" size={38}/><h2>把一组资料放进项目</h2>
             <p>选择一个文件夹，之后就能在不同对话里搜索、核对原文。<br/>新 Chat 仍使用自己的文件夹。</p>
@@ -117,8 +131,8 @@ export function ProjectLibrary({library,owner,start,canQuote,currentProject}:{cu
   </dialog>;
 }
 
-function ProjectDetails({p,library,start,act,busy,removed,owner,canQuote}:{
-  p:Project;library:Library;start:StartProject;owner?:Connection;busy:boolean;canQuote:boolean;
+function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuote}:{
+  installed:boolean;p:Project;library:Library;start:StartProject;owner?:Connection;busy:boolean;canQuote:boolean;
   act:(fn:()=>Promise<unknown>)=>Promise<void>;removed:()=>void;
 }) {
   const initial=library.page?.project===p.id?library.page:undefined;
@@ -159,6 +173,10 @@ function ProjectDetails({p,library,start,act,busy,removed,owner,canQuote}:{
     return ()=>{active=false;};
   },[focus,p.id,canRead,library.tick,refresh]);
   const coverage=listing?.coverage;
+  const progress=coverage?.semantic;
+  const semantics=p.semantic&&canRead?(progress?.state==="failed"?"语义不可用 · 已回退词法":
+    progress?.state==="limited"?"部分语义覆盖 · 达到上限":progress?.state==="ready"?"本地语义就绪":
+    "正在准备语义 "+(progress?.done??0)+"/"+(progress?.total??0)):"";
   const retry=()=>void act(async()=>{await api.refreshProject(p.id);force(v=>v+1);});
   const configure=(patch:Parameters<typeof api.configureProject>[1])=>void act(async()=>{
     setResult(undefined);setListing(undefined);setReading(undefined);setFocus(undefined);
@@ -191,6 +209,7 @@ function ProjectDetails({p,library,start,act,busy,removed,owner,canQuote}:{
     <div className="library-status" role="status">
       <span>{p.unavailable?"原目录不可用":!p.enabled?"已暂停":coverage?.scanning?"正在索引":coverage?coverage.complete+" 份完整 · "+coverage.partial+" 份部分":"正在核对"}</span>
       {coverage && !!(coverage.skipped+coverage.failed+coverage.pending) && <span>{coverage.skipped+coverage.failed+coverage.pending} 份未覆盖</span>}
+      {semantics && <span data-testid="semantic-progress">{semantics}</span>}
       <span>{accessLabel[p.access]}</span>
       {coverage?.lastScan && <span>核对于 {when(coverage.lastScan)}</span>}
     </div>
@@ -206,6 +225,11 @@ function ProjectDetails({p,library,start,act,busy,removed,owner,canQuote}:{
       <div className="library-buttons">{formats.map(k=><label key={k}><input type="checkbox" checked={p.formats.includes(k)} disabled={busy||!canRead||p.formats.length===1&&p.formats.includes(k)}
         onChange={e=>configure({formats:e.target.checked?[...p.formats,k]:p.formats.filter(kind=>kind!==k)})}/>{k.toUpperCase()}</label>)}</div>
       <p>项目 Chat 使用独立工作目录。Code 能修改项目原件。Shell 命令可能访问目录以外的文件，请检查审批。</p>
+      <h3>语义检索</h3>
+      <label><input type="checkbox" data-testid="enable-vector" checked={!!p.semantic} disabled={busy||!canRead||!installed&&!p.semantic}
+        onChange={e=>configure({semantic:e.target.checked})}/> 为此项目启用本地语义检索</label>
+      <p>{installed?"文件和问题在本机编码，可能增加内存和索引时间。":"从左下角「本地语义模型」导入 E5 后可启用。"}
+        默认关闭。变更会重建此项目的索引并重置发送许可。语义匹配仍可能漏掉证据，请核对原文。</p>
       {owner && <><h3>当前连接 · {owner.name}</h3>
         <div className="access-level">{(["local","excerpts","full"] as AccessLevel[]).map(level=><button key={level} aria-pressed={level===p.access}
           disabled={busy || (!canRead && level!=="local")} data-testid={"access-"+level}

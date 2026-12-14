@@ -2,7 +2,7 @@
 export const formats = ["md", "txt", "docx", "pdf"] as const;
 export type Format = typeof formats[number];
 export type AccessLevel = "local" | "excerpts" | "full";
-export type ProjectScope = { id: string; name: string; root: string; formats: Format[] };
+export type ProjectScope = { id: string; name: string; root: string; semantic?:boolean; formats: Format[] };
 export interface Project extends ProjectScope {
   enabled: boolean;
   excluded: string[];
@@ -24,7 +24,9 @@ export interface Source {
 export type Citation = Pick<Source,"id" | "version"> & { part: number; through?:number };
 export type Passage = { part:number; through?:number; locator:string; text:string; heading?:string };
 export type Match = Passage & { source:Source };
+export type SemanticProgress={state:"off"|"pending"|"ready"|"limited"|"failed";done:number;total:number};
 export interface Coverage {
+  semantic?:SemanticProgress;
   total: number; complete: number; partial: number; skipped: number; failed: number; pending: number;
   ignored: number; clipped: boolean; scanning: boolean; lastScan?:number; error?:string;
 }
@@ -34,9 +36,12 @@ export interface SearchResult { matches:Match[]; coverage:Coverage; method:strin
 
 export interface ProjectApi {
   projects():Promise<Project[]>;
+  projectModelInfo():Promise<{installed:boolean;present:boolean}>;
+  installProjectModel():Promise<void>;
+  deleteProjectModel():Promise<void>;
   pickProject():Promise<{root:string;ticket:string}|undefined>;
   createProject(ticket:string,name:string,formats:Format[]):Promise<string>;
-  configureProject(id:string,patch:{enabled?:boolean;formats?:Format[];exclude?:string;include?:string}|"remove"|"rebuild"):Promise<void>;
+  configureProject(id:string,patch:{semantic?:boolean;enabled?:boolean;formats?:Format[];exclude?:string;include?:string}|"remove"|"rebuild"):Promise<void>;
   allowProject(id:string,owner:string,level:AccessLevel):Promise<void>;
   refreshProject(id:string):Promise<void>;
   projectSources(id:string,offset?:number,limit?:number):Promise<SourcePage>;

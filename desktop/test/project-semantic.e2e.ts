@@ -1,0 +1,62 @@
+// Build first. The preverified model is selected through the native chooser stub, never fetched by the app.
+import assert from "node:assert/strict";
+import { writeFileSync,readFileSync } from "node:fs";
+import path from "node:path";
+import { desktopLab } from "./fixtures/desktop-lab";
+const folder=process.env.HC_E5_DIR;
+assert(folder,"Use a local offline E5 pair");
+const lab=await desktopLab();
+try {
+  const page=await lab.launch();
+  const tid=(s:string)=>page.getByTestId(s);
+  const cases=JSON.parse(readFileSync("../scripts/batch0/cases.json","utf8")).sources as Record<string,string>;
+  for(const [id,text] of Object.entries(cases))writeFileSync(path.join(lab.code,id+".txt"),text);
+  const pick=(dir:string)=>lab.app.evaluate(({dialog},d)=>{dialog.showOpenDialog=async()=>({filePaths:[d],canceled:false});},dir);
+  await pick(lab.code);
+  const project=await page.evaluate(async()=>{
+    const choice=await window.heyclaude.pickProject();
+    return window.heyclaude.createProject(choice!.ticket,"多语种材料",["txt"]);
+  });
+  await tid("projects").click();
+  await tid("source-entry").first().waitFor();
+  await page.getByText("范围和权限",{exact:true}).click();
+  assert(await tid("enable-vector").isDisabled());
+  await page.locator(".library-model > summary").click();
+  await pick(folder);
+  await tid("install-model").click();
+  await tid("delete-model").waitFor();
+  const start=Date.now();
+  await tid("enable-vector").click();
+  await tid("semantic-progress").filter({hasText:"就绪"}).waitFor({timeout:18_000});
+  assert(await tid("enable-vector").isChecked());
+  const elapsed=Date.now()-start;
+  const query=(q:string)=>page.evaluate(([p,q])=>window.heyclaude.projectSearch(p,q),[project,q]);
+  const result=await query("第三站晚上住哪？");
+  assert.equal(result.coverage.semantic?.done,Object.keys(cases).length);
+  assert.match(result.method,/本地语义/);
+  const names=result.matches.map(m=>m.source.name);
+  console.log("Real Electron CPU vectors ready in",elapsed,"ms, lodging ranks",names.indexOf("F2.txt")+1,names.indexOf("F3.txt")+1);
+  assert(names.slice(0,5).includes("F2.txt"));
+  assert.deepEqual((await query("H-01 是否完成")).matches.map(m=>m.source.name),["F5.txt"]);
+  await page.getByText("资料",{exact:true}).click();
+  await page.getByLabel("搜索项目资料").fill("第三站晚上住哪？");
+  await page.locator(".library-results").getByText(/本地语义/).waitFor();
+  await lab.shot("local-semantic");
+  await lab.app.close();
+  await lab.launch();
+  const info=()=>lab.page.evaluate(p=>window.heyclaude.projectSources(p),project);
+  await lab.page.waitForFunction(async p=>(await window.heyclaude.projectSources(p)).coverage.semantic?.state==="ready",project);
+  assert.equal((await info()).coverage.semantic?.done,32);
+  await lab.page.evaluate(()=>window.heyclaude.deleteProjectModel());
+  assert(!(await lab.page.evaluate(()=>window.heyclaude.projectModelInfo())).present);
+  assert(!(await lab.page.evaluate(()=>window.heyclaude.projects()))[0].semantic);
+  await lab.page.waitForFunction(async p=>(await window.heyclaude.projectSources(p)).coverage.complete===32,project);
+  assert.equal((await info()).coverage.semantic?.state,"off");
+  assert(!lab.events.some(m=>m.type==="user_message"));
+  assert.deepEqual(lab.errors,[]);
+  console.log("PASS import, enable, code precision, persistence, delete, lexical fallback and zero user messages");
+} catch(e){
+  console.error((await lab.page.locator("body").innerText()).slice(-350),lab.errors);
+  await lab.shot("semantic-failure");
+  throw e;
+} finally {await lab.close();}
