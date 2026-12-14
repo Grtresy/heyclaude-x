@@ -81,7 +81,7 @@ function ReferenceNotes({rows,used,show,expand}:{rows:LocalEvidence[];used:strin
     <small>发送时的依据</small>
     {relevant.slice(0,2).map(r=>{
       const warning=r.conflict||r.kind==="external"||r.status==="superseded";
-      const state=r.conflict?"决定有冲突":r.kind==="external"?"外部快照":r.status?states[r.status]:kinds[r.kind];
+      const state=r.conflict?(r.section==="stage"?"阶段说法不一":"决定有冲突"):r.kind==="external"?"外部快照":r.status?states[r.status]:kinds[r.kind];
       return <button key={r.ref} onClick={()=>show(r)} className={warning?"caution":""} title={label(r)}>
         <span>{state}{r.asOf?" · "+r.asOf:""}</span>
         <span>{r.conflict?"请核对各方记录":r.kind==="external"?"当前状态需另查":r.status==="superseded"?"仅作历史参考":

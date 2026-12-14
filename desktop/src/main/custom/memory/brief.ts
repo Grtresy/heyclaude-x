@@ -5,7 +5,7 @@ import { projectLabel } from "../../../../../src/project-label";
 import { plain, type Knowledge, type BriefRecord, type BriefScope } from "./knowledge";
 import type { Projects } from "./service";
 import { sha } from "./paths";
-import { legacyLineKey,lineKey } from "./outline";
+import { legacyLineKey,lineKey,phaseValue,projectPhase,statesProjectPhase } from "./outline";
 import { normalize } from "./lexical";
 
 // Compare a complete task, including its identifiers, dates and qualifiers. Never use fuzzy similarity.
@@ -13,6 +13,16 @@ const task=(r:BriefRecord)=>normalize(r.item.excerpt)
   .replace(/^(?:[-*+]\s*)?(?:\[[ x]\]\s*)?/,"")
   .replace(/^(?:已完成|已交付|已办|完成项|下一步|后续安排|接下来|待办|done|completed|next steps?|to do|todo)\s*:\s*/,"")
   .replace(/[。.]\s*$/,"").replace(/\s+/g," ").trim();
+
+// All these objects are local projections. Never write derived disagreements back to the decision ledger.
+function comparePhases(rows:BriefRecord[]) {
+  const phases=rows.filter(r=>r.dispute===projectPhase&&r.item.status!=="proposal");
+  if(new Set(phases.map(r=>phaseValue(r.item.excerpt))).size<2)return;
+  for(const row of phases)row.item.conflict=true;
+  const first=phases[0];
+  const other=phases.find(r=>phaseValue(r.item.excerpt)!==phaseValue(first.item.excerpt))!;
+  return [first,other,...rows.filter(r=>r!==first&&r!==other)];
+}
 
 type Store=Pick<Projects,"outline"|"authorize"|"validate">;
 
@@ -40,7 +50,8 @@ export async function projectBrief(db:Store,book:Knowledge,scope:BriefScope,rece
     const locator=title?hit.locator+" · "+title:hit.locator;
     if(!source.version||!plain(text,300)||!plain(name,160)||!plain(locator,192)) {partial=true;continue;}
     const citation={id:source.id,version:source.version,part:hit.part};
-    automatic.push({section,item:{kind:"file",excerpt:text,name,locator,version:source.version.slice(0,12)},
+    const dispute=section==="stage"&&statesProjectPhase(text,hit.heading)?projectPhase:undefined;
+    automatic.push({section,dispute,item:{kind:"file",excerpt:text,name,locator,version:source.version.slice(0,12)},
       local:{kind:"file",name,locator:hit.locator,citation,digest:sha(text),observedAt:source.observedAt}});
   }
   const records:BriefRecord[]=[];
@@ -53,7 +64,7 @@ export async function projectBrief(db:Store,book:Knowledge,scope:BriefScope,rece
         if(!choices.some(r=>r.item.status==="confirmed"&&task(r)===task(row)))choices.push(row);
       }
       if(!choices.length)continue;
-      const [first,...rest]=choices;
+      const [first,...rest]=section==="stage"?comparePhases(choices)??choices:choices;
       records.push(first);
       const opposing=first.item.conflict?rest.find(r=>r.item.conflict&&r.dispute===first.dispute&&r.item.excerpt!==first.item.excerpt):undefined;
       if(opposing)records.push(opposing);
@@ -66,7 +77,9 @@ export async function projectBrief(db:Store,book:Knowledge,scope:BriefScope,rece
     task(d)===task(r)&&(d.item.status==="confirmed"&&
       (r.item.status!=="confirmed"||d.local.observedAt>=r.local.observedAt)||
       d.item.kind==="file"&&r.item.kind==="file"&&d.local.citation?.id===r.local.citation?.id)));
-  return {records:current,partial,changed:known.changed,dependencies:known.dependencies,verify:known.verify};
+  // Another phase can explain the warning even if the packet has no space left to quote it.
+  const opposing=current.flatMap(r=>r.item.kind==="file"&&r.item.conflict&&r.local.citation?[r.local.citation]:[]);
+  return {records:current,partial,changed:known.changed,dependencies:[...known.dependencies,...opposing],verify:known.verify};
 }
 
 /** A local inspection never grants access. With an active connection, never fall back to a broader scope. */

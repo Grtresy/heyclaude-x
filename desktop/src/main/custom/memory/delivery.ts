@@ -23,7 +23,7 @@ export type EvidenceInput={
 };
 export type EvidencePayload={contextV1:ProjectContext;projectReadGrant?:string};
 type Prior={stamp:string;refs:LocalEvidence[];briefStamp?:string};
-const progress=/(?:项目(?:概览|背景|进展|进度)|上次的工作|接下来|当前进度|下一步|做到哪|最近(?:的)?变化|(?:project |current )?(?:progress|overview|status)\b|what.?s next|where we left off)/i;
+const progress=/(?:项目(?:概览|背景|进展|进度)|上次的工作|接下来|(?:当前|目前|现在|项目)的?(?:进度|进展|阶段)|(?:到|处于)了?(?:哪个|哪一|什么)阶段|下一步|做到哪|最近(?:的)?变化|\b(?:current|which|what|project) (?:phase|stage)\b|\b(?:progress|overview|status)\b|what.?s next|where we left off)/i;
 const obsolete=()=>new Error("本次记忆的范围已变化。消息没有发送，请重新核对。");
 const denied:ToolResult={text:'{"code":"unavailable"}',isError:true};
 const unique=(rows:LocalEvidence[])=>[...new Map(rows.filter(r=>r.fingerprint||r.citation&&!r.catalogue).map(r=>[r.fingerprint??"file:"+r.citation!.id+":"+r.citation!.version,r])).values()];

@@ -205,18 +205,25 @@ export class ProjectTurn {
     const candidates:{item:EvidenceItem;local:LocalEvidence}[]=[];
     let coverage:ProjectContext["coverage"]=extras.partial||data.truncated?"partial":status(data.coverage);
     const overview=extras.overview?packBrief(extras.overview,()=>this.ref()):undefined;
+    const differences=extras.overview?.records.filter(r=>r.section==="stage"&&r.item.conflict)??[];
     for(const {item,local,viaAlias} of extras.records??[]) {
       if(item.kind!==local.kind || this.folder && (item.kind!=="decision" || !local.citation))continue;
       // The overview already carries the full record with its section and source. An alias can add new information.
-      if(!viaAlias&&local.record&&overview?.refs.some(r=>r.record===local.record&&r.kind===item.kind&&
-          r.status===item.status&&!!r.conflict===!!item.conflict))continue;
+      const resolved=local.record&&differences.some(r=>r.local.record===local.record)?{...item,conflict:true}:item;
+      if(!viaAlias&&local.record&&overview?.refs.some(r=>r.record===local.record&&r.kind===resolved.kind&&
+          r.status===resolved.status&&!!r.conflict===!!resolved.conflict))continue;
       const ref=this.ref();
-      candidates.push({item:{...item,ref},local:{...local,ref}});
+      candidates.push({item:{...resolved,ref},local:{...local,ref}});
     }
     const files:{item:EvidenceItem;local:LocalEvidence}[]=[];
     for(const m of data.matches) {
       const record=this.file(m.source,m,true,question);
       if(!record){coverage="partial";continue;}
+      if(differences.some(r=>r.item.kind==="file"&&r.local.citation?.id===m.source.id&&
+          r.local.citation.version===m.source.version&&r.local.citation.part===m.part&&m.text.includes(r.item.excerpt))) {
+        record.row.conflict=true;
+        record.local.section="stage";
+      }
       files.push({item:record.row as EvidenceItem,local:record.local});
     }
     // Reserve a place for the source and a counterexample even with a long list of related memories.

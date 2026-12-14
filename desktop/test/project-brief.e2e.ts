@@ -53,7 +53,8 @@ const answer=async(text:string,id?:string)=>{
 try {
   writeFileSync(doc,handoff);
   mkdirSync(hidden);
-  writeFileSync(path.join(hidden,"资料.md"),"编辑组的交付安排以编辑样张在先。");
+  const other=path.join(hidden,"资料.md"),summary="编辑组的交付安排以编辑样张在先。";
+  writeFileSync(other,summary+"\n\n当前阶段：准备印刷。");
   await lab.launch();await settings();
   await t("projects").click();await t("add-project").click();
   await lab.page.getByLabel("项目名称").fill("海外实践 · 编辑组");
@@ -63,8 +64,18 @@ try {
   assert(p&&!p.semantic&&!p.rerank&&p.access==="local");
   assert(!(await lab.page.evaluate(()=>window.heyclaude.projectModelInfo())).present);
   await t("brief-tab").click();
-  await t("brief-row").nth(8).waitFor();
+  const competing=t("brief-row").filter({hasText:"阶段说法不一"});
+  await competing.nth(1).waitFor();
+  assert.equal(await competing.getByTestId("brief-source").count(),2);
   assert.match(await t("brief-panel").innerText(),/仅在本机/);
+  await lab.shot("brief-conflict");
+  writeFileSync(other,summary);
+  await lab.page.getByRole("button",{name:"刷新索引",exact:true}).click();
+  await competing.first().waitFor({state:"detached"});
+  await t("brief-row").nth(8).waitFor();
+  assert.equal(await competing.count(),0);
+  assert.equal(await t("brief-row").count(),9);
+  console.log("PASS local stage disagreement, two sources, refresh after correction and no automatic grant");
   await t("brief-row").filter({hasText:"核对图注"}).getByTestId("brief-source").click();
   await t("source-passage").getByText("下一步：核对图注和署名。",{exact:true}).waitFor();
   await t("brief-tab").click();

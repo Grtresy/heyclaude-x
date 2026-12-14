@@ -9,7 +9,7 @@ import type {
 import type { Citation } from "../../../shared/projects";
 import { uuid } from "../chat-workspaces";
 import type { Authorization } from "./catalog";
-import { lineBasis } from "./outline";
+import { lineBasis,projectPhase } from "./outline";
 import { Ledger } from "./ledger";
 import { bigrams, exactAllowed, exactKeys, exactPassage, normalize } from "./lexical";
 import { unsafeText } from "./parse";
@@ -96,7 +96,7 @@ export function relevance(query:string,body:string) {
 
 const hasTopic=(r:Decision)=>!!r.topic||r.section==="stage";
 const topicOf=(r:Decision)=>{
-  if(!r.topic&&r.section==="stage")return "project-stage";
+  if(!r.topic&&r.section==="stage")return projectPhase;
   const ids=exactKeys(r.statement);
   return JSON.stringify([r.section??"decision",topicKey(r.topic??""),(ids.length?ids:exactKeys(r.topic??"")).sort()]);
 };
@@ -370,7 +370,7 @@ export class Knowledge {
     const unverified=new Set(candidates.slice(20).filter(d=>d.status==="confirmed"&&hasTopic(d)).map(topicOf));
     const records=conflicts(rows).map((d):BriefRecord=>{
       if(hasTopic(d)&&unverified.has(topicOf(d)))d.conflict=true;
-      return {...supplement(d),section:sectionOf(d),recordedAt:d.recordedAt,supersedes:d.supersedes,dispute:d.conflict?topicOf(d):undefined};
+      return {...supplement(d),section:sectionOf(d),recordedAt:d.recordedAt,supersedes:d.supersedes,dispute:hasTopic(d)?topicOf(d):undefined};
     });
     return {records,dependencies,hidden,uncertain,verify,changed:stale,partial:stale||candidates.length>20};
   }

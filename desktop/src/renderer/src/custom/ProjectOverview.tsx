@@ -12,6 +12,7 @@ type Props={
 };
 type Row=OverviewPreview["rows"][number];
 function origin(row:Row) {
+  if(row.conflict&&row.section==="stage")return (row.kind==="file"?"原文记录":"已确认")+" · 阶段说法不一";
   if(row.conflict)return "有冲突";
   if(row.kind==="file")return "原文记录";
   if(row.kind==="external")return "外部指引";

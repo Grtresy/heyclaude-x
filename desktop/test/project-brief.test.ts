@@ -559,3 +559,76 @@ test("B5.3 keep an alias match when the brief alone does not explain who the ali
   assert(c.items.some(i=>i.excerpt.includes("榆树")&&i.excerpt.includes("阿榆")));
   assert(!JSON.stringify(c).includes("版权同学"));
 });
+
+test("B5.5 surface both explicit project phases before unrelated records, without asserting a winner or leaking a sibling",async t=>{
+  const {file,index,addRecord,book,full,db,catalog,scope,root,project,begin,open}=active(t);
+  file("甲/交接.md",handoff);
+  file("乙/进度.md","## 当前阶段\n\n准备印刷。");
+  await index.scan();
+  await addRecord({section:"decision",statement:"试印一份",status:"confirmed"});
+  const job=begin()!;
+  const c=(await job.prepare())!.contextV1;
+  const phases=c.overview!.items.filter(r=>r.section==="stage");
+  assert.equal(phases.length,2);
+  assert(phases.every(r=>r.kind==="file"&&r.conflict&&!r.status));
+  assert(phases.some(r=>r.excerpt.includes("编辑部校对"))&&phases.some(r=>r.excerpt.includes("准备印刷")));
+  assert(c.overview?.partial);
+  const refs=job.receipt("received").refs.filter(r=>r.section==="stage");
+  assert.equal(new Set(refs.map(r=>r.citation?.id)).size,2);
+  for(const r of refs)assert(r.conflict&&r.citation);
+  job.received();job.end();
+  const limited=catalog.allow(project,"A","full",grantFolder(scope,path.join(root,"甲")))!;
+  const view=(await projectBrief(db,book,limited)).records.filter(r=>r.section==="stage");
+  assert.equal(view.length,1);
+  assert(!view[0].item.conflict&&!JSON.stringify(view).includes("准备印刷"));
+  assert(!catalog.valid(full));
+  catalog.allow(project,"A","full");
+  file("乙/进度.md","当前阶段: 编辑部校对\n\n当前进展：等待排版。\n\n当前进展：联络印厂。");
+  await index.scan();
+  const next=(await begin("继续",{},open())!.prepare())!.contextV1;
+  assert(!next.overview?.items.some(r=>r.conflict));
+});
+
+test("B5.5 warn about a conflicting file while preserving the approved phase, and keep topic-specific updates separate",async t=>{
+  const {file,index,addRecord,book,full,db,project}=active(t);
+  file("交接.md","当前阶段：对外发布。");
+  await index.scan();
+  await addRecord({section:"stage",statement:"内部校对",status:"confirmed"});
+  await addRecord({section:"stage",statement:"访谈已结束",topic:"采访组",status:"confirmed"});
+  await addRecord({section:"stage",statement:"投递印厂",status:"proposal"});
+  const rows=(await projectBrief(db,book,full)).records;
+  const both=rows.filter(r=>r.item.conflict);
+  assert.equal(both.length,2);
+  assert(both.some(r=>r.item.kind==="file"&&!r.item.status));
+  assert(both.some(r=>r.item.status==="confirmed"&&r.item.excerpt==="内部校对"));
+  assert(!(await book.list(project)).records.some(r=>r.conflict));
+});
+
+test("B5.5 a phase discrepancy is retained on targeted evidence without repeating an unflagged adoption",async t=>{
+  const {file,index,addRecord,begin}=active(t);
+  file("纪要.md","当前阶段：初审。");
+  await index.scan();
+  await addRecord({section:"stage",statement:"终审",status:"confirmed"});
+  const c=(await begin("当前阶段是初审还是终审")!.prepare())!.contextV1;
+  const all=[...c.items,...c.overview!.items];
+  assert.equal(all.filter(r=>r.kind==="decision").length,1);
+  assert(all.every(r=>r.conflict));
+});
+
+test("B5.5 asking for the current phase again preserves disagreement on later turns",async t=>{
+  const {file,index,begin}=active(t);
+  file("甲.md","当前阶段：校对。");
+  file("乙.md","当前阶段：终审。");
+  await index.scan();
+  for(const ask of ["继续上次的工作","当前阶段是什么？","What is the current phase?","紧接着用两句话回答"]) {
+    const j=begin(ask)!;
+    const c=(await j.prepare())!.contextV1;
+    j.received();
+    if(ask.startsWith("紧接"))assert(!c.overview);
+    else {
+      assert.equal(c.overview?.items.filter(row=>row.conflict).length,2,ask);
+      assert(j.receipt("received").refs.filter(r=>r.overview&&r.conflict).length===2);
+    }
+    j.end();
+  }
+});

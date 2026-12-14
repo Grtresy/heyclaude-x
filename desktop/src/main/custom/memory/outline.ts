@@ -44,6 +44,14 @@ function canonical(line:string) {
   const value=(label?.value??s).replace(/[。.]$/,"").replace(/\s+/g," ").trim();
   return {section:label?.section,value};
 }
+// Only a project-wide phase is singular. Progress notes can describe several work streams.
+export const projectPhase="project-stage";
+export const phaseValue=(line:string)=>canonical(line).value;
+export function statesProjectPhase(line:string,heading?:string) {
+  const s=clean(line);
+  if(field(s))return /^(?:当前阶段|current phase)\s*:/.test(s);
+  return /^(?:当前阶段|current phase):?$/.test(clean(heading?.split(" / ").at(-1)??""));
+}
 export const lineKey=(source:string,line:string,section:BriefSection)=>sha(JSON.stringify([source,section,canonical(line).value]));
 /** Key just the attested fact. A completion and a next step can have identical wording. */
 export function lineBasis(id:string,body:string,section:BriefSection,statement:string,heading?:string) {
