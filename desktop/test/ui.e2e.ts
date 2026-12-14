@@ -1447,9 +1447,9 @@ try {
     const bg = getComputedStyle(document.body).backgroundColor.match(/\d+/g);
     return matchMedia("(prefers-color-scheme: dark)").matches && !!bg && bg.slice(0, 3).every(n => Number(n) < 50);
   });
-  await page.waitForFunction(() => getComputedStyle(document.querySelector(".composer")!).backgroundColor === "rgb(37, 37, 37)");
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".composer")!).backgroundColor === "rgb(48, 48, 46)");
   check("dark transcript, composer and task card use the dark palette", await todos.evaluate(el =>
-    getComputedStyle(el).backgroundColor === "rgb(37, 37, 37)" && getComputedStyle(el).borderTopColor === "rgb(56, 56, 56)"));
+    getComputedStyle(el).backgroundColor === "rgb(48, 48, 46)" && getComputedStyle(el).borderTopColor === "rgb(63, 63, 57)"));
   await shot("18-stop-command-dark");
   await page.emulateMedia({ colorScheme: "light" });
   check("expanded working row shows one 终止 per command", await activeGroup.locator('[data-testid="stop-command"]').count() === 1
