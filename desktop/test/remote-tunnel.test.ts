@@ -245,19 +245,32 @@ test("statusViaTunnel: health checks read /status through the verified tunnel in
 });
 
 test("statusViaTunnel still runs the SSH status script after fullStatusMs; without it every check does", { timeout: 30000 }, async (t) => {
-  const f = await fakeFixture(t, {}, 50, { statusViaTunnel: true, fullStatusMs: 300 });
-  f.env.FAKE_SSH_LOG = path.join(f.root, "ssh-args.jsonl");
-  await f.manager.connect(f.profile);
-  await until(async () => (await lines(f.log)).some((r) => r.event === "prune"), "post-deploy cleanup ran");
-  await pause(100);
-  const before = await remoteScripts(f.env.FAKE_SSH_LOG);
-  await pause(1000);
-  const periodic = await remoteScripts(f.env.FAKE_SSH_LOG) - before;
-  assert.ok(periodic >= 2 && periodic <= 5, `about one full check per 300 ms, got ${periodic}`);
-  const g = await fakeFixture(t, {}, 50, { statusViaTunnel: false });
-  g.env.FAKE_SSH_LOG = path.join(g.root, "ssh-args.jsonl");
-  await g.manager.connect(g.profile);
-  const start = await remoteScripts(g.env.FAKE_SSH_LOG);
-  await pause(600);
-  assert.ok(await remoteScripts(g.env.FAKE_SSH_LOG) - start >= 6, "the macOS default checks over SSH every poll");
+  // check() skips an overlapping poll. Count completed checks, not Node process launches per second.
+  // The preceding test exercises the actual timer. Here advance only the age of the last full check.
+  const cycle = async (statusViaTunnel: boolean) => {
+    const f = await fakeFixture(t, {}, 60000, { statusViaTunnel, fullStatusMs: 30000 });
+    const log = f.env.FAKE_SSH_LOG = path.join(f.root, "ssh-args.jsonl");
+    await f.manager.connect(f.profile);
+    await until(async () => (await lines(f.log)).some((r) => r.event === "prune"), "post-deploy cleanup ran");
+    const internals = f.manager as unknown as {
+      entries: Map<string, { fullStatusAt?: number; pruning?: boolean }>;
+      check(entry: unknown): Promise<void>;
+    };
+    const entry = internals.entries.get(f.profile.id)!;
+    await until(() => !entry.pruning, "prune settled");
+    return async (due: boolean, expected: number) => {
+      if (due) entry.fullStatusAt = Date.now() - 30001;
+      const before = await remoteScripts(log);
+      await internals.check(entry);
+      assert.equal(f.manager.getState(f.profile.id).step, "ready");
+      assert.equal(await remoteScripts(log) - before, expected, "full SSH calls for this health check");
+    };
+  };
+  const tunnel = await cycle(true);
+  for (let i = 0; i < 3; i++) {
+    await tunnel(true, 1);
+    await tunnel(false, 0);
+  }
+  const direct = await cycle(false);
+  for (let i = 0; i < 6; i++) await direct(false, 1);
 });
