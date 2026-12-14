@@ -465,7 +465,7 @@ function NextQueue({ queue, paused, localId, canInsert, onWithdraw, onError }: {
 }) {
   const take = (id: string, back: boolean) => void api.withdrawNext(localId, id,back).then(r => { if (r && back) onWithdraw(r.text, r.images,r.recovery); }).catch(onError);
   return <div className="next-queue" data-testid="next-queue" role="region" aria-label="排队到下一轮的消息">
-    <div className="next-queue-head"><span>{paused ? "你停止了这一轮，排队的消息先不发" : `排队中 · ${queue.length} 条，这一轮结束后依次发送`}</span>
+    <div className="next-queue-head"><span>{paused ? "队列已暂停，消息暂时不会发送" : `排队中 · ${queue.length} 条，这一轮结束后依次发送`}</span>
       {paused && <><button className="link" data-testid="next-resume" onClick={() => void api.resumeNext(localId).catch(onError)}>继续发送</button>
         <button className="link muted" data-testid="next-clear" onClick={() => void api.clearNext(localId).catch(onError)}>清空</button></>}</div>
     {queue.map(q => <div className="next-queue-item" key={q.id}>

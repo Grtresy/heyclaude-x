@@ -1139,7 +1139,8 @@ export class LiveSession {
   invalidateMemory(leaving=false) {
     this.memoryChannel.finish(true,true);
     if(this.meta.memoryOff||!this.cfg.memoryEnabled?.()){
-      if(this.waiting?.item&&!this.waiting.original)delete this.waiting.item.memorySource;
+      // On a retry this is only the queued preview. An earlier receipt still refers to the original.
+      if(this.waiting?.item)delete this.waiting.item.memorySource;
       for(const next of this.nextQueue)next.allowMemory=false;
     }
     if(leaving){
@@ -1233,11 +1234,11 @@ export class LiveSession {
       }
     }
     let kept=false;
-    if(item&&!entry.original&&entry.desktop&&(leaving||closing&&imageBytes)&&this.cfg.keepUnsent){
+    if(!this.deleting && item&&!entry.original&&entry.desktop&&(leaving||closing&&imageBytes)&&this.cfg.keepUnsent){
       try {this.cfg.keepUnsent(item.text,imageBytes??[]);kept=true;}
       catch(e){this.emit.saveFailed?.(e);}
     }
-    this.emit.queueCancelled?.(closing||leaving&&!kept ? { text: item && !entry.original && !kept ? item.text : undefined } : undefined);
+    this.emit.queueCancelled?.(closing||leaving&&!kept ? { text: !this.deleting && item && !entry.original && !kept ? item.text : undefined } : undefined);
     this.save(false, !!item);
     this.services.runQueue?.drain();
     if (leaving||closing||entry.original)return;
@@ -1246,7 +1247,7 @@ export class LiveSession {
   }
 
   private finishTurn() {
-    const canRelease = this.connected && this.status === "ready" && !this.awaitingUser && !this.hasPendingWork && !this.hasActivePeer;
+    const canRelease = this.connected && this.status === "ready" && !this.awaitingUser && !this.hasPendingWork && !this.hasQueuedDrafts && !this.hasActivePeer;
     this.services.runQueue?.finished(canRelease ? () => this.disconnectIdle("queue") : undefined);
   }
 
@@ -1302,7 +1303,7 @@ export class LiveSession {
     if (lostImages && (item.delivery === "cancelled" || item.delivery === "unconfirmed")) throw new Error("这条消息的图片没有保存在本机，请重新粘贴图片后再发送");
     if (item.delivery === "cancelled") {
       const images=this.sentMessages.get(id)?.content;
-      this.sendPrompt(item.continued ? CONTINUE_PROMPT : item.text, { continued: item.continued,images,desktop:!!item.memorySource });
+      this.sendPrompt(item.continued ? CONTINUE_PROMPT : item.text, { continued: item.continued,images,desktop:true,allowMemory:!!item.memorySource });
       this.sentMessages.delete(id);
       return;
     }
@@ -1310,11 +1311,14 @@ export class LiveSession {
     const append = this.canAppend;
     if (this.status !== "ready" && !append) throw new Error(this.status === "busy" ? "上一轮还没结束" : "还没连上服务器");
     const preview: UserItem = { ...item, appended: undefined, delivery: undefined };
+    if (append || this.meta.memoryOff || !this.cfg.memoryEnabled?.()) delete preview.memorySource;
     const pending:PendingPrompt={item:preview,original:item,desktop:true,display:()=>this.push(preview)};
     const needsEvidence=item.memoryReceipt && item.memoryReceipt.phase!=="limited";
     if(needsEvidence&&append)throw new Error("请等待当前轮次结束后再核对送达状态");
     const again=(job?:EvidenceJob,payload?:EvidencePayload)=>{
       this.cfg.verifyWorkspace?.();
+      // At actual dispatch the stricter of the original, retry click, and intervening choices applies.
+      if (!preview.memorySource || this.meta.memoryOff || !this.cfg.memoryEnabled?.()) delete item.memorySource;
       if(job)this.memoryChannel.sent(item,job);
       const message = this.sentMessages.get(id) ?? { type: "user_message" as const, id, text: item.continued ? CONTINUE_PROMPT : item.text, plan: this.mode === "plan" };
       this.sentMessages.set(id, message);
@@ -1330,7 +1334,8 @@ export class LiveSession {
     this.admit(append,()=>{
       if(this.cfg.activeOwner?.()===false)throw new Error("连接已切换，本轮没有重发");
       if(needsEvidence){
-        if(!this.sentMessages.has(id))throw new Error("请先核对上一条的送达状态，再新发一条消息。");
+        if (!preview.memorySource || this.meta.memoryOff || !this.cfg.memoryEnabled?.() || !this.sentMessages.has(id))
+          throw new Error("请先核对上一条的送达状态，再新发一条消息。");
         const job=this.memoryChannel.retry(item);
         this.prepareMessage(job,pending,again);
       }else{this.memoryChannel.finish();again();}
@@ -1484,7 +1489,7 @@ export class LiveSession {
   /**
    * Issue #93: messages the user queued for after the running turn (unlike an appended message, which joins it). The
    * first one goes as soon as the turn ends; a turn the user stopped pauses the queue until they continue or clear it.
-   * Kept on this computer only while the session is open.
+   * On close, keep remaining user messages as independent local drafts. Never resume the queue automatically.
    */
   private nextQueue: Array<{ id: string; text: string; images: UserImageBlock[];allowMemory:boolean }> = [];
   private nextPaused = false;
@@ -1737,6 +1742,8 @@ export class LiveSession {
    */
   get hasBackgroundWork() { return this.bg.running() > 0 || !!this.wakeup || this.backgroundAgents.size > 0 || (this.events.length > 0 && !this.peersPaused); }
   get hasPendingWork() { return this.queueAhead !== undefined || this.hasBackgroundWork; }
+  /** Protect local next-turn drafts from automatic disconnection without keeping the computer awake. */
+  get hasQueuedDrafts() { return this.nextQueue.length > 0; }
   /** Past MAX_PEER_TURNS, with only messages from other conversations left: they wait for the user's next message. */
   private get peersPaused() { return this.peerTurns >= MAX_PEER_TURNS && this.events.length > 0 && this.events.every((e) => e.source === "session"); }
   /** Issue #72 B: a turn the server is still running, also while this client reconnects (it still uses a run slot). */
@@ -1949,7 +1956,7 @@ export class LiveSession {
   }
 
   disconnectIdle(reason: "idle" | "queue" | "manual" = "idle") {
-    const protectedWork = reason === "manual" ? this.hasBackgroundWork : this.hasPendingWork || this.hasActivePeer;
+    const protectedWork = reason === "manual" ? this.hasBackgroundWork : this.hasPendingWork || this.hasQueuedDrafts || this.hasActivePeer;
     if (!this.connected || this.status !== "ready" || this.awaitingUser || protectedWork) throw new Error("只能断开空闲会话");
     // For a user-requested release, let the server finish stopping the CLI before enabling retry.
     const socket = this.ws;
@@ -1961,6 +1968,14 @@ export class LiveSession {
     return this.close(true).finally(() => stopped);
   }
 
+  private deleting = false;
+  /** Only the explicit delete action opts out of recovering pending input. */
+  closeForDeletion() {
+    this.deleting = true;
+    this.clearNext();
+    return this.close();
+  }
+
   close(waitForServer = false) {
     if (this.status === "closed") return Promise.resolve();
     this.keepWarmState?.dispose();
@@ -1969,6 +1984,10 @@ export class LiveSession {
     // Idle with nothing pending (an idle disconnect, or the user closing a finished conversation): peers are not woken.
     const quietForPeers = this.status === "ready" && !this.awaitingUser && !this.hasPendingWork;
     this.cancelQueued(undefined, true);
+    for (const entry of this.nextQueue.splice(0)) {
+      try { this.cfg.keepUnsent?.(entry.text,entry.images.map(i=>Buffer.from(i.data,"base64"))); }
+      catch (error) { this.emit.saveFailed?.(error); }
+    }
     this.memoryChannel.finish(true);
     if (this.link && !this.link.logged) this.link.closeBy ??= "closed";
     clearTimeout(this.retryTimer);

@@ -7,6 +7,7 @@ export interface IdleCandidate {
   status: string;
   needsInput: boolean;
   hasPendingWork: boolean;
+  hasQueuedDrafts?: boolean;
   hasActivePeer?: boolean;
   hasHeldPeerMessages?: boolean;
 }
@@ -21,7 +22,7 @@ export function idleSessionsToDisconnect<T extends IdleCandidate>(sessions: Iter
   const result: T[] = [];
   for (const session of sessions) {
     if (onScreen?.has(session)) continue;
-    if (session.status !== "ready" || session.needsInput || session.hasPendingWork || session.hasActivePeer || session.hasHeldPeerMessages) continue;
+    if (session.status !== "ready" || session.needsInput || session.hasPendingWork || session.hasQueuedDrafts || session.hasActivePeer || session.hasHeldPeerMessages) continue;
     const since = lastActive(session);
     if (since !== undefined && now - since >= limit) result.push(session);
   }

@@ -2237,7 +2237,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     const local = space();
     const draftKeys = new Set([id, draftKey(id), ...(running?.meta.localId ? [running.meta.localId] : [])]);
     if (running) {
-      await running.close();
+      await running.closeForDeletion();
       running.forget();
       live.delete(running);
     }
@@ -2267,7 +2267,7 @@ if (primaryInstance) app.whenReady().then(async () => {
       const running = inSpace().find((s) => s.meta.id === id || s.meta.localId === id);
       // 正在用的会话不收起来：运行中、等你回复、有后台任务，或启动时正在自动接上。
       if (archived && (autoResume?.saved.meta.id === id
-        || running && (running.status === "busy" || running.awaitingUser || running.hasBackgroundWork || running.hasPendingWork))) { skipped++; continue; }
+        || running && (running.status === "busy" || running.awaitingUser || running.hasBackgroundWork || running.hasPendingWork || running.hasQueuedDrafts))) { skipped++; continue; }
       try {
         if (running ? running.setArchived(archived) : local.transcripts.setArchived(id, archived)) changed++;
       } catch { skipped++; }

@@ -235,7 +235,7 @@ export function Sidebar({ projectLinks, surface, onDismiss, sessions, connection
       <section className="dialog" role="dialog" aria-modal="true" aria-label={action.kind === "rename" ? "重命名会话" : "删除会话"} onKeyDown={(e) => { if (e.key === "Escape" && !saving) { e.stopPropagation(); setAction(null); } }}>
         <h2>{action.kind === "rename" ? "重命名会话" : "删除会话？"}</h2>
         {action.kind === "rename" ? <label>会话标题<input value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} autoFocus /></label>
-          : <p>删除「{action.session.title}」的对话记录。正在运行的会话和后台任务会先停止，工作区文件会保留。</p>}
+          : <p>删除「{action.session.title}」的对话记录和待发队列。正在运行的会话和后台任务会先停止，工作区文件会保留。</p>}
         <div className="dialog-actions"><button className="secondary" disabled={saving} onClick={() => setAction(null)}>取消</button><button className={action.kind === "delete" ? "danger" : "primary"} disabled={saving || (action.kind === "rename" && !title.trim())} onClick={save}>{action.kind === "rename" ? "保存" : "删除"}</button></div>
       </section>
     </div>}

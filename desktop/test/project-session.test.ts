@@ -583,3 +583,112 @@ test("a global opt-out binds unsettled requests, run slots and next-turn drafts,
   await settle(()=>!!last(b.socket).contextV1);
   assert(b.user().memorySource);
 });
+
+test("retrying a cancelled desktop message without memory stays bound to its connection",async t=>{
+  const {make}=await setup(t);
+  const saved:string[]=[];
+  let active=true;
+  const a=make(caps,{memoryEnabled:()=>false,activeOwner:()=>active,keepUnsent:text=>saved.push(text)});
+  a.send();
+  a.socket.receive({type:"user_message_status",id:last(a.socket).id!,state:"cancelled"});
+  a.done();
+  assert(!a.user().memorySource);
+  const b=make();
+  b.send();
+  a.s.resend(a.user().id);
+  assert.equal(a.s.aux().queueAhead,0);
+  active=false;
+  a.s.invalidateMemory(true);
+  b.s.cancelQueued();
+  assert.equal(prompts(a.socket).length,1);
+  assert.deepEqual(saved,[q]);
+});
+
+test("retries without project material honor opt-out at click or while queued, without altering an earlier receipt",async t=>{
+  const {historyRows}=await import("../src/main/custom/memory/history");
+  const {make}=await setup(t);
+  for(const off of ["click","queue","earlier"]){
+    let enabled=true;
+    const a=make({userMessageIds:true},{memoryEnabled:()=>enabled});
+    a.send(q);
+    const id=a.user().id;
+    assert(a.user().memorySource);
+    a.socket.terminate();
+    const ws=a.reconnect();
+    assert.equal(a.user().delivery,"unconfirmed");
+    const b=make();
+    b.send();
+    if(off==="click"){enabled=false;a.s.invalidateMemory();}
+    a.s.resend(id);
+    if(off!=="click"){enabled=false;a.s.invalidateMemory();}
+    enabled=true;
+    a.s.invalidateMemory();
+    if(off==="earlier")ws.receive({type:"user_message_status",id,state:"delivered"});
+    b.s.cancelQueued();
+    if(off==="earlier")assert(!last(ws));
+    else {assert.equal(last(ws).id,id);a.received(ws);}
+    ws.receive({type:"text_delta",text:"收到。"});
+    a.done(ws);
+    assert.equal(historyRows(a.s.items).length,off==="earlier"?2:0,off);
+    await a.s.close();await b.s.close();
+  }
+});
+
+test("a queued next prompt survives another session taking the only slot, including a change of connection",async t=>{
+  for(const paused of [false,true]){
+    const {make}=await setup(t);
+    const a=make({userMessageIds:true,userImages:true}),b=make({userMessageIds:true});
+    a.send();a.received();
+    a.s.queueNext("下一段",[pixel]);
+    b.send();
+    if(paused)a.s.invalidateMemory(true);
+    a.done();
+    assert.notEqual(a.s.status,"closed");
+    assert(!a.socket.sent.some(m=>m.type==="close_session"));
+    await settle(()=>!!last(b.socket));
+    b.received();b.done();
+    // The mock socket has no server to acknowledge close_session.
+    if(b.socket.sent.some(m=>m.type==="close_session"))b.socket.terminate();
+    if(paused){
+      assert(a.s.aux().nextPaused);
+      assert.equal(prompts(a.socket).length,1);
+      const {sessionKeepsAwake}=await import("../src/main/power-block");
+      const {idleSessionsToDisconnect}=await import("../src/main/idle-sessions");
+      assert(!sessionKeepsAwake(a.s));
+      assert.deepEqual(idleSessionsToDisconnect([a.s],null,()=>0,Date.now()),[]);
+      a.s.resumeNext();
+    }
+    await settle(()=>prompts(a.socket).length===2);
+    assert.equal(last(a.socket).text,"下一段");
+    assert.deepEqual(last(a.socket).content,[pixel]);
+  }
+});
+
+test("closing with paused next prompts keeps each draft independently and clear is final",async t=>{
+  const {make}=await setup(t);
+  for(const clear of [false,true]){
+    const draft:Array<[string,Uint8Array[]]>=[];
+    const a=make({userMessageIds:true,userImages:true},{keepUnsent:(text,images)=>draft.push([text,images])});
+    a.send();a.received();
+    a.s.queueNext("下一个");
+    a.s.queueNext("",[pixel]);
+    a.s.invalidateMemory(true);
+    if(clear)a.s.clearNext();
+    await a.s.close();
+    await a.s.close();
+    assert.deepEqual(draft,clear?[]:[["下一个",[]],["",[Buffer.from("test picture")]]]);
+  }
+});
+
+test("explicit conversation deletion also discards a parked image without creating a separate copy",async t=>{
+  const {make}=await setup(t);
+  const draft:string[]=[];
+  const a=make(),b=make(caps,{keepUnsent:text=>draft.push(text)});
+  a.send();
+  b.s.sendUser("不要保留",[pixel],undefined,undefined,true);
+  assert(b.s.aux().queueTicket);
+  await b.s.closeForDeletion();
+  a.s.cancelQueued();
+  assert(!last(b.socket));
+  assert.deepEqual(draft,[]);
+});
