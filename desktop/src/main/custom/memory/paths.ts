@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants, lstatSync, promises as fs, realpathSync, type BigIntStats } from "node:fs";
 import path from "node:path";
 import { credentialPathReason } from "../../../../../src/client/credential-paths";
-import { assertWorkspaceAllowed, canonicalPath, isPathWithin } from "../../../../../src/client/workspace-safety";
+import { assertLocalWindowsPath, assertWorkspaceAllowed, canonicalPath, isPathWithin } from "../../../../../src/client/workspace-safety";
 import { formats, type Format, type ProjectScope } from "../../../shared/projects";
 
 export interface Scope extends ProjectScope {
@@ -30,6 +30,17 @@ export function allowed(scope:Scope,rel:string) {
   return scope.enabled && legalRelative(rel) && !scope.excluded.some(e => name === normalized(e) || name.startsWith(normalized(e)+"/"));
 }
 
+/** Never probe network shares or devices while deciding whether a selection is local. */
+function localProjectPath(raw:string) {
+  assertLocalWindowsPath(raw);
+  if(process.platform!=="win32")return;
+  const name=path.win32.normalize(raw).toLowerCase();
+  const system=process.env.SystemRoot && path.win32.normalize(process.env.SystemRoot).toLowerCase();
+  if(!/^[a-z]:\\/.test(name) ||
+      /^[a-z]:\\(?:windows|winnt|program files(?: \(x86\))?|progra~\d|programdata|system volume information|\$recycle\.bin)(?:\\|$)/.test(name) ||
+      system && (name===system || name.startsWith(system+"\\")))
+    throw new Error("请避开系统目录，选择普通本地项目文件夹");
+}
 function realDirectory(dir:string) {
   const st = lstatSync(dir,{bigint:true});
   if (!st.isDirectory()) throw new Error("目录不存在或是链接");
@@ -37,7 +48,9 @@ function realDirectory(dir:string) {
 }
 /** Invoked at selection, activation and worker startup. Never widen by the Code broad-workspace preference. */
 export function projectRoot(raw:string, safety:Safety, others:readonly Scope[] = []) {
-  if (typeof raw !== "string" || !path.isAbsolute(raw) || path.resolve(raw) !== raw) throw new Error("请用系统窗口选择本地目录");
+  if(typeof raw!=="string")throw new Error("请用系统窗口选择本地目录");
+  localProjectPath(raw);
+  if (!path.isAbsolute(raw) || path.resolve(raw) !== raw) throw new Error("请用系统窗口选择本地目录");
   const key = realDirectory(raw), root = canonicalPath(raw);
   assertWorkspaceAllowed(root,safety);
   if (raw !== root || root.split(path.sep).slice(1).some((p,i) => !(i===1 && p==="tmp" && root.startsWith("/private/tmp/")) && hiddenPart(p)) || credentialPathReason(root) ||
@@ -48,10 +61,12 @@ export function projectRoot(raw:string, safety:Safety, others:readonly Scope[] =
   return {root,identity:key};
 }
 export function verifyRoot(scope:Scope) {
+  localProjectPath(scope.root);
   if (realpathSync.native(scope.root) !== scope.root || realDirectory(scope.root) !== scope.identity) throw new Error("项目目录已移动或身份改变");
 }
 export type Folder = {rel:string;identity:string};
 export function grantFolder(scope:Scope,dir:string):Folder {
+  localProjectPath(dir);
   verifyRoot(scope);
   const rel=path.relative(scope.root,dir).split(path.sep).join("/");
   if(!allowed(scope,rel) || path.join(scope.root,rel)!==dir || realpathSync.native(dir)!==dir || credentialPathReason(dir))

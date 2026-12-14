@@ -158,7 +158,10 @@ test("Linux fixtures avoid excluded scratch roots without relaxing product check
   const {hiddenPart}=await import("../src/main/custom/memory/paths");
   assert(hiddenPart("tmp"));
   assert.equal(projectTemp("/tmp","linux","/home/runner/work/_temp"),"/home/runner/work/_temp");
-  assert.equal(projectTemp("/tmp/sub","linux",""),process.cwd());
+  assert.equal(projectTemp("/tmp/sub","linux","","/work/repo"),"/work/repo");
+  assert.equal(projectTemp("/tmp","linux","/tmp/_temp","/tmp/repo","/home/test"),"/home/test");
+  assert.equal(projectTemp("/tmp","linux","/tmp/_temp","/tmp/repo","/root"),"/home");
+  assert.equal(projectTemp("/var/tmp","linux","/x/.build","/work/repo"),"/work/repo");
   assert.equal(projectTemp("/home/test/scratch","linux","/runner"),"/home/test/scratch");
   assert.equal(projectTemp("/private/tmp","darwin","/runner"),"/private/tmp");
 });
@@ -181,4 +184,19 @@ test("worker reads only the checked current registration, including after lost s
   writeFileSync(json,old);
   assert.throws(check);
   assert.deepEqual(readFileSync(json),old);
+});
+
+test("Windows path policy precedes filesystem access at selection, restore and narrowing",async t=>{
+  const {scope,safety}=projectLab(t);
+  const {projectRoot,verifyRoot,grantFolder}=await import("../src/main/custom/memory/paths");
+  const platform=Object.getOwnPropertyDescriptor(process,"platform")!;
+  try {
+    Object.defineProperty(process,"platform",{...platform,value:"win32"});
+    for (const raw of ["\\\\example.invalid\\folder\\team","\\\\?\\C:\\selection","C:\\docs\\AUX.md","C:\\Windows\\System32","C:\\PROGRA~1\\Logs"]) {
+      const reason=/普通本地磁盘路径|请避开系统目录/;
+      assert.throws(()=>projectRoot(raw,safety),reason);
+      assert.throws(()=>verifyRoot({...scope,root:raw}),reason);
+      assert.throws(()=>grantFolder(scope,raw),reason);
+    }
+  } finally { Object.defineProperty(process,"platform",platform); }
 });
