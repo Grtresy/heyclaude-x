@@ -63,7 +63,9 @@ test("draft size and count are capped; a failed write keeps the drafts and tries
     let fail = true;
     const writes: string[] = [];
     const store = new DraftStore({ file: path.join(dir, "drafts.json"), delayMs: 10_000, write: (_f, data) => { if (fail) throw new Error("ENOSPC"); writes.push(data); } });
-    store.set("big", "字".repeat(DRAFT_MAX_CHARS + 50));
+    store.set("big", "字".repeat(DRAFT_MAX_CHARS));
+    assert.throws(()=>store.set("big","大".repeat(DRAFT_MAX_CHARS+1)),/过长/);
+    assert.equal(store.get("big")[0],"字");
     assert.equal(store.get("big").length, DRAFT_MAX_CHARS);
     for (let i = 0; i < DRAFT_MAX_SESSIONS + 5; i++) store.set(`s${i}`, `草稿 ${i}`);
     assert.equal(store.get("s0"), "", "the oldest are dropped");
@@ -557,4 +559,20 @@ test("a malformed row cannot authorize cleanup of its image or hide other intact
   assert.deepEqual(JSON.parse(await readFile(file,"utf8")).unreadable,retained);
   new DraftStore({file});
   assert.deepEqual(await readdir(images),names);
+});
+
+test("one over-limit edit cannot publish an incomplete character or a different attachment",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"drafts.json"),s=new DraftStore({file});
+  const images=[Uint8Array.of(9)],edit=s.edit("chat:a");
+  const text="好".repeat(DRAFT_MAX_CHARS-2)+"🌍";
+  s.writeEditor(edit,text,images);
+  const before=await readFile(file),next="好".repeat(DRAFT_MAX_CHARS-1)+"🌍尾";
+  assert.throws(()=>s.writeEditor(edit,next,[Uint8Array.of(4)]),/过长/);
+  assert.throws(()=>s.update("chat:a",next,[]),/过长/);
+  assert.deepEqual(s.snapshot("chat:a"),{text,images});
+  s.flushChecked();
+  assert.deepEqual(await readFile(file),before);
+  assert.deepEqual(new DraftStore({file}).snapshot("chat:a"),{text,images});
 });

@@ -9,8 +9,9 @@ import path from "node:path";
 import { MAX_USER_IMAGES, MAX_USER_IMAGE_TOTAL_BYTES } from "../../../src/limits";
 import {codePrefix,storedCodeStart,type CodeStart} from "./custom/code-starts";
 import { isObject, readStateFile, reportStateWarning, writePrivateAtomic } from "./state-files";
+import {checkDraftLength,DRAFT_MAX_CHARS} from "../shared/draft-limits";
 
-export const DRAFT_MAX_CHARS = 100_000;
+export {DRAFT_MAX_CHARS};
 export const DRAFT_MAX_SESSIONS = 200;
 export const DRAFT_MAX_IMAGE_SETS = 20;
 const replyPrefix=(id:string)=>"reply:"+createHash("sha256").update(id).digest("hex")+":";
@@ -103,10 +104,12 @@ export class DraftStore {
     const current=this.editors.get(token);
     if(!current)return; // Closed or explicitly deleted. Never recreate by the obsolete ID.
     if(text===undefined&&images===undefined){this.editors.delete(token);return;}
+    checkDraftLength(text);
     if(current.save)current.save(text,images);
     else this.update(current.id,text,images);
   }
   update(id:string,text?:string,images?:Uint8Array[]) {
+    checkDraftLength(text);
     if(images!==undefined)this.setImages(id,images);
     if(text!==undefined)this.set(id,text);
     this.flushChecked();
@@ -343,7 +346,8 @@ export class DraftStore {
   /** An empty text removes the draft (the message was sent, or the box cleared), unless it still has images. */
   set(id: string, text: string): void {
     if (typeof id !== "string" || !id || typeof text !== "string") return;
-    const value = text.slice(0, DRAFT_MAX_CHARS);
+    checkDraftLength(text);
+    const value = text;
     const entry = this.drafts.get(id);
     if (!value.trim()) {
       if (!entry?.text) return;

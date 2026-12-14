@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useImperativeHandle, useMemo, useRef, useSta
 import type { EffortLevel, FilesTarget, ImageMeta, Mode, SessionAux, SessionView } from "../../shared/types";
 import { canContinueTurn, contextMeter, effortName, fuzzyFiles } from "./presentation";
 import { pastedFiles, slashMenu } from "./composer-extras";
+import {DRAFT_MAX_CHARS,draftLimitMessage} from "../../shared/draft-limits";
 import { concreteEffort } from "../../shared/effort";
 import { MAX_USER_IMAGES, MAX_USER_IMAGE_TOTAL_BYTES } from "../../../../src/limits";
 import { MIB, fitDecision, fitImage } from "./image-fit";
@@ -104,7 +105,14 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   incomingSuggestion.current = view.promptSuggestion;
   const draftChanged = useRef(onDraftChange);
   draftChanged.current = onDraftChange;
-  const setDraft = (text: string) => { dismissedSuggestion.current = incomingSuggestion.current; setDraftState(text); draftChanged.current?.(text); };
+  const setDraft = (text: string) => {
+    if(text.length>DRAFT_MAX_CHARS){onError(new Error(draftLimitMessage));return false;}
+    dismissedSuggestion.current = incomingSuggestion.current;
+    latestDraft.current=text;
+    setDraftState(text);
+    draftChanged.current?.(text);
+    return true;
+  };
   const imagePicker = useRef<HTMLInputElement>(null);
   const attachMenu = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -161,12 +169,15 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   const setAttachments = (next: Attachment[]) => { attached.current = next; setAttachmentsState(next); imagesChanged.current?.(next.map(a => a.bytes)); };
   /** Images put back from a saved draft or a message that did not go out: checked again like newly attached ones. */
   function restoreMessage(text:string,images:Uint8Array[],recovery?:string) {
-    if(!recovery){if(text)restoreDraft(text);if(images.length)void prepare(restoreImages(images));return;}
+    if(!recovery){if(text&&!restoreDraft(text))return;if(images.length)void prepare(restoreImages(images));return;}
+    if([text,latestDraft.current].filter(Boolean).join("\n").length>DRAFT_MAX_CHARS){
+      onError(Error("合并后超过草稿上限，待取回的图文仍单独保留。"));return;
+    }
     void prepare((async()=>{
       const ok=await restoreImages(images,true);
       if(!mounted.current)return;
       if(!ok)throw new Error("图片未能全部放回输入框，图文已单独保留。可在新 Chat 的对话范围或 Code 的工作文件夹菜单取回。");
-      if(text)restoreDraft(text);
+      if(text&&!restoreDraft(text))return;
       await onRecovered?.(recovery);
     })());
   }
@@ -419,7 +430,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
     <textarea ref={input} data-testid="composer-input" aria-label="发送消息" value={draft} readOnly={locked} disabled={reconnecting} placeholder={suggestion ?? (welcome ? "描述任务或提出问题…" : reconnecting ? "重新连接中… 草稿已保留" : timing ? (canQueue ? `Enter 排到下一轮 · ${shortcutLabel}Enter 插入本轮` : "Enter 排到下一轮发送") : canQueue ? "补充一句… Claude 会在下一步读到" : view.status === "ready" || busy || view.autoResuming || view.resumeOnSend ? "回复 Claude… 输入 @ 引用文件" : "正在连接…")} rows={1}
       aria-controls={slashQuery !== null ? "slash-command-options" : query !== null ? "workspace-file-options" : undefined}
       aria-activedescendant={slashQuery !== null && commandMatches.length ? `command-option-${selection}` : query !== null && matches.length ? `file-option-${selection}` : undefined}
-      onChange={(e) => { setDraft(e.target.value); setCaret(e.target.selectionStart); setDismissed(false); setSlashDismissed(false); }}
+      onChange={(e) => { if(!setDraft(e.target.value))return; setCaret(e.target.selectionStart); setDismissed(false); setSlashDismissed(false); }}
       onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
       onPaste={(e) => {
         if (reconnecting||admitting.current) return;
