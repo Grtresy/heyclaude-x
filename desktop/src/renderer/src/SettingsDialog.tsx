@@ -131,6 +131,17 @@ export function SettingsDialog({ settings, compactChat = false, onCompactChat, o
     catch (e) { setErr(errorText(e)); }
     finally { setBusy(false); }
   }
+  useEffect(()=>{
+    // A disabled control (e.g. an in-flight native chooser) can leave focus on body.
+    function recover(e:KeyboardEvent) {
+      if(e.target!==document.body || e.defaultPrevented || e.isComposing || e.keyCode===229 || busy ||
+        document.querySelector("dialog[open]") || document.querySelectorAll(".overlay").length!==1)return;
+      if(e.key==="Escape"){e.preventDefault();onClose();}
+      if(e.key==="Tab"){e.preventDefault();dialog.current?.focus();}
+    }
+    document.addEventListener("keydown",recover);
+    return ()=>document.removeEventListener("keydown",recover);
+  },[busy,onClose]);
   async function save(e: React.FormEvent) {
     e.preventDefault();
     await action(() => onSave(patch()), false);

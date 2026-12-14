@@ -6,6 +6,10 @@ import type { Bridge, MainEvent } from "../shared/types";
 const call = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
 
 const bridge: Bridge = {
+  memoryHistory: (...args) => call("memoryHistory", ...args),
+  includeHistory: (...args) => call("includeHistory", ...args),
+  memoryQuote: (...args) => call("memoryQuote", ...args),
+  disableConversationMemory: (...args) => call("disableConversationMemory", ...args),
   memorySettings: (...args) => call("memorySettings", ...args),
   saveMemorySettings: (...args) => call("saveMemorySettings", ...args),
   projectDecisions: (...args) => call("projectDecisions", ...args),

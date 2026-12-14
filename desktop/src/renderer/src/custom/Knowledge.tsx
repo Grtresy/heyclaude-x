@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import type { DecisionInput,DecisionView,Decisions,DecisionOperation,MemorySettings,MemoryOptions } from "../../../shared/knowledge";
+import { useEffect, useRef, useState } from "react";
+import type { HistoryView,DecisionInput,DecisionView,Decisions,DecisionOperation,MemorySettings,MemoryOptions } from "../../../shared/knowledge";
 import type { Citation,Project } from "../../../shared/projects";
 import { SettingsToggle } from "../SettingsToggle";
 import { Icon } from "../Icon";
@@ -51,8 +51,12 @@ export function MemoryPreferences({project}:{project?:string}) {
           void change({preferences:prefs});
         }}><option value="">不指定</option>{choices.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
       </label>)}</div>
-      <h3>记忆范围</h3>
-      <p>项目资料和决定按项目管理。只发送当前连接已获准的内容。新连接默认仅可在本机查找。</p>
+      <SettingsToggle label="引用对话历史" testId="use-history" checked={s.history} disabled={busy||!s.enabled}
+        onChange={history=>void change({history})}
+        hint="只引用手动纳入的对话。关闭后停止调用，已选择的范围会保留。"/>
+      <h3>普通 Chat 历史</h3>
+      <PrivateHistoryList key={String(s.revision)}/>
+      <p>项目对话在「项目 → 历史」中单独管理。新连接只能查看自己的记录。</p>
     </>)}
   </div>;
 }
@@ -153,5 +157,72 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
         </article>;
       })}
     </div>
+  </>;
+}
+
+export function PrivateHistoryList({project}:{project?:string}) {
+  const [data,set]=useState<HistoryView>();
+  const [message,fail]=useState("");
+  const [busy,pending]=useState(false);
+  const [generation,refresh]=useState(0);
+  useEffect(()=>{
+    let good=true;
+    void api.memoryHistory(project).then(r=>{if(good)set(r);}).catch(e=>{if(good)fail(reason(e));});
+    return ()=>{good=false;};
+  },[project,generation]);
+  async function apply(id:string,key:string,include:boolean) {
+    if(!data||busy)return;
+    pending(true);fail("");
+    try {
+      await api.includeHistory(data.owner,id,key,include,project);
+      refresh(n=>n+1);
+    } catch(e){fail(reason(e));}
+    finally {pending(false);}
+  }
+  const enabled=data?.enabled&&data.history;
+  return <div className="memory-history" data-testid="history-list">
+    {message&&<p role="alert">{message}</p>}
+    {data && <>
+      <p>{enabled?"仅同一连接，纳入时只选择已完成的提问和最终回复。新消息需重新纳入。":"引用已关闭，可在「设置 → 记忆」允许引用对话历史。"}
+        {project&&"自动引用还需授权当前连接使用整个项目。"}</p>
+      <p>每个连接限 12 个对话，每个最多最近 200 条。超过 2 MiB 的会话、分叉或无记忆会话不参与。</p>
+      {!data.entries.length&&<p>暂无可纳入的对话。</p>}
+      {data.entries.map(r=><div className="memory-history-row" key={r.key}>
+        <div><strong>{r.title}</strong><p>{new Date(r.updatedAt).toLocaleString("zh-CN")} · {r.included?"已纳入 "+r.included+" 条":"未纳入"}</p></div>
+        {!!r.included&&<button type="button" disabled={busy} className="link" onClick={()=>void apply(r.id,r.key,false)}>移出</button>}
+        <button type="button" className="secondary" data-testid="include-history" disabled={busy||!enabled} onClick={()=>void apply(r.id,r.key,true)}>
+          {r.included?"重新纳入":"纳入历史"}
+        </button>
+      </div>)}
+    </>}
+  </div>;
+}
+
+export function ConversationMemory({off,id,owner,live,fresh,fail}:{
+  off?:boolean;id:string;owner:string;live:boolean;fresh:()=>Promise<void>;fail:(e:unknown)=>void;
+}) {
+  const ref=useRef<HTMLDialogElement>(null);
+  const [disabled,setDisabled]=useState(false);
+  async function perform(action:()=>Promise<void>) {
+    setDisabled(true);
+    try {await action();ref.current?.close();}
+    catch(e){fail(e);ref.current?.close();}
+    finally {setDisabled(false);}
+  }
+  return <>
+    <button data-testid="conversation-memory" className="memory-trigger" title="本次记忆设置" onClick={()=>ref.current?.showModal()}>
+      <Icon name="archive" size={15}/><span>{off?"记忆已关":"记忆"}</span>
+    </button>
+    <dialog className="conversation-memory" aria-label="当前会话的记忆" ref={ref}>
+      <div><h3>{off?"此会话已关闭记忆":"当前会话的记忆"}</h3>
+        <button className="icon-button" aria-label="返回会话" onClick={()=>ref.current?.close()}><Icon name="close"/></button></div>
+      <p>关闭后，此会话不再查找或贡献跨对话记忆。聊天历史和独立授权的文件索引仍保留。已经发到远端的内容可能继续影响当前会话。</p>
+      <p>也可新开一个无项目、无记忆的独立 Chat，仍有文件和命令工具。</p>
+      <div className="library-buttons">
+        {!off&&live&&<button className="secondary" data-testid="disable-memory" disabled={disabled}
+          onClick={()=>void perform(()=>api.disableConversationMemory(id,owner))}>关闭本次记忆</button>}
+        <button className="primary" data-testid="new-private-chat" disabled={disabled} onClick={()=>void perform(fresh)}>新开无记忆 Chat</button>
+      </div>
+    </dialog>
   </>;
 }

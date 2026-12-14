@@ -239,6 +239,8 @@ export type ForkKind = "edit" | "branch";
 
 export type UserItem = {
   kind: "user"; id: string; text: string;
+  memorySource?:boolean;
+  memoryReceipt?:import("./projects").EvidenceReceipt;
   /** Issue #21: images sent with the message (type and size only), or that this server could not take (`unsent`). */
   images?: ImageMeta[];
   imagesUnsent?: boolean;
@@ -271,7 +273,7 @@ export type ChatItem =
   | ({ kind: "event"; id: string; source: "background-task" | "monitor" | "wakeup" | "session"; text: string; held?: HeldStatus; from?: PeerSender } & Stamped);
 
 /** `images`: pasted or dropped on the start page, sent with the first message (checked again by the main process). */
-export interface FirstMessage { text: string; mode: Mode; model: string; effort: EffortLevel | null; images?: Uint8Array[] }
+export interface FirstMessage { memoryOff?:boolean; text: string; mode: Mode; model: string; effort: EffortLevel | null; images?: Uint8Array[] }
 /** Where dropped files are resolved and copied: a session's workspace, or on the start page the folder chosen there. */
 export type Surface = "chat" | "code";
 export interface ConversationScope {
@@ -280,9 +282,10 @@ export interface ConversationScope {
   workspaceId?: string;
   projectId?: string;
   memoryOff?: boolean;
+  memoryIdentity?:string;
 }
 export interface ChatTarget { draftId: string; connectionId: string; projectId?:string }
-export type DraftOptions = Pick<FirstMessage,"model" | "mode" | "effort">;
+export type DraftOptions = Pick<FirstMessage,"model" | "mode" | "effort" | "memoryOff">;
 export interface ChatDraft extends ChatTarget {
   imports: string[]; options?: DraftOptions;
   files: { name: string; bytes?: number }[]; revision: string; unavailable?: boolean;
@@ -577,8 +580,8 @@ export interface FeedbackDraft {
 
 /** The API the preload script exposes as window.heyclaude. */
 import type { ProjectApi } from "./projects";
-import type { KnowledgeApi } from "./knowledge";
-export interface Bridge extends ProjectApi, KnowledgeApi {
+import type { KnowledgeApi,HistoryApi } from "./knowledge";
+export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi {
   mobileStatus(): Promise<MobileStatus>;
   setMobileEnabled(enabled: boolean): Promise<void>;
   /** One of MOBILE_IDLE_HOURS; anything else is refused. */

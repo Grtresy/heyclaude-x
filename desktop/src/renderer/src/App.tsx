@@ -17,6 +17,7 @@ import { SettingsDialog } from "./SettingsDialog";
 import { TasksDialog } from "./TasksDialog";
 import { Icon, QueueClock } from "./Icon";
 import { useNavigation } from "./custom/navigation";
+import { ConversationMemory } from "./custom/Knowledge";
 import { ProjectLibrary, ProjectLinks, useProjects } from "./custom/Projects";
 import type { Project } from "../../shared/projects";
 import { DraftFiles, type LoadDraft, StartScope, SurfaceSwitch, RetainedFiles, WelcomeTitle } from "./custom/Surfaces";
@@ -204,13 +205,13 @@ export function App() {
     try {
       if (surface === "chat") {
         if (!chat) throw new Error("草稿尚未就绪");
-        await api.startChat(chat, crypto.randomUUID(), first);
+        await api.startChat(chat, crypto.randomUUID(), first,first.memoryOff);
         if(selectedDraft.current.get(draftSlot)===chat.draftId) selectedDraft.current.delete(draftSlot);
         return;
       }
       const dir = defaultWorkspace ?? await api.pickWorkspace();
       if (!dir) throw new Error("请选择工作文件夹");
-      await api.newSession(dir, selected.id, first, scope, projectId);
+      await api.newSession(dir, selected.id, first, scope, projectId,first.memoryOff);
       chooseFolder(dir);
     } finally { startLock.current = false; setStarting(false); }
   }
@@ -233,6 +234,20 @@ export function App() {
     if (previous && sessions.some(s => s.id === previous && (s.surface ?? "code") === next)) {
       void api.openSession(previous).catch(fail);
     } else void api.showStart().catch(fail);
+  }
+  async function privateChat(){
+    if(!selected||startLock.current)return;
+    startLock.current=true;
+    try {
+      const chat=await api.prepareChat(selected.id,undefined,undefined,true);
+      await api.chatOptions(chat,{memoryOff:true,model:"",effort:null,mode:"ask"});
+      selectedDraft.current.set(JSON.stringify([scope,undefined]),chat.draftId);
+      setHome("chat",undefined,crypto.randomUUID());
+      setHomeSurface("chat");
+      setPane(null);
+      await api.showStart();
+      setFocusRequest(n=>n+1);
+    } finally {startLock.current=false;}
   }
   function showStart() {
     nav.dismiss();
@@ -278,11 +293,14 @@ export function App() {
       prefs={settings?.sidebar} onNotice={setToast} footer={<UpdateLine status={updateStatus} />} update={<UpdateButton status={updateStatus} onError={fail} />}
       onPrefs={settings ? (sidebar) => { setSettings({ ...settings, sidebar }); api.saveSettings({ sidebar }).then(setSettings).catch(fail); } : undefined} />
     <main className="main" inert={nav.drawer}>
-      <SurfaceSwitch project={projectId && <button data-testid="project-chip" className="project-chip" title={project?.name}
+      <SurfaceSwitch project={<>
+        {view.meta && !view.archive && selected && (projectId || surface==="chat") && <ConversationMemory key={view.meta.id}
+          owner={selected.id} id={view.meta.id} off={view.meta.memoryOff} live={view.live} fresh={privateChat} fail={fail}/>}
+        {projectId && <button data-testid="project-chip" className="project-chip" title={project?.name}
         onClick={()=>openLibrary(project?.id)}><Icon name="folder" size={15}/><span>{project?.name??"项目不可用"}</span>
         <small>{project && (project.enabled&&!project.unavailable
           ? project.access==="local" ? "仅本机" : view.meta ? "仅本机 · 服务未协商" : "已授权 · 待连接"
-          : "已暂停")}</small></button>} onWaiting={() => {
+          : "已暂停")}</small></button>}</>} onWaiting={() => {
         const local = sessions.find(s => s.needsInput);
         const remote = activity.find(a => a.id !== selected?.id && a.waiting);
         if (local) void api.openSession(local.id).catch(fail);
@@ -390,7 +408,7 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
   // Model and effort start as the last ones the user picked (settings); the effort is always a level the model offers.
   const chosenModel = choice.model ?? model;
   const offered = aux?.model?.models?.find((m) => m.id === chosenModel || m.resolved === chosenModel)?.efforts;
-  const options = { model: chosenModel, effort: concreteEffort(choice.effort ?? effort, offered), mode: choice.mode ?? (mode==="bypass" ? "ask" as const : mode) };
+  const options = { ...(choice.memoryOff?{memoryOff:true}:{}),model: chosenModel, effort: concreteEffort(choice.effort ?? effort, offered), mode: choice.mode ?? (mode==="bypass" ? "ask" as const : mode) };
   const state = visibleRemoteState(states, selected?.id);
   const missing=!!boundId&&!project;
   const [retired,setRetired]=useState<{id:string;updatedAt:number}[]>([]);
@@ -442,7 +460,11 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
             onClick={() => { setMenu(!menu); setServers(false); }}>{project?.name??(missing?"项目不可用":"无项目")} <Icon name="down" size={14} /></button>
             : <button className="environment-trigger" aria-expanded={menu} aria-label="工作文件夹" title={workspace}
             onClick={() => { setMenu(!menu); setServers(false); }}><Icon name="folder" size={15} />{workspace ? folderName(workspace) : "选择文件夹"}</button>}
+          {options.memoryOff&&<span className="memory-caption">记忆已关</span>}
           {menu && <div className="environment-menu" role="dialog" aria-label="选择环境">
+            {(isChat||boundId)&&<button data-testid="draft-memory" aria-pressed={!!options.memoryOff}
+              onClick={()=>{select({memoryOff:!options.memoryOff});setMenu(false);}}>
+              <Icon name={options.memoryOff?"check":"archive"} size={16}/>本次不用记忆</button>}
             <button onClick={()=>{setMenu(false);openLibrary(project?.id);}}><Icon name="folder" size={16}/>{project?"查看项目资料和权限":"从项目开始…"}</button>
             {isChat ? <>
               <p className="scope-info">独立目录 · 文件工具仅操作此对话的文件。Shell 命令可能访问其他目录。</p>

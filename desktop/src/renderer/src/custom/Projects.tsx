@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { projectModel } from "../../../shared/project-model";
-import { MemoryPreferences,ProjectDecisions,type DecisionDraft } from "./Knowledge";
+import { MemoryPreferences,PrivateHistoryList,ProjectDecisions,type DecisionDraft } from "./Knowledge";
 import { Icon } from "../Icon";
 import { formats, type Project, type AccessLevel, type Format, type Citation, type SourcePage, type Source, type SearchResult, type Match, type Reading } from "../../../shared/projects";
 import type { Connection, Surface } from "../../../shared/types";
@@ -11,7 +11,7 @@ const when=(n:number)=>new Date(n).toLocaleString("zh-CN",{month:"short",day:"nu
 const labels={ready:"已索引",partial:"部分覆盖",pending:"处理中",failed:"失败",skipped:"已跳过"};
 export const accessLabel={local:"仅本机",excerpts:"允许摘录",full:"允许按需阅读"};
 type StartProject=(project:Project,surface:Surface)=>void;
-export type LibraryPage={project?:string;citation?:Citation;tab?:"sources"|"settings"|"decisions";draft?:DecisionDraft;decision?:string};
+export type LibraryPage={project?:string;citation?:Citation;tab?:"sources"|"settings"|"decisions"|"history";draft?:DecisionDraft;decision?:string};
 
 export function useProjects(scope:string) {
   const [records,setRecords]=useState<Project[]>([]);
@@ -254,12 +254,13 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
     <nav className="library-tabs" aria-label="项目页面">
       <button aria-current={tab==="sources"} onClick={()=>{setTab("sources");setFocus(undefined);}}>资料</button>
       <button data-testid="decision-tab" aria-current={tab==="decisions"} onClick={()=>setTab("decisions")}>决定</button>
+      <button data-testid="history-tab" aria-current={tab==="history"} onClick={()=>setTab("history")}>历史</button>
       <button aria-current={tab==="settings"} onClick={()=>setTab("settings")}>范围和权限</button>
       {canRead && <button className="link" disabled={busy} onClick={retry}>刷新索引</button>}
     </nav>
     {!owner && <p>添加服务器后可从项目新建会话。本机搜索无需登录。</p>}
     {(error||notice||coverage?.error) && <div role="alert" className="library-error">{error||notice||coverage?.error}</div>}
-    {tab==="decisions" ? <ProjectDecisions p={p} draft={draft} edit={edit} act={act} busy={busy} tick={tick} focus={initial?.decision}
+    {tab==="history" ? <PrivateHistoryList project={p.id}/> : tab==="decisions" ? <ProjectDecisions p={p} draft={draft} edit={edit} act={act} busy={busy} tick={tick} focus={initial?.decision}
       view={c=>{setNotice("");setTab("sources");setFocus(c);}}/> : tab==="settings" ? <div className="project-settings">
       <h3>本地目录</h3><p className="library-path">{p.root}</p>
       <div className="library-buttons">{formats.map(k=><label key={k}><input type="checkbox" checked={p.formats.includes(k)} disabled={busy||!canRead||p.formats.length===1&&p.formats.includes(k)}

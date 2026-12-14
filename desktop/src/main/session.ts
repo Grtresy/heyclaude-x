@@ -53,6 +53,7 @@ interface FirstDispatch {
   cancelled(closing: boolean): void;
 }
 export interface SessionConfig {
+  memoryEnabled?:()=>boolean;
   scope?: import("../shared/types").ConversationScope;
   verifyWorkspace?:()=>void;
   keepUnsent?:(text:string,images:Uint8Array[])=>void;
@@ -855,13 +856,19 @@ export class LiveSession {
   // ---- user actions ----
 
   /** images (issue #21): checked blocks built from bytes the user pasted or dropped. */
-  sendUser(text: string, images: UserImageBlock[] = [], nextStepId?: string, dispatch?: FirstDispatch) {
+  sendUser(text: string, images: UserImageBlock[] = [], nextStepId?: string, dispatch?: FirstDispatch, desktop=false) {
     if (nextStepId !== undefined) {
       const card = this.items.findLast(i => i.kind === "next_step" || i.kind === "user");
       if (nextStepId !== this.activeNextStep || card?.kind !== "next_step" || card.id !== nextStepId ||
           !card.actions?.some(action => action.label === text)) throw new Error("这张下一步卡片已失效");
     }
-    this.sendPrompt(text, { images, dispatch });
+    this.sendPrompt(text, { images, dispatch, desktop });
+  }
+
+  disableMemory() {
+    this.meta.memoryOff=true;
+    this.save();
+    this.emit.status(this.status);
   }
 
   rename(title: string) {
@@ -938,7 +945,7 @@ export class LiveSession {
    * While Claude works, a server that queues messages (issue #17) takes this one into the same input stream; Claude
    * Code reads it when it is ready. Background events still wait for an idle agent.
    */
-  private sendPrompt(text: string, options: { continued?: boolean; images?: UserImageBlock[]; dispatch?: FirstDispatch } = {}) {
+  private sendPrompt(text: string, options: { continued?: boolean; images?: UserImageBlock[]; dispatch?: FirstDispatch; desktop?:boolean } = {}) {
     this.cfg.verifyWorkspace?.();
     const append = this.canAppend;
     if (this.status !== "ready" && !append) throw new Error(this.status === "busy" ? "上一轮还没结束" : "还没连上服务器");
@@ -951,6 +958,8 @@ export class LiveSession {
     }
     const id = randomUUID();
     const item: UserItem = { kind: "user", id, text: options.continued ? "继续" : text,
+      ...(options.desktop && !this.meta.memoryOff && !this.meta.forkedFrom && this.meta.memoryIdentity && this.cfg.memoryEnabled?.()
+        ? {memorySource:true} : {}),
       ...(append ? { appended: true } : {}), ...(options.continued ? { continued: true } : {}),
       // Only the type and size stay on this computer, as with read_file's images.
       ...(images.length ? { images: images.map(({ mimeType, width, height }) => ({ mimeType, ...(width && height ? { width, height } : {}) })) } : {}) };
@@ -1288,7 +1297,7 @@ export class LiveSession {
 
   queueNext(text: string, images: UserImageBlock[] = []) {
     if (this.status === "closed") throw new Error("会话已关闭");
-    if (this.status === "ready" && !this.nextQueue.length && !this.nextPaused) { this.sendPrompt(text, { images }); return; } // nothing to wait for
+    if (this.status === "ready" && !this.nextQueue.length && !this.nextPaused) { this.sendPrompt(text, { images,desktop:true }); return; } // nothing to wait for
     if (this.nextQueue.length >= MAX_NEXT_QUEUE) throw new Error(`最多排 ${MAX_NEXT_QUEUE} 条，先撤回或等前面的发出去`);
     this.nextQueue.push({ id: randomUUID(), text, images });
     this.emitAux();
@@ -1314,7 +1323,7 @@ export class LiveSession {
     if (this.status === "busy" && !this.canAppend) throw new Error("这个服务器不支持在运行中补充消息，请升级服务器");
     const [entry] = this.nextQueue.splice(index, 1);
     if (!this.nextQueue.length) this.nextPaused = false;
-    try { this.sendPrompt(entry.text, { images: entry.images }); }
+    try { this.sendPrompt(entry.text, { images: entry.images,desktop:true }); }
     catch (error) { this.nextQueue.splice(index, 0, entry); throw error; }
     finally { this.emitAux(); }
   }
@@ -1325,7 +1334,7 @@ export class LiveSession {
   private drainNext(): boolean {
     if (this.status !== "ready" || this.queueAhead !== undefined || this.needsInput || this.nextPaused || !this.nextQueue.length) return false;
     const next = this.nextQueue.shift()!;
-    try { this.sendPrompt(next.text, { images: next.images }); }
+    try { this.sendPrompt(next.text, { images: next.images,desktop:true }); }
     catch (error) {
       this.nextQueue.unshift(next);
       this.nextPaused = true;

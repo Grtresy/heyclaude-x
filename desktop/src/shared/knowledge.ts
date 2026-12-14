@@ -45,3 +45,13 @@ export interface KnowledgeApi {
   projectDecisions(project:string):Promise<Decisions>;
   updateDecision(request:DecisionRequest):Promise<void>;
 }
+
+export type HistoryLink={session:string;key:string;message:string;digest:string};
+export type HistoryEntry={id:string;key:string;title:string;updatedAt:number;included:number};
+export type HistoryView={owner:string;entries:HistoryEntry[];enabled:boolean;history:boolean};
+export interface HistoryApi {
+  memoryHistory(project?:string):Promise<HistoryView>;
+  includeHistory(owner:string,session:string,key:string,include:boolean,project?:string):Promise<void>;
+  memoryQuote(owner:string,link:HistoryLink,project?:string):Promise<{role:"user"|"assistant";text:string;at:number}>;
+  disableConversationMemory(id:string,owner:string):Promise<void>;
+}

@@ -57,6 +57,7 @@ export type LocalEvidence={
   kind:import("../../../src/project-context").EvidenceKind;
   citation?:Citation;
   record?:string;
+  history?:import("./knowledge").HistoryLink;
   locator?:string;
   name?:string;
   observedAt:number;

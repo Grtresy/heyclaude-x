@@ -33,7 +33,7 @@ const referenceValid=(c:Citation)=>!!c && typeof c.id==="string" && /^[a-f0-9]{3
 const dayValid=(s:string)=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
   Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
 const topicKey=(s:string)=>normalize(s.trim()).replace(/\s+/g," ");
-const plain=(s:string,max:number)=>typeof s==="string" && !!s.trim() && [...s].length<=max &&
+export const plain=(s:string,max:number)=>typeof s==="string" && !!s.trim() && [...s].length<=max &&
   !unsafeText(s) && !/(?:\/(?:Users|home|private|var|root)\/|file:\/\/|(?:^|\s)[a-z]:[\\/]|\\{2}[^\\]+\\)|\p{Surrogate}/iu.test(s);
 const optionsValid=(p:MemoryOptions)=>!!p && [p.enabled,p.history,p.extract,p.background].every(v=>typeof v==="boolean")
   && validPreferences(p.preferences) && Object.keys(p).every(k=>["enabled","history","preferences","extract","background"].includes(k));

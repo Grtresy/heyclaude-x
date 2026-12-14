@@ -1,0 +1,185 @@
+import path from "node:path";
+import {constants,lstatSync,promises as fs,realpathSync} from "node:fs";
+import type {ChatItem,SavedSession,SessionMeta,UserItem} from "../../../shared/types";
+import type {HistoryLink,HistoryEntry} from "../../../shared/knowledge";
+import {uuid} from "../chat-workspaces";
+import {Ledger} from "./ledger";
+import {plain,relevance} from "./knowledge";
+import {sha,stamp} from "./paths";
+import type {Supplement} from "./turn";
+
+const maxBytes=2*1024*1024;
+const maxRows=200;
+const maxSessions=12;
+const unavailable=()=>new Error("对话已改变或未获准引用，请重新核对");
+const validId=(s:unknown):s is string=>typeof s==="string" && /^[\w-]{8,64}$/.test(s);
+type Point={message:string;digest:string;role:"user"|"assistant";at:number};
+type Snapshot={session:string;key:string;project?:string;identity:string;points:Point[]};
+type Approval={schema:1;revision:number;included:Snapshot[]};
+export type HistoryScope={owner:string;identity:string;project?:string;exclude?:string};
+type Row=Point&{text:string};
+export function eligible(meta:SessionMeta,s:HistoryScope) {
+  return !!meta && meta.connectionId===s.owner && meta.memoryIdentity===s.identity && !meta.taskId && !meta.startedBy &&
+    !meta.forkedFrom && !meta.memoryOff && validId(meta.id) && uuid(meta.conversationKey) &&
+    meta.conversationKey!==s.exclude && meta.projectId===s.project && (s.project!==undefined || meta.surface==="chat");
+}
+export function historyRows(items:ChatItem[]) {
+  const rows:Row[]=[];
+  let user:UserItem|undefined,answer:Extract<ChatItem,{kind:"assistant"}>|undefined;
+  let mixed=false;
+  const add=(i:UserItem|Extract<ChatItem,{kind:"assistant"}>)=>{
+    if(!validId(i.id)||!Number.isSafeInteger(i.at)||!Number.isFinite(new Date(i.at!).getTime())||!plain(i.text,4000))return false;
+    rows.push({message:i.id,digest:sha(i.text),text:i.text,role:i.kind,at:i.at!});
+    return true;
+  };
+  for(const i of items) {
+    if(i.kind==="user") {
+      if(i.appended)mixed=true;
+      else {
+        user=i;
+        mixed=!i.memorySource||!!i.continued||!!(i.delivery&&i.delivery!=="delivered");
+      }
+      answer=undefined;
+    } else if(i.kind==="event" || i.kind==="error")mixed=true;
+    else if(i.kind==="tool")answer=undefined;
+    else if(i.kind==="assistant")answer=i;
+    else if(i.kind==="turn") {
+      if(user&&!mixed&&i.subtype==="success") {
+        if(add(user) && answer && !i.sideQuestions)add(answer);
+      }
+      user=undefined;answer=undefined;mixed=false;
+    }
+  }
+  return rows.slice(-maxRows);
+}
+function validate(d:Approval) {
+  const seen=new Set<string>();
+  if(!Array.isArray(d.included)||d.included.length>maxSessions)throw unavailable();
+  for(const a of d.included) {
+    if(!validId(a.session)||!uuid(a.key)||seen.has(a.key)||a.project!==undefined&&!uuid(a.project)||
+      !/^[a-f0-9]{64}$/.test(a.identity)||!Array.isArray(a.points)||!a.points.length||a.points.length>maxRows ||
+      a.points.some(p=>!validId(p.message)||!/^[a-f0-9]{64}$/.test(p.digest)||!["user","assistant"].includes(p.role)||!Number.isSafeInteger(p.at)))
+      throw unavailable();
+    seen.add(a.key);
+  }
+}
+const usable=(a:Snapshot,s:HistoryScope)=>a.identity===s.identity&&a.project===s.project&&a.key!==s.exclude;
+export class PrivateHistory {
+  private ledger:Ledger<Approval>;
+  readonly dir:string;
+  constructor(readonly owner:string,serverHome:string){
+    this.dir=path.join(serverHome,"sessions");
+    this.ledger=new Ledger<Approval>(serverHome,"history-memory",{schema:1,revision:0,included:[]},validate);
+  }
+  private file(id:string) {
+    if(!validId(id) || realpathSync.native(this.dir)!==this.dir)throw unavailable();
+    return path.join(this.dir,id+".json");
+  }
+  private check(file:string) {
+    const st=lstatSync(file,{bigint:true});
+    if(!st.isFile() || st.nlink!==1n || st.size>BigInt(maxBytes) || (process.getuid && Number(st.uid)!==process.getuid()))throw unavailable();
+    return stamp(st);
+  }
+  private async read(s:HistoryScope,id:string,key:string) {
+    if(this.owner!==s.owner || !uuid(key))throw unavailable();
+    try {
+      const file=this.file(id);
+      const before=this.check(file);
+      const handle=await fs.open(file,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
+      let saved:SavedSession;
+      try {
+        const start=await handle.stat({bigint:true});
+        if(stamp(start)!==before)throw unavailable();
+        const bytes=Buffer.alloc(Number(start.size));
+        let offset=0;
+        while(offset<bytes.length){
+          const read=await handle.read(bytes,offset,bytes.length-offset,offset);
+          if(!read.bytesRead)throw unavailable();
+          offset+=read.bytesRead;
+        }
+        saved=JSON.parse(bytes.toString("utf8"));
+      } finally {await handle.close();}
+      const current=()=>{
+        try{return this.file(id)===file && this.check(file)===before;}catch{return false;}
+      };
+      if(!current() || !eligible(saved.meta,s) || saved.meta.id!==id || saved.meta.conversationKey!==key ||
+        saved.connectionId && saved.connectionId!==s.owner)throw unavailable();
+      return {rows:historyRows(saved.items),current,meta:saved.meta};
+    } catch {throw unavailable();}
+  }
+  list(scope:HistoryScope,meta:SessionMeta[]):HistoryEntry[] {
+    if(this.owner!==scope.owner)throw unavailable();
+    const authorized=this.ledger.current.included.filter(a=>usable(a,scope));
+    return meta.filter(m=>eligible(m,scope)).map(m=>({
+      id:m.id,key:m.conversationKey!,title:m.title,updatedAt:m.updatedAt,
+      included:authorized.find(a=>a.key===m.conversationKey&&a.session===m.id)?.points.length??0,
+    }));
+  }
+  async include(s:HistoryScope,id:string,key:string,confirm:(users:number,answers:number,title:string)=>Promise<boolean>) {
+    const revision=this.ledger.current.revision;
+    const {rows,current,meta}=await this.read(s,id,key);
+    if(!rows.length)throw new Error("没有可用的桌面已完成消息，请检查会话状态和记忆设置");
+    const users=rows.filter(r=>r.role==="user").length;
+    if(!await confirm(users,rows.length-users,meta.title))return;
+    if(!this.ledger.matches(revision)||!current())throw unavailable();
+    this.ledger.change(d=>{
+      d.included=d.included.filter(a=>a.key!==key&&a.session!==id);
+      if(d.included.length>=maxSessions)throw new Error("每个连接最多纳入 12 个对话，请先移出旧记录");
+      d.included.push({session:id,key,project:s.project,identity:s.identity,points:rows.map(({text,...p})=>p)});
+    },true);
+  }
+  forget(filter:{session?:string;project?:string;all?:true}) {
+    const remove=(a:Snapshot)=>filter.all||filter.session===a.session||!!filter.project&&filter.project===a.project;
+    if(this.ledger.current.included.some(remove))
+      this.ledger.change(d=>{d.included=d.included.filter(a=>!remove(a));},true);
+  }
+
+  private async source(s:HistoryScope,a:Snapshot) {
+    if(!usable(a,s))throw unavailable();
+    const {rows,current}=await this.read(s,a.session,a.key);
+    const index=new Map(a.points.map(r=>[r.message,r]));
+    return {current,rows:rows.filter(row=>{
+      const p=index.get(row.message);
+      return p?.role===row.role && p.digest===row.digest && p.at===row.at;
+    })};
+  }
+  async quote(s:HistoryScope,ref:HistoryLink) {
+    const {revision,included}=this.ledger.current;
+    const a=included.find(a=>a.key===ref.key && a.session===ref.session);
+    if(!a)throw unavailable();
+    const {rows,current}=await this.source(s,a);
+    const row=rows.find(r=>r.message===ref.message && r.digest===ref.digest);
+    if(!row || !current() || !this.ledger.matches(revision))throw unavailable();
+    return {role:row.role,text:row.text,at:row.at};
+  }
+  async selected(s:HistoryScope,signal?:AbortSignal) {
+    if(s.owner!==this.owner)throw unavailable();
+    const {revision,included}=this.ledger.current;
+    const selected=included.filter(a=>usable(a,s));
+    const out:{row:Row;link:HistoryLink;current:()=>boolean}[]=[];
+    let partial=false;
+    for(const a of selected) {
+      signal?.throwIfAborted();
+      try {
+        const {rows,current}=await this.source(s,a);
+        for(const row of rows)out.push({row,link:{session:a.session,key:a.key,message:row.message,digest:row.digest},current});
+        if(rows.length<a.points.length)partial=true;
+      } catch {partial=true;}
+    }
+    signal?.throwIfAborted();
+    if(!this.ledger.matches(revision))throw unavailable();
+    return {out,partial,revision};
+  }
+  async select(s:HistoryScope,question:string,signal?:AbortSignal) {
+    const {out,partial,revision}=await this.selected(s,signal);
+    const best=out.map(x=>({...x,score:relevance(question,x.row.text)}))
+      .filter(x=>x.score>0)
+      .sort((a,b)=>Number(a.row.role!=="user")-Number(b.row.role!=="user") || b.score-a.score || b.row.at-a.row.at)
+      .slice(0,2);
+    const records:Supplement[]=best.map(({row,link})=>({
+      item:{kind:row.role,excerpt:row.text,asOf:new Date(row.at).toISOString().slice(0,10)},
+      local:{kind:row.role,history:link,observedAt:row.at,digest:row.digest},
+    }));
+    return {records,partial,verify:()=>this.ledger.matches(revision)&&best.every(i=>i.current())};
+  }
+}

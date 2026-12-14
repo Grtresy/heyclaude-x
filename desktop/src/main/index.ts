@@ -13,10 +13,13 @@ import { randomUUID, createHash } from "node:crypto";
 import { draftScope } from "../shared/types";
 import { ChatWorkspaces, managedRoots, uuid, assertExternalSource, type ChatLaunch } from "./custom/chat-workspaces";
 import { importModel } from "./custom/memory/model-files";
+import { mobileItem,mobileMeta } from "./custom/memory/mobile";
+import { PrivateHistory, type HistoryScope } from "./custom/memory/history";
+import type { HistoryLink } from "../shared/knowledge";
 import { Knowledge } from "./custom/memory/knowledge";
 import type { DecisionRequest, MemoryOptions } from "../shared/knowledge";
 import { Projects, type ProjectChange } from "./custom/memory/service";
-import { allowed, grantFolder, sourceKind, verifyRoot } from "./custom/memory/paths";
+import { allowed, grantFolder, sha, sourceKind, verifyRoot } from "./custom/memory/paths";
 import type { AccessLevel, Citation, Format } from "../shared/projects";
 import { saveCopy } from "./custom/save-copy";
 import type { FirstMessage, ChatTarget, DraftOptions, ChatDraft, ConversationScope, FilesTarget } from "../shared/types";
@@ -164,6 +167,21 @@ let knowledge:Knowledge | undefined;
 function knowledgeService() {
   if(!knowledge)throw new Error("记忆保存记录不可用，已暂停自动读取。请检查本机备份。");
   return knowledge;
+}
+const memoryBanks=new Map<string,PrivateHistory>();
+function historyBank(owner:string) {
+  let bank=memoryBanks.get(owner);
+  if(!bank){
+    bank=new PrivateHistory(owner,space(owner).paths.directory);
+    memoryBanks.set(owner,bank);
+  }
+  return bank;
+}
+function historyScope(owner:string,project?:string):HistoryScope {
+  return {owner,project,identity:sha(connectionScope(connectionById(owner)))};
+}
+function memoryEnabled() {
+  try {return !!knowledge?.settings().enabled;}catch{return false;}
 }
 let projects:Projects | undefined;
 const projectService = () => {
@@ -768,7 +786,9 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
   validateSessionWorkspace(workspace, resume?.meta ?? scope, profile.id);
   const session: LiveSession = new LiveSession(
     {
-      scope,
+      scope:scope && !resume && !task && !fork && !peerOptions ?
+        {...scope,memoryIdentity:sha(connectionScope(profile))}:scope,
+      memoryEnabled,
       keepUnsent:(text,images)=>{
         const key=projectDraftPrefix(draftScope(profile))+randomUUID();
         local.drafts.set(key,text);
@@ -803,7 +823,7 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
       },
       item: (item) => {
         touch(session);
-        mobile?.gateway?.event(session.meta.localId!, { type: "session.item", key: session.meta.localId!, item });
+        mobile?.gateway?.event(session.meta.localId!, { type: "session.item", key: session.meta.localId!, item:mobileItem(item) });
         if (current === session) emit({ type: "item", item });
         if (item.kind === "tool" && item.status === "denied" && item.reason?.startsWith("无人确认")) awayDenials++;
       },
@@ -821,7 +841,7 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
             mobile.gateway.event(resume.meta.id, { type: "session.snapshot", snapshot: liveSnapshot(session) });
         }
         attempt?.statusChanged?.();
-        mobile?.gateway?.event(session.meta.localId!, { type: "session.status", key: session.meta.localId!, status, meta: session.meta, live: status !== "closed" });
+        mobile?.gateway?.event(session.meta.localId!, { type: "session.status", key: session.meta.localId!, status, meta: mobileMeta(session.meta), live: status !== "closed" });
         if (current === session) {
           view.status = status; view.meta = { ...session.meta }; view.live = status !== "closed";
           // Issue #19: the window already has every row from item events; resending the whole transcript at each
@@ -1181,7 +1201,7 @@ function startInteractive(workspace: string, connectionId: string, first?: First
             if (current===session && !quitting) resetView(managed.target);
             if (!quitting) emit({ type:"link_notice",message:closing ? "排队的消息已保留为草稿。" : "未发送的首条消息已取回。后续输入可在对话范围中打开。" });
           },
-        });
+        }, true);
       } catch (error) { await session.close(); pushSessions(); throw error; }
     }
     if (stayed()) show(session);
@@ -1199,8 +1219,8 @@ function openPendingStart(key: string): boolean {
   }
   pendingStarts.delete(key);
   resetView();
-  const { model, effort, mode } = pending.first;
-  view.startRestore = { key, projectId:pending.projectId, options:{ model, effort, mode }, chat: pending.chat, workspace: pending.workspace, text: pending.first.text, images: pending.first.images ?? [], error: pending.error };
+  const { model, effort, mode, memoryOff } = pending.first;
+  view.startRestore = { key, projectId:pending.projectId, options:{ model, effort, mode, ...(memoryOff?{memoryOff:true}:{}) }, chat: pending.chat, workspace: pending.workspace, text: pending.first.text, images: pending.first.images ?? [], error: pending.error };
   pushView();
   delete view.startRestore; // given once: a later view update must not put the message back again
   pushSessions();
@@ -1208,12 +1228,12 @@ function openPendingStart(key: string): boolean {
 }
 
 function liveSnapshot(session: LiveSession): SessionSnapshot {
-  return { key: session.meta.localId!, serverId: session.meta.connectionId!, meta: { ...session.meta }, items: session.items,
+  return { key: session.meta.localId!, serverId: session.meta.connectionId!, meta: mobileMeta(session.meta), items: session.items.map(mobileItem),
     status: session.status, live: true, aux: withCommands(session.aux(), session.meta.connectionId) };
 }
 
 function savedSnapshot(serverId: string, saved: SavedSession): SessionSnapshot {
-  return { key: saved.meta.id, serverId, meta: saved.meta, items: saved.items, status: "closed", live: false,
+  return { key: saved.meta.id, serverId, meta: mobileMeta(saved.meta), items: saved.items.map(mobileItem), status: "closed", live: false,
     aux: withCommands({ tasks: restoredTasks(saved.tasks), todos: restoredTodos(saved.todos) }, serverId) };
 }
 
@@ -1250,7 +1270,7 @@ function mobileHost(): MobileHost {
         const active = new Map(inSpace(serverId).map(s => [s.meta.id, s.meta.localId!]));
         // 手机端没有“已归档”列表：归档的会话不列出，除非正在用。
         return sessionsFor(serverId).filter(meta => meta.archivedAt === undefined || meta.online || meta.needsInput)
-          .map(meta => ({ ...meta, serverId, key: active.get(meta.id) ?? meta.id }));
+          .map(meta => ({ ...mobileMeta(meta), serverId, key: active.get(meta.id) ?? meta.id }));
       });
       sessions.sort((a, b) => Number(!!b.needsInput) - Number(!!a.needsInput) || b.updatedAt - a.updatedAt);
       return { servers, sessions };
@@ -1509,6 +1529,8 @@ function applySettings(patch: SettingsPatch) {
     const next = settings.connections?.find(c => c.id === old.id);
     if (!next || connectionIdentity(old) !== connectionIdentity(next) || old.authMode !== next.authMode || old.apiBaseUrl !== next.apiBaseUrl || serverPlace(old) !== serverPlace(next)) {
       projects?.catalog.revoke(undefined,old.id);
+      try { historyBank(old.id).forget({all:true}); }
+      catch { reportStateWarning("history-"+old.id,"连接原有的历史记忆清单不可用，已停止自动读取。"); }
       if (old.id === selectedId && view.memoryLow) {
         retries.delete(view);
         delete view.memoryLow;
@@ -1734,6 +1756,51 @@ if (primaryInstance) app.whenReady().then(async () => {
   // Issue #62: only from the settings button, after the user confirmed that the server's sessions end.
   handle("restartService", async (id: string) => { sshConnection(id); await remote.restartService(id); return remote.getState(id); });
   handle("memorySettings",(project?:string)=>knowledgeService().settings(project));
+  handle("memoryHistory",(project?:string)=>{
+    const owner=selectedId;
+    const {enabled,history}=knowledgeService().settings(project);
+    const entries=owner && !view.archive ? historyBank(owner).list(historyScope(owner,project),space(owner).transcripts.list()) : [];
+    return {owner,entries,enabled,history};
+  });
+  handle("includeHistory",async(owner:string,id:string,key:string,include:boolean,project?:string)=>{
+    checkOrigin(owner);
+    const bank=historyBank(owner),scope=historyScope(owner,project);
+    const {enabled,history,revision}=knowledgeService().settings(project);
+    if(include===false)bank.forget({session:id});
+    else {
+      if(include!==true || !enabled || !history)throw new Error("请先在设置中允许引用历史");
+      await bank.include(scope,id,key,async(users,answers,title)=>{
+        const reply=await dialog.showMessageBox(win!,{
+          type:"question",message:"允许引用「"+title+"」中已完成的消息？",
+          detail:["本次纳入 "+users+" 条提问、"+answers+" 条最终回复，最多最近 200 条。新消息需要重新纳入。",
+            "相关原文将可发送给 "+connectionById(owner).name+" 和模型提供方。",
+            project?"仅用于当前项目获准的对话。":"仅用于同一连接的普通 Chat。"].join("\n"),
+          buttons:["取消","纳入历史"],cancelId:0,defaultId:0,
+        });
+        checkOrigin(owner);
+        return reply.response===1 && scope.identity===historyScope(owner,project).identity && knowledgeService().valid(revision);
+      });
+    }
+    emit({type:"project_changed",projectId:project??""});
+  });
+  handle("memoryQuote",async(owner:string,ref:HistoryLink,project?:string)=>{
+    checkOrigin(owner);
+    const scope=historyScope(owner,project);
+    const {enabled,history,revision}=knowledgeService().settings(project);
+    if(!enabled||!history)throw new Error("已关闭历史引用");
+    const result=await historyBank(owner).quote(scope,ref);
+    checkOrigin(owner);
+    if(!knowledgeService().valid(revision)||scope.identity!==historyScope(owner,project).identity)throw new Error("引用已变化");
+    return result;
+  });
+  handle("disableConversationMemory",(id:string,owner:string)=>{
+    checkOrigin(owner);
+    const session=actionSession(id);
+    if(!session || session!==current || session.meta.connectionId!==owner)throw new Error("会话已切换");
+    session.disableMemory();
+    historyBank(owner).forget({session:session.meta.id});
+    pushSessions();
+  });
   handle("saveMemorySettings",(revision:number,options:MemoryOptions,project?:string,use?:boolean)=>
     knowledgeService().saveSettings(revision,options,project,use));
   handle("projectDecisions",(id:string)=>knowledgeService().list(id));
@@ -1764,7 +1831,10 @@ if (primaryInstance) app.whenReady().then(async () => {
   });
   handle("createProject",(ticket:string,name:string,formats:Format[])=>projectService().add(ticket,name,formats));
   handle("configureProject",(id:string,patch:ProjectChange|"remove"|"rebuild")=>
-    projectService().configure(id,patch,()=>knowledgeService().remove(id)));
+    projectService().configure(id,patch,()=>{
+      for(const owner of spaces.keys())historyBank(owner).forget({project:id});
+      knowledgeService().remove(id);
+    }));
   const grantRequests=new Map<string,symbol>();
   handle("allowProject",async (id:string,owner:string,level:AccessLevel,pickFolder=false)=>{
     checkOrigin(owner);
@@ -1881,7 +1951,7 @@ if (primaryInstance) app.whenReady().then(async () => {
         typeof options.model !== "string" || (options.model && !MODEL_ID.test(options.model)) ||
         (options.effort !== null && !EFFORT_LEVELS.includes(options.effort))) throw new Error("无效的会话选项");
     const { model, effort, mode } = options;
-    fromChat(target).setOptions(target.draftId,{model,effort,mode});
+    fromChat(target).setOptions(target.draftId,{model,effort,mode,...(options.memoryOff===true?{memoryOff:true}:{})});
   });
   handle("importOffline",(target:ChatTarget) => {
     fromChat(target).info(target.draftId);
@@ -1897,7 +1967,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("startChat", (target: ChatDraft, requestId: string, first: FirstMessage, memoryOff?: boolean) => {
     if (!first || !target?.revision) throw new Error("请先检查草稿和附件");
     return fromChat(target).launch(target.draftId, requestId, launch => {
-      if (memoryOff === true) launch.scope.memoryOff = true;
+      if (memoryOff === true || first.memoryOff===true) launch.scope.memoryOff = true;
       if (launch.scope.projectId) projectService().catalog.get(launch.scope.projectId,true);
       if (target.projectId!==launch.scope.projectId) throw new Error("草稿与项目不匹配");
       return startInteractive(launch.workspace,target.connectionId,first,{
@@ -2002,6 +2072,8 @@ if (primaryInstance) app.whenReady().then(async () => {
       live.delete(running);
     }
     const removed = running?.meta ?? local.transcripts.load(id)?.meta;
+    try {historyBank(local.id).forget({session:id});}
+    catch {reportStateWarning("history-"+local.id,"历史记忆清单无法更新，原会话删除后不能再读取。");}
     local.transcripts.delete(id);
     if (removed?.surface === "chat") chats(local.id).release(removed);
     if (lastSession.value?.connectionId === local.id && lastSession.value.sessionId === id) lastSession.update(null);
@@ -2148,7 +2220,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (!s || (localId !== undefined && localId !== s.meta.localId)) throw new Error("当前会话已更改，请重新查看输入框");
     // `/btw <问题>` goes to the side (side-question.ts), never into the conversation.
     if (nextStepId === undefined && sendSideQuestion(s, text, blocks.length)) return;
-    s.sendUser(text.trim(), blocks, nextStepId);
+    s.sendUser(text.trim(), blocks, nextStepId, undefined, true);
   });
   // Issue #93: messages for after the running turn, on the conversation on screen only (as with "send").
   const queueSession = (localId: unknown) => {
@@ -2190,7 +2262,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     const originView = view;
     const session = await openInteractive(source.meta.workspace, savedProfile(source), { scope: {
       surface: source.meta.surface ?? "code", conversationKey: randomUUID(), workspaceId: source.meta.workspaceId,
-      projectId: source.meta.projectId, memoryOff: source.meta.memoryOff,
+      projectId: source.meta.projectId, memoryOff: true,
     }, fork: {
       sessionId: source.resume.sessionId, secret: source.resume.secret, serverUrl: source.resume.serverUrl,
       ...(plan.beforeMessageId ? { beforeMessageId: plan.beforeMessageId } : {}), items: plan.items,
