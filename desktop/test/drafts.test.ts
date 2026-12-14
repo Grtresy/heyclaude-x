@@ -368,3 +368,31 @@ test("an unreadable first attachment does not block a later valid reply or destr
   assert.equal(first.text,"first");
   assert.deepEqual(first.images,[Uint8Array.of(2)]);
 });
+
+test("a pre-saved Code follow-up and existing stored side copies keep their opt-out after opening and restarting",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  for(const old of [true,false]){
+    const file=path.join(dir,String(old)+".json");
+    const store=new DraftStore({file});
+    const first=store.reserveCode("A",{workspace:dir,options:{model:"",mode:"ask",effort:null,memoryOff:true}},"original",[]);
+    store.parkCode(first,"early");
+    store.set("early","follow");
+    store.setImages("early",[Uint8Array.of(2)]);
+    store.flushChecked();
+    store.unparkCode(first);
+    const key=store.listCode("A").find(x=>x.title==="follow")!.key;
+    if(old){
+      const data=JSON.parse(await readFile(file,"utf8"));
+      delete data.drafts[key].memoryOff;
+      await writeFile(file,JSON.stringify(data));
+    }else assert(store.memoryOff(key));
+    const reopen=new DraftStore({file});
+    reopen.openCode(key,"destination");
+    assert(reopen.memoryOff("destination"));
+    const next=new DraftStore({file});
+    assert(next.memoryOff("destination"));
+    assert.equal(next.get("destination"),"follow");
+    assert.equal(next.getImages("destination").length,1);
+  }
+});

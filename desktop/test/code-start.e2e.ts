@@ -108,6 +108,10 @@ try{
   await t("projects").click();
   await t("open-project-code").click();
   const queued="已取消的第一条",next="排队时的后续草稿";
+  await lab.page.getByLabel("工作文件夹",{exact:true}).click();
+  if(await t("draft-memory").getAttribute("aria-pressed")==="false")await t("draft-memory").click();
+  else await input().click();
+  await lab.page.locator(".memory-caption").waitFor();
   await input().fill(queued);
   await attach();
   await input().press("Enter");
@@ -115,11 +119,17 @@ try{
   await cancel.waitFor();
   await input().fill(next);
   await attach();
+  const parked=(await view()).meta!;
+  await wait(async()=>lab.page.evaluate(async({id,next})=>{
+    const d=await window.heyclaude.readComposerDraft(id,"local");
+    return d.text===next&&d.images.length===1;
+  },{id:parked.id,next}),"follow-up not saved before cancellation");
   await cancel.click();
   await expectDraft(queued,1);
   await row(next).locator(".start-failed").waitFor();
   await row(next).click();
   await expectDraft(next,1);
+  await lab.page.locator(".memory-caption").waitFor();
   assert.equal(sent().length,2);
   const discard=lab.page.getByRole("button",{name:"管理会话："+queued,exact:true});
   await discard.click();
@@ -129,7 +139,11 @@ try{
   await lab.launch();
   assert.equal((await lab.page.evaluate(()=>window.heyclaude.listSessions())).filter(s=>s.startError).length,0);
   assert.equal(sent().length,2);
-  console.log("PASS queued first Code turn and new image draft, cancel and discard only the chosen one");
+  await t("projects").click();
+  await t("open-project-code").click();
+  await expectDraft(next,1);
+  await lab.page.locator(".memory-caption").waitFor();
+  console.log("PASS queued first Code turn and image draft, cancel and discard only the chosen one, opt-out survives restart");
   assert.deepEqual(lab.errors,[]);
 }catch(e){
   console.error((await lab.page.locator("body").innerText()).slice(-500),lab.errors);

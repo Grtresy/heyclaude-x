@@ -236,6 +236,7 @@ export class DraftStore {
     let published=false;
     if(next&&!reserved(session)) {
       next.code=original;
+      if(original.options.memoryOff)next.memoryOff=true;
       this.rename(session,sibling);
       published=true;
     }
@@ -264,6 +265,8 @@ export class DraftStore {
       current.code={...entry.code,options:{model:"",mode:"ask",effort:null,memoryOff:current.memoryOff}};
       this.rename(target,key.slice(0,-36)+randomUUID());
     }
+    // Older parked follow-ups retained the opt-out only in their launch options.
+    if(entry.code.options.memoryOff)entry.memoryOff=true;
     delete entry.code;
     this.rename(key,target);
     this.flushChecked();
