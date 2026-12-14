@@ -31,6 +31,8 @@ type Entry = { code?:CodeStart; memoryOff?:boolean; text: string; at: number; im
 
 export class DraftStore {
   private drafts = new Map<string, Entry>();
+  // Keep undecodable rows out of executable drafts even if a new input later uses the same ID.
+  private unreadable:unknown[]=[];
   private timer?: NodeJS.Timeout;
   private dirty = false;
   // Immutable files in the last published manifest must outlive a failed replacement.
@@ -53,17 +55,27 @@ export class DraftStore {
     const stored = readStateFile(options.file, (data) => {
       const value: unknown = JSON.parse(data.toString("utf8"));
       if (!isObject(value) || !isObject(value.drafts)) throw new Error("草稿结构无效");
-      return value.drafts as Record<string, unknown>;
+      if(value.unreadable!==undefined&&!Array.isArray(value.unreadable))throw new Error("待恢复草稿结构无效");
+      return {drafts:value.drafts as Record<string,unknown>,unreadable:value.unreadable as unknown[]|undefined};
     });
-    for (const [id, entry] of Object.entries(stored ?? {})) {
-      if (!isObject(entry) || typeof entry.text !== "string" || typeof entry.at !== "number") continue;
-      const images = typeof entry.images === "string" && IMAGE_FILE.test(entry.images) ? entry.images : undefined;
-      const code=id.startsWith("first-code:")?storedCodeStart(entry.code):undefined;
-      if(id.startsWith("first-code:")&&!code)continue;
-      if (entry.text || images || entry.memoryOff===true) this.drafts.set(id, {code, ...(entry.memoryOff===true?{memoryOff:true}:{}), text: entry.text.slice(0, DRAFT_MAX_CHARS), at: entry.at, ...(images ? { images } : {}) });
+    this.unreadable=stored?.unreadable??[];
+    for (const [id, entry] of Object.entries(stored?.drafts ?? {})) {
+      const firstCode=id.startsWith("first-code:");
+      const code=firstCode&&isObject(entry)?storedCodeStart(entry.code):undefined;
+      if(!isObject(entry)||typeof entry.text!=="string"||!Number.isFinite(entry.at)||
+         entry.images!==undefined&&(typeof entry.images!=="string"||!IMAGE_FILE.test(entry.images))||
+         entry.memoryOff!==undefined&&typeof entry.memoryOff!=="boolean"||firstCode&&!code){
+        this.unreadable.push({id,entry});
+        continue;
+      }
+      const {text,images,at}=entry;
+      if(text||images||entry.memoryOff===true)this.drafts.set(id,{code,text,at,
+        ...(entry.memoryOff===true?{memoryOff:true}:{}),...(images?{images}:{})});
     }
     this.committed=this.imageNames();
-    this.removeStrayImages();
+    if(this.unreadable.length)
+      reportStateWarning("draft-rows:"+options.file,"部分草稿无法核验，原始记录和相关图片已保留。可继续编辑其他草稿。");
+    else if(stored)this.removeStrayImages();
     for(const [key,entry] of [...this.drafts])if(entry.code?.waiting)this.restoreCode(key);
     if(this.dirty){
       this.flush();
@@ -411,10 +423,15 @@ export class DraftStore {
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error("未能删除草稿图片"); }
   }
 
-  /** Image files no draft points to (a write that the list never recorded, or a list that was lost). */
+  /** Reclaim uncommitted writes only when all potentially owning manifests are accounted for. */
   private removeStrayImages() {
     let names: string[];
-    try { names = fs.readdirSync(this.imageDir); } catch { return; }
+    try {
+      const base=path.basename(this.options.file)+".";
+      const siblings=fs.readdirSync(path.dirname(this.options.file));
+      if(siblings.some(name=>name.startsWith(base+"corrupt-")||name.startsWith(base+"unreadable-")))return;
+      names=fs.readdirSync(this.imageDir);
+    } catch { return; }
     const used = this.committed;
     for (const name of names) if (IMAGE_FILE.test(name) && !used.has(name)) this.removeImageFile(name);
   }
@@ -451,7 +468,8 @@ export class DraftStore {
     if (!this.dirty) return;
     this.dirty = false;
     try {
-      this.write(this.options.file, JSON.stringify({ drafts: Object.fromEntries(this.drafts) }));
+      this.write(this.options.file, JSON.stringify({ drafts: Object.fromEntries(this.drafts),
+        ...(this.unreadable.length?{unreadable:this.unreadable}:{}) }));
       const previous=this.committed;
       this.committed=this.imageNames();
       for(const name of previous)this.removeImageFile(name);

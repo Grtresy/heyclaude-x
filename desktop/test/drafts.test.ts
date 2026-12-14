@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat, writeFile, readdir } from "node:fs/promises";
 import os from "node:os";
+import fs from "node:fs";
 import path from "node:path";
 import { DRAFT_MAX_CHARS, DRAFT_MAX_SESSIONS, DraftStore } from "../src/main/drafts";
 
@@ -489,4 +490,71 @@ test("one unreadable composer can be preserved, edited beside, and recovered aft
     assert.deepEqual(old.images,[image]);
     assert.equal(restart.openReply(id,"A",true,welcome).text,"independent");
   }
+});
+
+test("a transient read failure must leave the draft manifest and every image available to the next startup",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"drafts.json"),images=path.join(dir,"draft-images");
+  const original=new DraftStore({file});
+  original.update("chat:new","文本",[Uint8Array.of(8,9)]);
+  const before=await readFile(file),names=await readdir(images);
+  const read=fs.readFileSync;
+  const failing=t.mock.method(fs,"readFileSync",((p:fs.PathOrFileDescriptor,...args:unknown[])=>{
+    if(p===file)throw Object.assign(Error("EIO"),{code:"EIO"});
+    return Reflect.apply(read,fs,[p,...args]);
+  }) as typeof read);
+  const broken=new DraftStore({file});
+  assert.throws(()=>broken.update("other","新输入"),/未能确认/);
+  failing.mock.restore();
+  assert.deepEqual(await readFile(file),before);
+  assert.deepEqual(await readdir(images),names);
+  assert.deepEqual(new DraftStore({file}).snapshot("chat:new"),{text:"文本",images:[Uint8Array.of(8,9)]});
+});
+
+test("a backup with unknown contents still protects its images after a new manifest, independent of current deletes",async t=>{
+  for(const kind of ["corrupt","unreadable"]){
+    const dir=await folder();
+    t.after(()=>rm(dir,{recursive:true,force:true}));
+    const file=path.join(dir,"drafts.json"),images=path.join(dir,"draft-images");
+    new DraftStore({file}).update("chat:first","初稿",[Uint8Array.of(6)]);
+    const names=await readdir(images),read=fs.readFileSync;
+    if(kind==="corrupt")await writeFile(file,"{broken");
+    const failing=t.mock.method(fs,"readFileSync",((p:fs.PathOrFileDescriptor,...args:unknown[])=>{
+      if(kind==="unreadable"&&p===file)throw Object.assign(Error("EACCES"),{code:"EACCES"});
+      return Reflect.apply(read,fs,[p,...args]);
+    }) as typeof read);
+    const replacement=new DraftStore({file});
+    failing.mock.restore();
+    assert((await readdir(dir)).some(n=>n.startsWith("drafts.json."+kind+"-")));
+    replacement.update("other","新稿",[Uint8Array.of(7)]);
+    const again=new DraftStore({file});
+    assert.equal(again.snapshot("other").images.length,1);
+    again.delete("other");again.flushChecked();
+    new DraftStore({file});
+    assert.deepEqual(await readdir(images),names);
+  }
+});
+
+test("a malformed row cannot authorize cleanup of its image or hide other intact drafts",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"drafts.json"),images=path.join(dir,"draft-images");
+  const first=new DraftStore({file});
+  first.update("one","完整");
+  first.update("two","另一份",[Uint8Array.of(4)]);
+  const names=await readdir(images);
+  const data=JSON.parse(await readFile(file,"utf8"));
+  data.drafts.two.at=null;
+  await writeFile(file,JSON.stringify(data));
+  const partial=new DraftStore({file});
+  assert.equal(partial.get("one"),"完整");
+  assert.deepEqual(partial.snapshot("two"),{text:"",images:[]});
+  partial.update("new","补充");
+  const retained=[{id:"two",entry:data.drafts.two}];
+  assert.deepEqual(JSON.parse(await readFile(file,"utf8")).unreadable,retained);
+  new DraftStore({file}).update("two","新内容");
+  assert.deepEqual(JSON.parse(await readFile(file,"utf8")).unreadable,retained);
+  new DraftStore({file});
+  assert.deepEqual(await readdir(images),names);
 });
