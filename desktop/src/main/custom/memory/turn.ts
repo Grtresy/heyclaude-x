@@ -8,7 +8,7 @@ import type { Citation,Coverage,LocalEvidence,Passage,Source } from "../../../sh
 import type { ToolResult } from "../../../../../src/protocol";
 import type { Authorization } from "./catalog";
 import type { Projects } from "./service";
-import { retrievalQuery } from "./lexical";
+import { intactPrefix,retrievalQuery } from "./lexical";
 import { sha } from "./paths";
 import { unsafeText } from "./parse";
 
@@ -51,8 +51,8 @@ function cut(item:EvidenceItem):EvidenceItem|undefined {
     else lo=n;
   }
   if(!lo)return;
-  while(lo>0&&/[a-z0-9_\-‐‑‒–—−]/i.test(chars[lo-1].normalize("NFKC"))&&/[a-z0-9_\-‐‑‒–—−]/i.test(chars[lo]?.normalize("NFKC")??""))lo--;
-  return lo?{...item,excerpt:chars.slice(0,lo).join("")}:undefined;
+  const excerpt=intactPrefix(chars,lo);
+  return excerpt?{...item,excerpt}:undefined;
 }
 
 /** One desktop message and one connection grant. All text stays transient. */
@@ -106,7 +106,7 @@ export class ProjectTurn {
     const name=baseName(source),ref=this.ref(),locator=part.locator;
     if(!source.version || !part.text.trim() || unsafeText([name,locator,part.text].join("\n")))return;
     let item:EvidenceItem={ref,name,locator,version:source.version.slice(0,12),kind:"file",excerpt:part.text,
-      ...(source.state==="partial"?{limited:true}:{})};
+      ...(part.limited||source.state==="partial"?{limited:true}:{})};
     if(excerptOnly) {
       const result=cut(item);
       if(!result)return;
@@ -131,6 +131,7 @@ export class ProjectTurn {
       const candidate=cut(item);
       if(!candidate || !validContext({...result,items:[candidate]}) ||
         bytes({...result,items:[...result.items,candidate]})>MAX_CONTEXT-16) {result.coverage="partial";return;}
+      if(candidate.limited)result.coverage="partial";
       result.items.push(candidate);
       local.push({...entry,digest:sha(candidate.excerpt),limited:candidate.limited});
     };

@@ -237,3 +237,30 @@ test("an ordinary code edit cannot blank the project, scoped ranking and counter
   db.invalidate("public");
   assert(!db.lookup("alpha omega",5,"public").matches.length);
 });
+
+test("no additional unverified tail row and no parent folder as evidence for short queries",async t=>{
+  const {file,scope,catalog}=projectLab(t);
+  file("甲方/记录.md","计划待审");
+  const index=new ProjectIndex(scope,catalog.home);
+  t.after(()=>index.close());
+  await index.scan();
+  assert(!index.lookup("甲方").matches.length);
+  const source=index.list().sources[0];
+  const raw=new DatabaseSync(dbFile(catalog.home,scope.id));
+  raw.prepare("INSERT INTO parts(source,part,locator,body,fingerprint) VALUES (?,1,'第 2 行','计划已通过','bad')").run(source.id);
+  raw.close();
+  assert.throws(()=>index.read(source.id,source.version),/损坏/);
+  assert.equal(index.list().coverage.pending,1);
+});
+
+test("adjoining partial spans never synthesize a shorter ticket number",async t=>{
+  const {scope,catalog,file}=projectLab(t);
+  file("车票.txt","a ".repeat(279)+" 火车"+"次".repeat(91)+"H-010 已完成");
+  const db=new ProjectIndex(scope,catalog.home);
+  t.after(()=>db.close());
+  await db.scan();
+  const hit=db.lookup("火车").matches[0];
+  assert(hit.limited);
+  assert(!hit.text.includes("H-01"));
+  assert(hit.text.includes("火车"));
+});

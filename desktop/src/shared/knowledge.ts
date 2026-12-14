@@ -50,6 +50,7 @@ export type HistoryLink={session:string;key:string;message:string;digest:string}
 export type HistoryEntry={id:string;key:string;title:string;updatedAt:number;included:number};
 export type HistoryView={owner:string;entries:HistoryEntry[];enabled:boolean;history:boolean};
 export interface HistoryApi {
+  codeDraftMemory(owner:string,project:string,off?:boolean):Promise<boolean>;
   memoryHistory(project?:string):Promise<HistoryView>;
   includeHistory(owner:string,session:string,key:string,include:boolean,project?:string):Promise<void>;
   memoryQuote(owner:string,link:HistoryLink,project?:string):Promise<{role:"user"|"assistant";text:string;at:number}>;

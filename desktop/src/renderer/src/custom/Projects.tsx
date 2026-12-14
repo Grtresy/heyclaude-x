@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useProjectRead } from "./useProjectRead";
 import { projectModel } from "../../../shared/project-model";
 import { MemoryPreferences,PrivateHistoryList,ProjectDecisions,type DecisionDraft } from "./Knowledge";
 import { Icon } from "../Icon";
@@ -144,26 +145,6 @@ export function ProjectLibrary({library,owner,start,canQuote,currentProject}:{cu
       </section>
     </div>
   </dialog>;
-}
-
-/** Keep the in-flight result. Coalesce repeated background progress while waiting for it. */
-export function useProjectRead(deps:unknown[],tick:number,delay:number,doRead:(active:()=>boolean)=>Promise<void>) {
-  const update=useRef<()=>void>(undefined);
-  useEffect(()=>{
-    let active=true,running=false,again=false;
-    async function read() {
-      if(running){again=true;return;}
-      running=true;
-      do {
-        again=false;
-        await doRead(()=>active);
-      } while(active && again);
-      running=false;
-    }
-    const timer=setTimeout(()=>{update.current=()=>void read();void read();},delay);
-    return ()=>{active=false;clearTimeout(timer);update.current=undefined;};
-  },deps);
-  useEffect(()=>{update.current?.();},[tick]);
 }
 
 function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuote}:{

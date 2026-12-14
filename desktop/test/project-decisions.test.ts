@@ -119,3 +119,44 @@ test("global and per-project preferences, explicit disable, bad content and fail
   assert.throws(()=>broken.preferences(id));
   assert.throws(()=>new Knowledge(db));
 });
+
+test("topic expansion never adds other ticket numbers or labels them conflicting",async t=>{
+  const {book,index,begin,full,record,list}=lab(t);
+  await index.scan();
+  for(const statement of ["H-010 已完成","H-011 已完成","H-012 已完成","H-01 仍待审核"])
+    await record({statement,topic:"进度",status:"confirmed"});
+  assert(!(await list()).some(d=>d.conflict));
+  const q="H-01 现在完成了吗？";
+  const context=await begin().prepare(q,await book.select(full,q));
+  assert.equal(context.items.length,1);
+  assert.match(context.items[0].excerpt,/仍待审核/);
+});
+
+test("a bulk restore of the knowledge directory cannot silently undo a deletion",async t=>{
+  const {record,book,db,storage,list,make}=lab(t);
+  await record(confirmed);
+  const files=[storage,storage+".previous",storage+".head"];
+  const old=files.map(f=>readFileSync(f));
+  await book.update(make({op:"forget",id:(await list())[0].id}));
+  files.forEach((file,i)=>writeFileSync(file,old[i]));
+  assert.throws(()=>new Knowledge(db),/停用/);
+});
+test("an old topic with many unrelated proposals still retains the actual hit",async t=>{
+  const {record,book,full}=lab(t);
+  for(let i=0;i<12;i++)await record({topic:"工作安排",status:"proposal",statement:"申请课桌 "+i});
+  await record({topic:"工作安排",status:"confirmed",statement:"采购灯具"});
+  const result=await book.select(full,"采购灯具");
+  assert(result.records[0].item.excerpt.includes("采购灯具"));
+});
+
+test("a why question follows an explicit replacement across topics in both directions",async t=>{
+  const {record,list,book,full}=lab(t);
+  await record({statement:"在蓝城住一晚",status:"confirmed"});
+  const old=(await list())[0];
+  await record({statement:"午后转去翠湖",status:"confirmed",supersedes:old.id});
+  for(const q of ["之前为什么转去翠湖","当时为何在蓝城"]) {
+    const result=await book.select(full,q);
+    assert.deepEqual(result.records.map(r=>r.item.status).sort(),["confirmed","superseded"]);
+  }
+  assert(!(await book.select(full,"在蓝城住一晚")).records.some(r=>r.item.status==="superseded"));
+});

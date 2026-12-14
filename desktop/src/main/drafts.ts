@@ -23,7 +23,7 @@ export interface DraftStoreOptions {
   imageDir?: string;
 }
 
-type Entry = { text: string; at: number; images?: string };
+type Entry = { memoryOff?:boolean; text: string; at: number; images?: string };
 
 export class DraftStore {
   private drafts = new Map<string, Entry>();
@@ -47,7 +47,7 @@ export class DraftStore {
     for (const [id, entry] of Object.entries(stored ?? {})) {
       if (!isObject(entry) || typeof entry.text !== "string" || typeof entry.at !== "number") continue;
       const images = typeof entry.images === "string" && IMAGE_FILE.test(entry.images) ? entry.images : undefined;
-      if (entry.text || images) this.drafts.set(id, { text: entry.text.slice(0, DRAFT_MAX_CHARS), at: entry.at, ...(images ? { images } : {}) });
+      if (entry.text || images || entry.memoryOff===true) this.drafts.set(id, { ...(entry.memoryOff===true?{memoryOff:true}:{}), text: entry.text.slice(0, DRAFT_MAX_CHARS), at: entry.at, ...(images ? { images } : {}) });
     }
     this.removeStrayImages();
   }
@@ -55,6 +55,16 @@ export class DraftStore {
   entriesWithPrefix(prefix:string) {
     return [...this.drafts].filter(([key])=>key.startsWith(prefix))
       .map(([key,entry])=>({id:key.slice(prefix.length),updatedAt:entry.at})).sort((a,b)=>b.updatedAt-a.updatedAt);
+  }
+
+  memoryOff(id:string,off?:boolean) {
+    const current=this.drafts.get(id);
+    if(off===undefined)return current?.memoryOff===true;
+    if(!off&&!current?.images&&!current?.text)this.delete(id);
+    else this.put(id,{text:"",...current,memoryOff:off||undefined,at:this.now()});
+    this.flush();
+    if(this.dirty)throw new Error("未能保存记忆选项，本次仅在内存中生效，请检查磁盘空间");
+    return off;
   }
 
   get(id: string): string {
@@ -68,7 +78,7 @@ export class DraftStore {
     const entry = this.drafts.get(id);
     if (!value.trim()) {
       if (!entry?.text) return;
-      if (entry.images) { entry.text = ""; this.schedule(); } else this.delete(id);
+      if (entry.images || entry.memoryOff) { entry.text = ""; this.schedule(); } else this.delete(id);
       return;
     }
     if (entry?.text === value) return;
@@ -94,7 +104,7 @@ export class DraftStore {
       if (!entry?.images) return;
       this.removeImageFile(entry.images);
       delete entry.images;
-      if (!entry.text) this.drafts.delete(id);
+      if (!entry.text && !entry.memoryOff) this.drafts.delete(id);
       this.schedule();
       return;
     }
@@ -102,7 +112,7 @@ export class DraftStore {
     const name = createHash("sha256").update(id).digest("hex").slice(0, 32) + ".json";
     writePrivateAtomic(path.join(this.imageDir, name), JSON.stringify({ id, images: images.map(i => Buffer.from(i).toString("base64")) }));
     if (entry?.images && entry.images !== name) this.removeImageFile(entry.images);
-    this.put(id, { text: entry?.text ?? "", at: this.now(), images: name });
+    this.put(id, { ...entry, text: entry?.text ?? "", at: this.now(), images: name });
     const withImages = [...this.drafts].filter(([, e]) => e.images);
     for (const [other] of withImages.slice(0, Math.max(0, withImages.length - DRAFT_MAX_IMAGE_SETS))) this.setImages(other, []);
   }

@@ -131,3 +131,20 @@ test("issue #83: a draft keeps its images in an owner-only file; sending or remo
     assert.equal((await readdir(images)).length, 20);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("Code memory opt-out follows its draft across edits, attachments, move and restart",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"drafts.json"),store=new DraftStore({file});
+  store.memoryOff("project-code:xyz",true);
+  store.set("project-code:xyz","私人备忘");
+  store.setImages("project-code:xyz",[Uint8Array.of(1,2)]);
+  store.rename("project-code:xyz","project-code:other");
+  store.flush();
+  const again=new DraftStore({file});
+  assert(again.memoryOff("project-code:other"));
+  assert(!again.memoryOff("project-code:xyz"));
+  assert.equal(again.get("project-code:other"),"私人备忘");
+  again.memoryOff("project-code:other",false);
+  assert(!new DraftStore({file}).memoryOff("project-code:other"));
+});

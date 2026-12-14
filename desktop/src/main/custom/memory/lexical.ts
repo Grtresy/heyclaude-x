@@ -60,3 +60,10 @@ export function retrievalQuery(raw:string) {
   // Cutting through a longer ASCII word must never invent an exact key.
   return raw.slice(0,512).replace(/[\uD800-\uDBFF]$/u,"").replace(/[a-z0-9_\-‐‑‒–—−]+$/i,"");
 }
+
+/** Never turn the prefix of an identifier into a seemingly different identifier. */
+export function intactPrefix(chars:string[],length:number) {
+  const key=(c?:string)=>!!c&&/[a-z0-9_\-‐‑‒–—−]/i.test(c.normalize("NFKC"));
+  while(length && key(chars[length-1]) && key(chars[length]))length--;
+  return chars.slice(0,length).join("");
+}

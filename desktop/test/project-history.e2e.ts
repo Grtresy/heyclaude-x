@@ -3,6 +3,8 @@ import {desktopLab} from "./fixtures/desktop-lab";
 
 const lab=await desktopLab();
 try {
+  const hellos:Array<{model?:string}>=[];
+  lab.mock.onFrame=m=>{if(m.type==="hello")hellos.push({model:m.model});return false;};
   const page=await lab.launch();
   const t=(id:string)=>page.getByTestId(id);
   const send=async(text:string)=>{
@@ -17,6 +19,9 @@ try {
   await lab.app.evaluate(({dialog})=>{
     dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});
   });
+  await page.evaluate(()=>window.heyclaude.saveSettings({model:"selected-model",mode:"auto"}));
+  await page.reload();
+  await t("composer-input").waitFor();
   const first=await send("当时改回乙城是因为次日有早会。");
   assert(first.meta?.memoryIdentity);
   assert(first.items.some(i=>i.kind==="user"&&i.memorySource));
@@ -40,6 +45,9 @@ try {
   const third=await send("新会话不检索");
   assert(third.meta?.memoryOff&&third.meta.id!==first.meta.id&&!third.meta.projectId);
   assert.notEqual(third.meta.workspace,first.meta.workspace);
+  assert.equal(hellos.at(-1)?.model,hellos[0]?.model);
+  assert.equal(hellos.at(-1)?.model,"selected-model");
+  assert.equal(third.aux?.mode,"auto");
   assert(!third.items.some(i=>i.kind==="user"&&i.memorySource));
   assert((await page.evaluate(()=>window.heyclaude.memoryHistory())).entries.length===0);
   const frames=lab.events.filter(e=>e.type==="user_message");

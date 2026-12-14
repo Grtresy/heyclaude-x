@@ -295,7 +295,7 @@ test("settings navigation remembers the page, keeps drafts for one save, and pri
   try {
     assert.equal(title(), "通用");
     assert.equal(document.activeElement, form);
-    assert.deepEqual(ui.el.querySelectorAll('[role="tab"]').map(b => b.textContent), ["通用", "外观", "服务器", "权限与文件", "通知", "手机访问", "关于"]);
+    assert.deepEqual(ui.el.querySelectorAll('[role="tab"]').map(b => b.textContent), ["通用", "外观", "服务器", "记忆", "权限与文件", "通知", "手机访问", "关于"]);
     await key(button(ui.el, "通用")!, "ArrowDown");
     assert.equal(title(), "外观");
     assert.equal(document.activeElement, button(ui.el, "外观"));

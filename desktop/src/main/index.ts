@@ -784,6 +784,11 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
     },
   });
   validateSessionWorkspace(workspace, resume?.meta ?? scope, profile.id);
+  if(resume?.meta.conversationKey && resume.meta.memoryIdentity) {
+    let disabled=true;
+    try { disabled=historyBank(profile.id).disabled(resume.meta.conversationKey); } catch { /* do not restore automatic memory */ }
+    if(disabled)resume={...resume,meta:{...resume.meta,memoryOff:true}};
+  }
   const session: LiveSession = new LiveSession(
     {
       scope:scope && !resume && !task && !fork && !peerOptions ?
@@ -1202,6 +1207,13 @@ function startInteractive(workspace: string, connectionId: string, first?: First
             if (!quitting) emit({ type:"link_notice",message:closing ? "排队的消息已保留为草稿。" : "未发送的首条消息已取回。后续输入可在对话范围中打开。" });
           },
         }, true);
+        if(!managed && sessionScope?.projectId && sessionScope.memoryOff && pending) {
+          const key=projectDraftPrefix(pending.origin)+sessionScope.projectId;
+          // Respect a new, different draft typed while the connection was starting.
+          if(!drafts.get(key)||drafts.get(key)===first.text) {
+            try {drafts.memoryOff(key,false);}catch { /* a stale opt-out is the conservative fallback */ }
+          }
+        }
       } catch (error) { await session.close(); pushSessions(); throw error; }
     }
     if (stayed()) show(session);
@@ -1797,9 +1809,12 @@ if (primaryInstance) app.whenReady().then(async () => {
     checkOrigin(owner);
     const session=actionSession(id);
     if(!session || session!==current || session.meta.connectionId!==owner)throw new Error("会话已切换");
-    session.disableMemory();
-    historyBank(owner).forget({session:session.meta.id});
-    pushSessions();
+    const written=session.disableMemory();
+    try {historyBank(owner).disable(session.meta.conversationKey!);}
+    catch {
+      if(!written)throw new Error("本次已停止记忆，但未能保存关闭状态。请检查磁盘，重启后先核对开关。");
+      throw new Error("会话已关闭记忆。历史登记保存失败，请检查磁盘。");
+    } finally {pushSessions();}
   });
   handle("saveMemorySettings",(revision:number,options:MemoryOptions,project?:string,use?:boolean)=>
     knowledgeService().saveSettings(revision,options,project,use));
@@ -1991,10 +2006,18 @@ if (primaryInstance) app.whenReady().then(async () => {
     await registry.trash(id, refs, dir => shell.trashItem(dir));
     return true;
   });
+  handle("codeDraftMemory",(owner:string,project:string,off?:boolean)=>{
+    checkOrigin(owner);
+    if(!uuid(project)||off!==undefined&&typeof off!=="boolean")throw new Error("无效的草稿选项");
+    const key=projectDraftPrefix(draftScope(connectionById(owner)))+project;
+    return space(owner).drafts.memoryOff(key,off);
+  });
   handle("newSession", (workspace:string,id:string,first?:FirstMessage,originScope?:string,projectId?:string,memoryOff?:boolean) => {
     if (originScope !== undefined && draftScope(connectionById(id)) !== originScope) throw new Error("连接配置已变化，请检查后重新发送");
+    const key=projectId && projectDraftPrefix(draftScope(connectionById(id)))+projectId;
+    const off=memoryOff===true||first?.memoryOff===true||!!(key&&space(id).drafts.memoryOff(key));
     return startInteractive(workspace,id,first,undefined,
-      projectId || memoryOff===true ? {surface:"code",conversationKey:randomUUID(),projectId,memoryOff:memoryOff===true} : undefined);
+      projectId || off ? {surface:"code",conversationKey:randomUUID(),projectId,memoryOff:off} : undefined);
   });
   function selectSession(id: string) {
     if (autoResume?.saved.meta.id === id) return;

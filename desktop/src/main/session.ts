@@ -867,8 +867,9 @@ export class LiveSession {
 
   disableMemory() {
     this.meta.memoryOff=true;
-    this.save();
+    const saved=this.save();
     this.emit.status(this.status);
+    return saved===true;
   }
 
   rename(title: string) {
@@ -976,6 +977,8 @@ export class LiveSession {
       const unsent = images.length > 0 && !sendImages;
       if (unsent) item.imagesUnsent = true;
       if (this.serverMessageIds) item.delivery = "sending";
+      // A previously displayed peer event still travels with the next message.
+      if (append || this.events.length) delete item.memorySource;
       display();
       if (unsent) this.push({ kind: "notice", id: randomUUID(), message: `图片没有发送：这个服务器不支持随消息发送图片，只发送了文字。升级服务器后才能发送图片。` });
       const prefix = this.notes.length ? `[${this.notes.join("；")}]\n\n` : "";
@@ -2927,8 +2930,10 @@ export class LiveSession {
         ...(this.taskRecords.size ? { tasks: this.taskList() } : {}),
         resume: this.resume ? { ...this.resume } : undefined,
         changes: this.listChanges().map(({ undoId: _, ...change }) => change) });
+      return true;
     } catch (error) {
       try { this.emit.saveFailed?.(error); } catch { /* reporting must not break the session either */ }
+      return false;
     }
   }
 }

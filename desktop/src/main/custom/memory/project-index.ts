@@ -9,7 +9,7 @@ import { uuid } from "../chat-workspaces";
 import { privateFolder } from "./catalog";
 import { allowed, checkFile, inventory, readSource, sha, verifyRoot, type Entry, type Scope } from "./paths";
 import { parseDocument, parserVersion, type Extraction } from "./parse";
-import { bigrams,exactKeys,exactPassage, expression, lexicalFields, normalize } from "./lexical";
+import { intactPrefix,bigrams,exactKeys,exactPassage, expression, lexicalFields, normalize } from "./lexical";
 
 const schema=2;
 const ddl=`
@@ -310,7 +310,8 @@ export class ProjectIndex {
     const r=this.requireSource(id,version,folder);
     const rows=this.db.prepare("SELECT * FROM parts WHERE source=? AND part>=? ORDER BY part LIMIT ?")
       .all(r.id,bounded(start,0,Math.max(0,r.count-1)),bounded(limit,16,64,1)) as unknown as Hit[];
-    for(let i=0;i<Math.min(limit,r.count-start);i++) {
+    if(rows.length!==Math.min(limit,r.count-start))this.confirmPart(r,undefined);
+    for(let i=0;i<rows.length;i++) {
       this.confirmPart(r,rows[i]?.part===start+i?rows[i]:undefined);
     }
     const next=start+rows.length;
@@ -374,12 +375,12 @@ export class ProjectIndex {
         const next=this.db.prepare("SELECT * FROM parts WHERE source=? AND part=?").get(row.id,row.part+1) as unknown as Hit|undefined;
         this.confirmPart(row,next);
         if(next!.locator===row.locator) {
-          const right=String(next!.body).slice(0,96).replace(/[\uD800-\uDBFF]$/u,"");
+          const right=intactPrefix(Array.from(next!.body),96);
           const pair=normalize(row.body.slice(-1)+right.slice(0,1));
-          if(pair.length===2 && needle.includes(pair)) {hit.text+=right;hit.through=row.part+1;}
+          if(pair.length===2 && needle.includes(pair)) {hit.text+=right;hit.through=row.part+1;if(right!==next!.body)hit.limited=true;}
         }
       }
-      if(needle.length<=2 && ![row.rel,hit.text,row.heading??""].some(text=>normalize(text).includes(needle))) continue;
+      if(needle.length<=2 && ![path.posix.basename(row.rel),hit.text,row.heading??""].some(text=>normalize(text).includes(needle))) continue;
       matches.push({...hit,source:source(row)});
       if(matches.length===limit) break;
     }

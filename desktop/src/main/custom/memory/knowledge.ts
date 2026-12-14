@@ -7,7 +7,7 @@ import type { Citation } from "../../../shared/projects";
 import { uuid } from "../chat-workspaces";
 import type { Authorization } from "./catalog";
 import { Ledger } from "./ledger";
-import { bigrams, exactAllowed, normalize } from "./lexical";
+import { bigrams, exactAllowed, exactKeys, exactPassage, normalize } from "./lexical";
 import { unsafeText } from "./parse";
 import { sha } from "./paths";
 import { concepts } from "./retrieval";
@@ -34,7 +34,7 @@ const dayValid=(s:string)=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
   Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
 const topicKey=(s:string)=>normalize(s.trim()).replace(/\s+/g," ");
 export const plain=(s:string,max:number)=>typeof s==="string" && !!s.trim() && [...s].length<=max &&
-  !unsafeText(s) && !/(?:\/(?:Users|home|private|var|root)\/|file:\/\/|(?:^|\s)[a-z]:[\\/]|\\{2}[^\\]+\\)|\p{Surrogate}/iu.test(s);
+  !unsafeText(s) && !/(?:\/(?:Users|home|private|var|root|Volumes|mnt|media|tmp|opt|srv|data|etc)\/|~[\\/]|file:\/\/|(?<![a-z])[a-z]:[\\/]|\\{2}[^\\]+\\)|\p{Surrogate}/iu.test(s);
 const optionsValid=(p:MemoryOptions)=>!!p && [p.enabled,p.history,p.extract,p.background].every(v=>typeof v==="boolean")
   && validPreferences(p.preferences) && Object.keys(p).every(k=>["enabled","history","preferences","extract","background"].includes(k));
 function validate(d:LibraryData) {
@@ -70,13 +70,14 @@ export function relevance(query:string,body:string) {
   return score;
 }
 
+const topicOf=(r:Decision)=>JSON.stringify([topicKey(r.topic??""),exactKeys(r.statement).sort()]);
 function conflicts(records:DecisionView[]) {
   const keys=new Map<string,number>();
   for(const r of records) if(r.enabled && !r.stale && r.status==="confirmed" && r.topic) {
-    const k=topicKey(r.topic);
+    const k=topicOf(r);
     keys.set(k,(keys.get(k)??0)+1);
   }
-  return records.map(r=>({...r,conflict:!!(r.enabled&&!r.stale&&r.status==="confirmed"&&r.topic&&(keys.get(topicKey(r.topic))??0)>1)}));
+  return records.map(r=>({...r,conflict:!!(r.enabled&&!r.stale&&r.status==="confirmed"&&r.topic&&(keys.get(topicOf(r))??0)>1)}));
 }
 
 export class Knowledge {
@@ -215,15 +216,18 @@ export class Knowledge {
     const epoch=this.db.catalog.get(project,true).epoch;
     const {revision,data}=this.ledger.current;
     const rows:DecisionView[]=[];
-    for(const row of data) {
-      if(row.project!==project)continue;
-      const d=structuredClone(row.entry);
-      let stale=false;
-      if(d.support) {
-        try {await this.check(project,d.support);}
-        catch {stale=true;}
-      }
-      rows.push({...d,stale});
+    const selected=data.filter(row=>row.project===project);
+    for(let i=0;i<selected.length;i+=4){
+      this.assert(revision);
+      rows.push(...await Promise.all(selected.slice(i,i+4).map(async row=>{
+        const d=structuredClone(row.entry);
+        let stale=false;
+        if(d.support) {
+          try {await this.check(project,d.support);}
+          catch {stale=true;}
+        }
+        return {...d,stale};
+      })));
     }
     this.assert(revision);
     if(epoch!==this.db.catalog.get(project,true).epoch)throw changed();
@@ -239,14 +243,17 @@ export class Knowledge {
     const history=/之前|为何|为什么|原来|当时|历史|曾经|变更|旧版|原先|previous|earlier|why/i.test(question);
     const visible=data.filter(row=>row.project===project && row.entry.enabled).map(r=>r.entry)
       .filter(r=>!folder || r.support?.name.startsWith(folder+"/"))
-      .filter(r=>history || r.status!=="superseded");
+      .filter(r=>history || r.status!=="superseded")
+      .filter(r=>exactPassage(question,r.statement,r.topic??null,""));
     const ordered=visible.map(r=>({r,value:relevance(question,(r.topic??"")+" "+r.statement)}))
       .filter(h=>h.value>0).sort((a,b)=>b.value-a.value || b.r.recordedAt-a.r.recordedAt);
     const first=ordered[0]?.r;
     const candidates=new Set<Decision>();
     if(first) {
-      if(first.topic)for(const r of visible) if(r.topic&&topicKey(first.topic)===topicKey(r.topic))candidates.add(r);
       candidates.add(first);
+      if(history)for(const r of visible)if(r.id===first.supersedes || r.supersedes===first.id)candidates.add(r);
+      if(first.topic)for(const r of visible.filter(r=>r.topic&&topicOf(first)===topicOf(r))
+        .sort((a,b)=>Number(b.status==="confirmed")-Number(a.status==="confirmed")))candidates.add(r);
       for(const {r} of ordered.slice(1,6))candidates.add(r);
     }
     const found:Decision[]=[];
@@ -260,10 +267,13 @@ export class Knowledge {
       this.db.authorize(a);
       found.push(r);
     }
-    const primary=first?.topic?topicKey(first.topic):undefined;
+    const primary=first?.topic?topicOf(first):undefined;
     const priority=(e:DecisionView)=>
-      (e.topic && topicKey(e.topic)===primary?5:0)+(e.conflict?4:0)+(e.status==="confirmed"?2:e.status==="proposal"?1:0);
+      (e.id===first?.id?(history?30:0.5):history&&first&&(e.id===first.supersedes||e.supersedes===first.id)?20:0)+
+      (e.topic && topicOf(e)===primary?5:0)+(e.conflict?4:0)+(e.status==="confirmed"?2:e.status==="proposal"?1:0);
     const rows=conflicts(found).sort((a,b)=>priority(b)-priority(a));
+    const exact=rows.findIndex(d=>d.id===first?.id);
+    if(exact>2)rows.splice(2,0,...rows.splice(exact,1));
     this.assert(revision);
     this.db.authorize(a);
     return {

@@ -3557,3 +3557,20 @@ test("project Code rechecks its root before a queued prompt leaves and returns t
     assert(!f.session.items.some(i=>i.kind==="user"));
   } finally {await f.cleanup();}
 });
+
+test("the queued prompt carrying an already displayed peer event cannot enter private history",async()=>{
+  const f=await fixture({scope:{surface:"chat",memoryIdentity:"fixture"},memoryEnabled:()=>true});
+  try {
+    f.session.queueNext("接下来");
+    f.session.receivePeer("他人的信息");
+    f.socket.receive({type:"turn_end",subtype:"success",costUsd:0});
+    const sent=f.socket.sent.findLast(m=>m.type==="user_message");
+    assert(sent?.type==="user_message"&&sent.text==="接下来"&&sent.events?.length);
+    const mixed=f.saved.at(-1)!.items.findLast(i=>i.kind==="user");
+    assert(mixed?.kind==="user"&&!mixed.memorySource);
+    f.socket.receive({type:"turn_end",subtype:"success",costUsd:0});
+    f.session.queueNext("纯净提问");
+    const clean=f.saved.at(-1)!.items.findLast(i=>i.kind==="user");
+    assert(clean?.kind==="user"&&clean.memorySource);
+  }finally{await f.cleanup();}
+});

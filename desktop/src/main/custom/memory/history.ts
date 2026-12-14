@@ -8,14 +8,41 @@ import {plain,relevance} from "./knowledge";
 import {sha,stamp} from "./paths";
 import type {Supplement} from "./turn";
 
+function excerpt(text:string,question:string) {
+  if(Buffer.byteLength(text)<=1720)return {excerpt:text};
+  const chars=Array.from(text),width=410;
+  let score=-1,begin=0;
+  for(let start=0;start<chars.length;start+=200){
+    const i=Math.min(start,Math.max(0,chars.length-width));
+    const value=relevance(question,chars.slice(i,i+width).join(""));
+    if(value>score){score=value;begin=i;}
+    if(i+width>=chars.length)break;
+  }
+  const until=begin+width;
+  const endMark=/[。！？!?\n]/;
+  const word=(c?:string)=>/[a-z0-9_\-‐‑‒–—−]/i.test((c??"").normalize("NFKC"));
+  let left=begin,right=until;
+  while(left>0&&left>begin-36&&!endMark.test(chars[left-1]))left--;
+  while(right<chars.length&&right<until+36&&!endMark.test(chars[right-1]))right++;
+  while(left>0&&word(chars[left])&&word(chars[left-1]))left--;
+  while(right<chars.length&&word(chars[right])&&word(chars[right-1]))right++;
+  const selected=(left?"…":"")+chars.slice(left,right).join("")+(right<chars.length?"…":"");
+  if(Buffer.byteLength(selected)>1880||score<=0)return;
+  return {excerpt:selected,limited:true};
+}
+
 const maxBytes=2*1024*1024;
 const maxRows=200;
 const maxSessions=12;
+const localDay=(ms:number)=>{
+  const time=new Date(ms);
+  return [time.getFullYear(),String(time.getMonth()+1).padStart(2,"0"),String(time.getDate()).padStart(2,"0")].join("-");
+};
 const unavailable=()=>new Error("对话已改变或未获准引用，请重新核对");
 const validId=(s:unknown):s is string=>typeof s==="string" && /^[\w-]{8,64}$/.test(s);
 type Point={message:string;digest:string;role:"user"|"assistant";at:number};
 type Snapshot={session:string;key:string;project?:string;identity:string;points:Point[]};
-type Approval={schema:1;revision:number;included:Snapshot[]};
+type Approval={schema:1;revision:number;included:Snapshot[];disabled?:string[]};
 export type HistoryScope={owner:string;identity:string;project?:string;exclude?:string};
 type Row=Point&{text:string};
 export function eligible(meta:SessionMeta,s:HistoryScope) {
@@ -50,10 +77,11 @@ export function historyRows(items:ChatItem[]) {
       user=undefined;answer=undefined;mixed=false;
     }
   }
-  return rows.slice(-maxRows);
+  return rows;
 }
 function validate(d:Approval) {
   const seen=new Set<string>();
+  if(d.disabled!==undefined&&(!Array.isArray(d.disabled)||!d.disabled.every(uuid)))throw unavailable();
   if(!Array.isArray(d.included)||d.included.length>maxSessions)throw unavailable();
   for(const a of d.included) {
     if(!validId(a.session)||!uuid(a.key)||seen.has(a.key)||a.project!==undefined&&!uuid(a.project)||
@@ -81,7 +109,7 @@ export class PrivateHistory {
     return stamp(st);
   }
   private async read(s:HistoryScope,id:string,key:string) {
-    if(this.owner!==s.owner || !uuid(key))throw unavailable();
+    if(this.owner!==s.owner || !uuid(key) || this.disabled(key))throw unavailable();
     try {
       const file=this.file(id);
       const before=this.check(file);
@@ -110,14 +138,15 @@ export class PrivateHistory {
   list(scope:HistoryScope,meta:SessionMeta[]):HistoryEntry[] {
     if(this.owner!==scope.owner)throw unavailable();
     const authorized=this.ledger.current.included.filter(a=>usable(a,scope));
-    return meta.filter(m=>eligible(m,scope)).map(m=>({
+    return meta.filter(m=>eligible(m,scope)&&!this.disabled(m.conversationKey!)).map(m=>({
       id:m.id,key:m.conversationKey!,title:m.title,updatedAt:m.updatedAt,
       included:authorized.find(a=>a.key===m.conversationKey&&a.session===m.id)?.points.length??0,
     }));
   }
   async include(s:HistoryScope,id:string,key:string,confirm:(users:number,answers:number,title:string)=>Promise<boolean>) {
     const revision=this.ledger.current.revision;
-    const {rows,current,meta}=await this.read(s,id,key);
+    const {rows:all,current,meta}=await this.read(s,id,key);
+    const rows=all.slice(-maxRows);
     if(!rows.length)throw new Error("没有可用的桌面已完成消息，请检查会话状态和记忆设置");
     const users=rows.filter(r=>r.role==="user").length;
     if(!await confirm(users,rows.length-users,meta.title))return;
@@ -126,6 +155,15 @@ export class PrivateHistory {
       d.included=d.included.filter(a=>a.key!==key&&a.session!==id);
       if(d.included.length>=maxSessions)throw new Error("每个连接最多纳入 12 个对话，请先移出旧记录");
       d.included.push({session:id,key,project:s.project,identity:s.identity,points:rows.map(({text,...p})=>p)});
+    },true);
+  }
+  disabled(key:string) {return this.ledger.current.disabled?.includes(key)??false;}
+  disable(key:string) {
+    if(!uuid(key))throw unavailable();
+    if(this.disabled(key))return;
+    this.ledger.change(d=>{
+      (d.disabled??=[]).push(key);
+      d.included=d.included.filter(a=>a.key!==key);
     },true);
   }
   forget(filter:{session?:string;project?:string;all?:true}) {
@@ -176,10 +214,14 @@ export class PrivateHistory {
       .filter(x=>x.score>0)
       .sort((a,b)=>Number(a.row.role!=="user")-Number(b.row.role!=="user") || b.score-a.score || b.row.at-a.row.at)
       .slice(0,2);
-    const records:Supplement[]=best.map(({row,link})=>({
-      item:{kind:row.role,excerpt:row.text,asOf:new Date(row.at).toISOString().slice(0,10)},
-      local:{kind:row.role,history:link,observedAt:row.at,digest:row.digest},
-    }));
-    return {records,partial,verify:()=>this.ledger.matches(revision)&&best.every(i=>i.current())};
+    const records:Supplement[]=[];
+    for(const {row,link} of best) {
+      const portion=excerpt(row.text,question);
+      if(portion)records.push({
+        item:{kind:row.role,...portion,asOf:localDay(row.at)},
+        local:{kind:row.role,history:link,observedAt:row.at,digest:row.digest,limited:portion.limited},
+      });
+    }
+    return {records,partial:partial||records.length<best.length,verify:()=>this.ledger.matches(revision)&&best.every(i=>i.current())};
   }
 }

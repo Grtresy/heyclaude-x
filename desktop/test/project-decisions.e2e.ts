@@ -69,6 +69,26 @@ try {
   await text("依据已变化 · 待核验").waitFor();
   await lab.shot("stale-decision");
   assert(!lab.events.some(e=>e.type==="user_message"));
+  await t("open-project-code").click();
+  await page.getByLabel("工作文件夹",{exact:true}).click();
+  await t("draft-memory").click();
+  await t("composer-input").fill("私人备忘");
+  await t("new-session").click();
+  await t("projects").click();
+  await t("open-project-code").click();
+  await page.locator(".memory-caption").waitFor();
+  await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.value==="私人备忘");
+  assert.equal(await t("composer-input").inputValue(),"私人备忘");
+  await lab.app.close();
+  page=await lab.launch();
+  await t("projects").click();
+  await t("open-project-code").click();
+  await page.locator(".memory-caption").waitFor();
+  await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.value==="私人备忘");
+  assert.equal(await t("composer-input").inputValue(),"私人备忘");
+  await t("composer-input").press("Enter");
+  await page.waitForFunction(async()=>!!(await window.heyclaude.getView()).meta?.memoryOff);
+  console.log("PASS no-memory Code draft retained across navigation and restart, applied on first send");
   console.log("PASS structured preferences, file-linked confirmation, proposal, conflict, replacement, disable, forget, restart and stale source");
 } catch(e) {
   await lab.shot("decisions-error").catch(()=>{});

@@ -240,7 +240,7 @@ export function App() {
     startLock.current=true;
     try {
       const chat=await api.prepareChat(selected.id,undefined,undefined,true);
-      await api.chatOptions(chat,{memoryOff:true,model:"",effort:null,mode:"ask"});
+      await api.chatOptions(chat,{...startOptions(settings?.model??"",settings?.effort,settings?.mode??"auto",view.aux),memoryOff:true});
       selectedDraft.current.set(JSON.stringify([scope,undefined]),chat.draftId);
       setHome("chat",undefined,crypto.randomUUID());
       setHomeSurface("chat");
@@ -252,7 +252,7 @@ export function App() {
   function showStart() {
     nav.dismiss();
     if (startLock.current) return;
-    codeChoices.current.delete(choiceKey);
+    if (!codeChoices.current.get(choiceKey)?.memoryOff)codeChoices.current.delete(choiceKey);
     if (!projectId && surface === "chat" && !view.meta && newDraft.current && !startLock.current) {
       newDraft.current();
       setFocusRequest(n => n + 1);
@@ -348,6 +348,11 @@ const pickerStatus = (state?: RemoteState) => {
   }
 };
 
+function startOptions(model:string,effort:EffortLevel|null|undefined,mode:Mode,aux?:SessionView["aux"]):DraftOptions {
+  const offered=aux?.model?.models?.find(m=>m.id===model||m.resolved===model)?.efforts;
+  return {model,effort:concreteEffort(effort,offered),mode:mode==="bypass"?"ask":mode};
+}
+
 function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, scope, consumeRestore, consumePlugin, connections, selected, states, workspace, recent, onFolder, starting, needsSetup, onStart, onSettings, onSelect, onLogin, onRetry, model, effort, mode, aux, focusRequest, draftRequest, restore, onError }: {
   boundId?:string; project?:Project; openLibrary:(id?:string)=>void;
   load:LoadDraft; choices:Map<string,DraftOptions>; scope:string; consumeRestore:(key:string)=>void; consumePlugin:(n:number)=>void;
@@ -364,6 +369,16 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
       const saved = restore?.options ?? chat?.options ?? (surface === "code" ? choices.get(scope) : undefined);
       return saved?.mode === "bypass" ? {...saved,mode:"ask"} : saved ?? {};
     });
+  const privateCode=surface==="code"&&boundId&&selected?.id&&api.codeDraftMemory;
+  const [codeLoading,loadCode]=useState(!!privateCode&&!restore);
+  useEffect(()=>{
+    if(!privateCode||restore)return;
+    let active=true;
+    void api.codeDraftMemory(selected!.id,boundId!).then(memoryOff=>{
+      if(active){setChoice(previous=>({...previous,memoryOff}));loadCode(false);}
+    }).catch(e=>{if(active){setChoice(previous=>({...previous,memoryOff:true}));loadCode(false);onError(e);}});
+    return ()=>{active=false;};
+  },[boundId,selected?.id,scope]);
   const [menu, setMenu] = useState(false);
   const [servers, setServers] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -406,9 +421,8 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
   }
   const folders = [...new Set([...(workspace ? [workspace] : []), ...recent])].slice(0, 8);
   // Model and effort start as the last ones the user picked (settings); the effort is always a level the model offers.
-  const chosenModel = choice.model ?? model;
-  const offered = aux?.model?.models?.find((m) => m.id === chosenModel || m.resolved === chosenModel)?.efforts;
-  const options = { ...(choice.memoryOff?{memoryOff:true}:{}),model: chosenModel, effort: concreteEffort(choice.effort ?? effort, offered), mode: choice.mode ?? (mode==="bypass" ? "ask" as const : mode) };
+  const initial=startOptions(choice.model??model,choice.effort??effort,mode,aux);
+  const options = { ...initial, ...(choice.memoryOff?{memoryOff:true}:{}),mode: choice.mode ?? initial.mode };
   const state = visibleRemoteState(states, selected?.id);
   const missing=!!boundId&&!project;
   const [retired,setRetired]=useState<{id:string;updatedAt:number}[]>([]);
@@ -418,12 +432,15 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
     void api.retiredCode(selected.id).then(rows=>{if(active)setRetired(rows);}).catch(()=>{});
     return ()=>{active=false;};
   },[menu,isChat,selected?.id]);
-  const canStart = !!selected && !needsSetup && !starting && !chat?.unavailable && !missing;
+  const canStart = !!selected && !needsSetup && !starting && !codeLoading && !chat?.unavailable && !missing;
   function select(patch:Partial<DraftOptions>) {
     const next = {...options,...patch};
     setChoice(next);
     if (chat) void api.chatOptions(chat,next).catch(onError);
-    else if (!isChat) choices.set(scope,next);
+    else if (!isChat) {
+      choices.set(scope,next);
+      if(privateCode&&patch.memoryOff!==undefined)void api.codeDraftMemory(selected!.id,boundId!,patch.memoryOff).catch(onError);
+    }
   }
   const refresh = async () => { if (chat) await load(chat.draftId).catch(onError); };
   async function discard() {
@@ -439,7 +456,7 @@ function Welcome({ boundId, project, openLibrary, surface, chat, load, choices, 
         <AuthAction state={state} onLogin={onLogin} onRetry={onRetry} />
       </div>}
       {needsSetup && <button className="primary" onClick={onSettings}>{selected ? "配置服务器" : "添加服务器"}</button>}</div>
-    <fieldset className="composer-wrap" disabled={starting}>
+    <fieldset className="composer-wrap" disabled={starting||codeLoading}>
       {missing && !chat && <div className="draft-files" role="alert">项目不可用。可从工作文件夹菜单取回已移除项目的草稿。</div>}
       {missing && chat && <div className="draft-files" role="alert">原项目已移除或登记暂不可用。草稿和文件仍保留。
         <button className="link" onClick={()=>void api.recoverProjectDraft(chat!.connectionId,chat!.draftId).catch(onError)}>转为独立草稿</button></div>}

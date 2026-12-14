@@ -4,7 +4,7 @@ import {installFakeDom} from "./fixtures/fake-dom";
 const {document}=installFakeDom({});
 const React=await import("react");
 const {createRoot}=await import("react-dom/client");
-const {useProjectRead}=await import("../src/renderer/src/custom/Projects");
+const {useProjectRead}=await import("../src/renderer/src/custom/useProjectRead");
 
 test("coalesce progress, preserve a slow result, and abandon a superseded query",async t=>{
   const requests:{query:string;done:()=>void}[]=[],resolved:string[]=[];

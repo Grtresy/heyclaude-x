@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { HistoryView,DecisionInput,DecisionView,Decisions,DecisionOperation,MemorySettings,MemoryOptions } from "../../../shared/knowledge";
 import type { Citation,Project } from "../../../shared/projects";
 import { SettingsToggle } from "../SettingsToggle";
+import { useProjectRead } from "./useProjectRead";
 import { Icon } from "../Icon";
 
 const api=window.heyclaude;
@@ -72,12 +73,12 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
   const [remove,deleting]=useState<DecisionView>();
   const [exclude,alsoExclude]=useState(false);
   const [query,search]=useState("");
-  useEffect(()=>{
-    let current=true;
-    void api.projectDecisions(p.id).then(v=>{if(current){set(v);fail("");}})
-      .catch(e=>{if(current)fail(reason(e));});
-    return ()=>{current=false;};
-  },[p.id,tick,reload]);
+  useProjectRead([p.id,reload],tick,0,async current=>{
+    try {
+      const v=await api.projectDecisions(p.id);
+      if(current()){set(v);fail("");}
+    } catch(e){if(current())fail(reason(e));}
+  });
   const ready=p.enabled&&!p.unavailable;
   const items=value?.records??[];
   const order=focus?[...items].sort((a,b)=>Number(b.id===focus)-Number(a.id===focus)):items;

@@ -102,3 +102,45 @@ test("the mobile mirror never gets a desktop project identity or receipt",t=>{
   assert(mobile.kind==="user"&&!mobile.memorySource&&!mobile.memoryReceipt);
   assert.equal(mobile.text,question);
 });
+
+test("pinned history is not lost behind 200 unapproved messages. Bulk restore cannot undo a revoke",async t=>{
+  const {s,open,bank,data,userData,include,save}=lab(t);
+  await include();
+  for(let i=0;i<110;i++)data.items.push(...makeTurn("无关材料 "+i,Date.now()));
+  save();
+  assert.equal((await bank.select(s,"早会")).records[0].item.excerpt,question);
+  const files=["",".head",".previous"].map(s=>path.join(userData,"history-memory.json"+s));
+  const old=files.map(f=>readFileSync(f));
+  bank.forget({session:data.meta.id});
+  files.forEach((file,i)=>writeFileSync(file,old[i]));
+  assert.throws(open);
+});
+
+test("long history sends the actual supporting window and keeps local calendar and full quote",async t=>{
+  const {s,bank,data,include,save}=lab(t);
+  const long="前言，介绍酒店的餐饮和交通。".repeat(65)+question;
+  data.items=makeTurn(long,new Date(2026,11,3,0,30).getTime());
+  save();
+  await include();
+  const selected=await bank.select(s,"为什么回乙城？");
+  const hit=selected.records[0];
+  assert.equal(hit.item.asOf,"2026-12-03");
+  assert(hit.item.limited);
+  assert(hit.item.excerpt.includes("早会"));
+  assert.equal((await bank.quote(s,hit.local.history!)).text,long);
+});
+
+test("disable is durable even when a parallel approval is on screen",async t=>{
+  const {bank,open,key,s,id,include,data}=lab(t);
+  await include();
+  await assert.rejects(bank.include(s,id,key,async()=>{bank.disable(key);return true;}));
+  assert(open().disabled(key));
+  assert.deepEqual(open().list(s,[data.meta]),[]);
+  assert.deepEqual((await open().select(s,"早会")).records,[]);
+  await assert.rejects(include());
+});
+test("common private paths in CJK sentences are not sent as history",()=>{
+  for(const location of ["~/内部/材料","/Volumes/临时盘/材料","/mnt/share/材料","C:\\Users\\me\\材料","/Users/me/材料"]){
+    assert(!JSON.stringify(historyRows(makeTurn("材料放在"+location,Date.now()))).includes(location));
+  }
+});

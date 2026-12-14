@@ -23,7 +23,7 @@ export interface Source {
   count: number;
 }
 export type Citation = Pick<Source,"id" | "version"> & { part: number; through?:number };
-export type Passage = { part:number; through?:number; locator:string; text:string; heading?:string };
+export type Passage = { part:number; limited?:boolean; through?:number; locator:string; text:string; heading?:string };
 export type Match = Passage & { source:Source };
 export type SemanticProgress={state:"off"|"pending"|"ready"|"limited"|"failed";done:number;total:number};
 export interface Coverage {

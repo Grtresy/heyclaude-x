@@ -19,17 +19,24 @@ export class Ledger<T extends {schema:1;revision:number}> {
   private blocked=false;
   private content:T;
   readonly file:string;
+  private checkpoint:string;
   constructor(home:string,name:string,initial:T,private check:(value:T)=>void,private write=writePrivateAtomic) {
     privateFolder(home);
     this.file=path.join(home,name+".json");
     try {
+      const parent=path.dirname(home);
+      const root=path.basename(parent)==="servers"?path.dirname(parent):parent;
+      const guards=path.join(root,".memory-checkpoints");
+      privateFolder(guards);
+      this.checkpoint=path.join(guards,sha(JSON.stringify([path.basename(home),name])));
+      const guard=read(this.checkpoint);
       if(read(this.file+".blocked")!==undefined)throw damaged();
       const raw=read(this.file),head=read(this.file+".head");
       if(raw===undefined) {
-        if(head!==undefined || read(this.file+".previous")!==undefined)throw damaged();
+        if(guard!==undefined || head!==undefined || read(this.file+".previous")!==undefined)throw damaged();
         this.content=structuredClone(initial);
       } else {
-        if(sha(raw)!==head)throw damaged();
+        if(sha(raw)!==head || head!==guard)throw damaged();
         this.content=JSON.parse(raw);
       }
       this.verify(this.content);
@@ -54,10 +61,13 @@ export class Ledger<T extends {schema:1;revision:number}> {
     try {
       privateFolder(path.dirname(this.file));
       // Invalidate the previous head before changing either copy.
+      privateFolder(path.dirname(this.checkpoint));
+      this.write(this.checkpoint,"pending");
       this.write(this.file+".head","pending");
       this.write(this.file+".previous",forget?next:JSON.stringify(this.content));
       this.write(this.file,next);
       this.write(this.file+".head",sha(next));
+      this.write(this.checkpoint,sha(next));
       this.content=draft;
     } catch {
       this.blocked=true;
