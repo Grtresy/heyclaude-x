@@ -411,7 +411,10 @@ export class RemoteManager {
   }
   private async run(entry: Entry, command: string | undefined, options: RunOptions): Promise<string> {
     const { input, timeoutMs = 30_000, progress, allowExitOne = false, control } = options;
-    if (!control) await this.ensureMaster(entry);
+    if (!control) {
+      await this.ensureMaster(entry);
+      await this.verifyRoute(entry);
+    }
     const child = this.spawn(entry, control ?? [], control ? "control" : "exec", command);
     const started = Date.now();
     return new Promise((resolve, reject) => {
@@ -849,6 +852,11 @@ export class RemoteManager {
     const port = (server.address() as net.AddressInfo).port;
     await new Promise<void>((resolve) => server.close(() => resolve())); return port;
   }
+  /** A fresh login can otherwise follow an edited alias, especially during direct fallback. */
+  private async verifyRoute(entry:Entry) {
+    if(this.options.hostKey && entry.hostKey!==await this.options.hostKey(entry.config.host))
+      throw new Error("SSH 目标已变化，请重新连接并核对账号、主机和端口。");
+  }
   private async ensureMaster(entry: Entry): Promise<void> {
     let master = this.masters.get(entry.socket);
     if (!master) { master = { generation: 0, stderr: "", stderrTotal: 0 }; this.masters.set(entry.socket, master); }
@@ -857,6 +865,7 @@ export class RemoteManager {
     const owned = master;
     const promise = (async () => {
       await fs.rm(entry.socket, { force: true });
+      await this.verifyRoute(entry);
       // ControlMaster=yes already makes this the master; adding -M would turn it into "ask" and refuse forwards.
       const child = this.spawn(entry, ["-N"], "master");
       owned.child = child; owned.generation++; owned.stderr = "";
@@ -1036,7 +1045,9 @@ export class RemoteManager {
         if (child !== current) return;
         if (!direct && replayable && code === 255 && /session request failed|session open refused/i.test(stderr) && !local.destroyed) {
           this.record(entry, { event: "bridge", result: "mux_refused" });
-          start(true); return;
+          local.pause();
+          void this.verifyRoute(entry).then(()=>{start(true);local.resume();},()=>local.destroy());
+          return;
         }
         bridge.last = { code, stderr };
         // Only failures are logged: one line per connection would drown the log. stderr holds ssh's text and the
@@ -1060,7 +1071,7 @@ export class RemoteManager {
     });
     local.pause();
     // Over the ControlMaster: a dead master is brought back first instead of each connection logging in on its own.
-    void this.ensureMaster(entry).then(() => { start(false); local.resume(); }, () => local.destroy());
+    void this.ensureMaster(entry).then(()=>this.verifyRoute(entry)).then(() => { start(false); local.resume(); }, () => local.destroy());
   }
   private async check(entry: Entry, manual = false): Promise<void> {
     if (entry.checking || entry.pending || entry.stopped || entry.hostKeyChanged || this.disposed || (entry.retryAt ?? 0) > Date.now()) return;
@@ -1188,15 +1199,19 @@ export class RemoteManager {
   }
 
   private async authEntry(config: SshConnection, resolvedHost?: string): Promise<Entry> {
-    await this.connect(config, resolvedHost);
+    const expected=resolvedHost??await this.options.hostKey?.(config.host)??sshHostKey(config.host);
+    await this.connect(config, expected);
     const entry = this.entries.get(config.id);
-    if (!entry || entry.config.host !== config.host || entry.retired || entry.stopped) throw new Error("服务器连接已更改，请重新连接");
+    if (!entry || entry.hostKey!==expected || entry.config.host !== config.host || entry.retired || entry.stopped) throw new Error("服务器连接已更改，请重新连接");
     return entry;
   }
 
   async connectWithAuth(config: SshConnection, resolvedHost?: string) {
     const entry = await this.authEntry(config, resolvedHost);
     const authStatus = await this.readAuthStatus(entry);
+    await this.verifyRoute(entry);
+    if(this.entries.get(config.id)!==entry||entry.retired||entry.stopped)
+      throw new Error("SSH 连接已更改，请重新连接");
     return { ...this.endpoint(entry), authStatus };
   }
 
@@ -1271,7 +1286,9 @@ export class RemoteManager {
     const entry = await this.authEntry(config);
     this.cancelLogin(entry);
     this.followVersion(entry, await this.remoteStatus(entry).catch(() => undefined));
-    const child = this.spawn(entry, [], "exec", authScript("login", entry.config.isolation, entry.version, await this.authConfig(entry))); entry.login = child;
+    const script=authScript("login",entry.config.isolation,entry.version,await this.authConfig(entry));
+    await this.verifyRoute(entry);
+    const child = this.spawn(entry, [], "exec", script); entry.login = child;
     this.state(entry, "login", "正在启动 Claude 登录");
     let pending = "", done = false, failure: string | undefined, detail: string | undefined;
     child.stdout.setEncoding("utf8");

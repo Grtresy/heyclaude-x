@@ -10,6 +10,7 @@ import { AUTH_MESSAGE } from "../shared/connections";
 import { MODEL_ID, EFFORT_LEVELS, PROTOCOL_VERSION } from "../../../src/protocol";
 import { PeerDirectory, type PeerSession } from "./session-peers";
 import { randomUUID, createHash } from "node:crypto";
+import {SshTargets} from "./custom/ssh-targets";
 import { draftScope } from "../shared/types";
 import { ChatWorkspaces, managedRoots, uuid, assertExternalSource, type ChatLaunch } from "./custom/chat-workspaces";
 import { importModel } from "./custom/memory/model-files";
@@ -332,7 +333,10 @@ const sessionConnections = new WeakMap<LiveSession, { id: string; kind: Connecti
 let openingInteractive = false;
 
 const emit = (e: MainEvent) => {
-  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send("heyclaude:event",e);
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+    const event=e.type==="settings"?{...e,settings:targets.settings(e.settings)}:e;
+    win.webContents.send("heyclaude:event",event);
+  }
 };
 let reviewTimer:NodeJS.Timeout|undefined;
 let screenLocked=false;
@@ -533,7 +537,9 @@ function savedBinding(saved: SavedSession) {
 function savedProfile(saved: SavedSession, owner = selectedId) {
   const binding = savedBinding(saved);
   if (!binding.profile || binding.profile.id !== owner) throw new Error(binding.error ?? "会话不属于当前服务器");
-  return binding.profile;
+  const profile=targets.bind(binding.profile);
+  targets.verifySaved(profile,saved);
+  return profile;
 }
 
 async function canResume(saved: SavedSession, signal?: AbortSignal, owner = selectedId): Promise<boolean> {
@@ -549,8 +555,40 @@ async function canResume(saved: SavedSession, signal?: AbortSignal, owner = sele
 }
 
 const startingHosts = new Set<HostUse>();
-const effectiveHostKey = async (host: string) => sshHostKey(host, await readSshConfig());
+const targets=new SshTargets(()=>store.getSettings().connections??[],ids=>{
+  ++memoryEpoch;
+  for(const id of ids){
+    projects?.catalog.revoke(undefined,id);
+    if(id===selectedId)reviews.clear();
+    for(const session of inSpace(id))session.invalidateMemory(true);
+    schedulers.get(id)?.destinationChanged();
+    modelCatalogs.delete(id);
+    commandCatalogs.delete(id);
+    commandFetches.delete(id);
+    skillServers.delete(id);
+    quotaCache.delete(id);
+  }
+  if(ids.includes(selectedId)){
+    emit({type:"settings",settings:store.getSettings()});
+    emit({type:"project_changed",projectId:""});
+    emit({type:"link_notice",message:"SSH 目标已变。请核对连接、项目许可和定时任务，旧记录仍保留在本机。"});
+    pushSessions();
+  }
+});
+const effectiveHostKey = async (host: string) => {
+  await targets.refresh();
+  return targets.key(host);
+};
+async function verifiedProfile(owner:string) {
+  const profile=connectionById(owner);
+  if(profile.kind==="ssh"){
+    await targets.refresh();
+    checkConfiguredProfile(profile);
+  }
+  return profile;
+}
 function checkHostUse(profile: SshConnection, hostKey: string) {
+  targets.verify(profile,hostKey);
   const active = [...startingHosts];
   for (const session of live) {
     const use = sessionConnections.get(session)?.hostUse;
@@ -594,7 +632,7 @@ async function interactiveRequest<T>(action: () => Promise<T>, retry?: () => Pro
 function connectionById(id: string): Connection {
   const connection = store.getSettings().connections?.find((c) => c.id === id);
   if (!connection) throw new Error("找不到这台服务器，请先保存设置");
-  return connection;
+  return targets.bind(connection);
 }
 
 function sshConnection(id: string): SshConnection {
@@ -607,6 +645,7 @@ function sshConnection(id: string): SshConnection {
 function checkConfiguredProfile(profile: Connection, profiles = store.getSettings().connections!) {
   const latest = profiles.find(c => c.id === profile.id);
   if (!latest) throw new Error(`「${profile.name}」所在服务器已删除`);
+  if(profile.kind==="ssh")targets.verify(profile);
   if (connectionIdentity(latest) !== connectionIdentity(profile)) throw new Error(`「${profile.name}」的主机、端口或服务器地址已更改，请重新打开。`);
   if (latest.apiBaseUrl !== profile.apiBaseUrl || (latest.kind === "ssh" && profile.kind === "ssh" && envContent(latest) !== envContent(profile))) {
     throw new Error(`「${profile.name}」的连接配置已更改，请重试。`);
@@ -617,7 +656,12 @@ async function prepareConnection(profile: Connection, hostKey?: string) {
   // Claude login over SSH sends neither a key nor a token: do not open the keychain for it.
   if (profile.kind === "direct" && !testLoopback(profile)) throw new Error("直接地址连接已停用");
   const secrets = store.needsSecrets(profile) ? store.secrets(profile.id) : {};
-  if (profile.kind === "ssh") return { profile, secrets, ...await remote.connectWithAuth(profile, hostKey) };
+  if (profile.kind === "ssh") {
+    const selected=targets.verify(profile,hostKey??await effectiveHostKey(profile.host));
+    const endpoint=await remote.connectWithAuth(profile,selected);
+    targets.verify(profile,selected);
+    return {profile,secrets,...endpoint};
+  }
   if (!secrets.token) throw new Error("测试服务器尚未配置凭据");
   return { profile, secrets, token: secrets.token, identity: profile.serverUrl, getUrl: () => profile.serverUrl };
 }
@@ -630,6 +674,12 @@ function showSaved(saved: SavedSession, autoResuming = false, resumeOnSend = fal
   const binding = savedBinding(saved);
   const savedView: SessionView = { meta: sessionConnectionMeta(saved.meta, binding), items: saved.items, status: "closed", live: false, aux: withCommands({ tasks: restoredTasks(saved.tasks), todos: restoredTodos(saved.todos) }, binding.profile?.id) };
   view = savedView;
+  if(binding.profile?.kind==="ssh"&&binding.profile.id===selectedId&&targets.needsReview(targets.bind(binding.profile),saved)){
+    view.resumeAvailable=true;
+    view.items=[...saved.items,{kind:"notice",id:"review-"+saved.meta.id,message:"旧记录没有保存 SSH 的实际目标。接续前请先核对账号、主机和端口。"}];
+    pushView();
+    return;
+  }
   if (autoResuming || resumeOnSend || quitting) {
     savedView.resumeOnSend = resumeOnSend;
     savedView.autoResuming = autoResuming;
@@ -778,6 +828,8 @@ async function openSession(workspace: string, profile: Connection, options: Open
   options.signal?.throwIfAborted();
   options.attempt?.controller.signal.throwIfAborted();
   if (hostUse) {
+    targets.verify(hostUse.profile,hostUse.hostKey);
+    if(options.resume)targets.verifySaved(hostUse.profile,options.resume);
     checkHostUse(hostUse.profile, hostUse.hostKey);
     startingHosts.add(hostUse);
   }
@@ -944,11 +996,13 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
       reserveImages:(text,images)=>retainPrompt(text,images,true),
       reserveNext,
       verifyWorkspace:()=> {
+        if(profile.kind==="ssh")targets.verify(profile);
         const bound=resume?.meta??scope;
         if(bound?.projectId || bound?.surface==="chat") validateSessionWorkspace(workspace,bound,profile.id);
       },
       promptSuggestions: () => store.getSettings().promptSuggestions === true,
       localUi: () => { const now = store.getSettings(); return { enabled: now.localUi === true, autoVerify: now.localUiAutoVerify !== false }; },
+      sshTarget:profile.kind==="ssh"?profile.sshTarget:undefined,
       serverUrl: connection.getUrl, serverIdentity: connection.identity, connectionId: profile.id, connectionName: profile.name, authMode: profile.authMode,
       token: connection.token, apiKey: profile.authMode === "api-key" ? sec.apiKey ?? "" : "", model: peerOptions?.model ?? first?.model ?? s.model, effort: peerOptions ? peerOptions.effort : first?.effort ?? s.effort ?? DEFAULT_EFFORT,
       mode: task?.mode ?? peerOptions?.mode ?? first?.mode ?? s.mode,
@@ -1161,6 +1215,8 @@ function cancelAutoResume(checkAvailability = false) {
 }
 
 function openSaved(saved: SavedSession, startup = false) {
+  const profile=savedBinding(saved).profile;
+  if(profile?.kind==="ssh"&&targets.needsReview(targets.bind(profile),saved)){showSaved(saved);return;}
   // A missing/replaced Chat directory cannot be fixed by retrying an SSH connection.
   if (saved.meta.surface === "chat") {
     try { validateSessionWorkspace(saved.meta.workspace, saved.meta); }
@@ -1744,7 +1800,7 @@ function applySettings(patch: SettingsPatch) {
   }
   const edited = patch.connections?.find(c => c.id === selectedId);
   const cancelForSettings = previous && (autoResume?.startup && settings.autoResume === false || settings.selectedConnectionId !== selectedId
-    || JSON.stringify(previous) !== JSON.stringify(settings.connections!.find(c => c.id === selectedId))
+    || JSON.stringify(previous) !== JSON.stringify(targets.settings(settings).connections!.find(c => c.id === selectedId))
     || [edited?.apiKey, edited?.token, patch.apiKey, patch.token].some(v => typeof v === "string"));
   if (cancelForSettings) cancelAutoResume();
   const changed = selectedId !== (settings.selectedConnectionId ?? "");
@@ -1819,6 +1875,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   if (migrateSpaces(root, previous.profiles, previous.selected ?? UNASSIGNED)) store.migrateSidebar(id => space(id).transcripts.list());
   store.retireDirectConnections();
   const initial = store.getSettings();
+  if(initial.connections?.some(c=>c.kind==="ssh"))await targets.refresh();
   runQueue.setLimit(initial.maxRunning ?? DEFAULT_MAX_RUNNING);
   selectedId = initial.selectedConnectionId ?? "";
   try {
@@ -1929,16 +1986,17 @@ if (primaryInstance) app.whenReady().then(async () => {
     const draft = parseFeedback(input);
     await clipboard.writeText(draft.title + "\n\n" + feedbackBody(draft, feedbackPreview));
   });
-  handle("getSettings", () => store.getSettings());
+  handle("getSettings", () => targets.settings(store.getSettings()));
   handle("takeStateWarnings", () => takeStateWarnings((message) => emit({ type: "state_warning", message })));
   handle("saveSettings", async (patch: SettingsPatch) => {
-    if (patch?.mobile === undefined) return applySettings(patch);
+    if(patch?.connections?.some(c=>c.kind==="ssh"))await targets.refresh();
+    if (patch?.mobile === undefined) return targets.settings(applySettings(patch));
     const { mobile: choice, ...rest } = patch;
     if (typeof choice?.enabled !== "boolean" || choice.port !== undefined) throw new Error("监听端口由电脑自动选择");
     if (choice.idleHours !== undefined) throw new Error("自动关闭的时长请在“手机访问”里选择");
     if (Object.keys(rest).length) applySettings(rest);
     await phones.enable(choice.enabled);
-    return store.getSettings();
+    return targets.settings(store.getSettings());
   });
   handle("remoteAliases", () => remote.aliases());
   handle("sharedSshHosts", async (hosts: string[]) => {
@@ -1964,13 +2022,16 @@ if (primaryInstance) app.whenReady().then(async () => {
   // Issue #62: only from the settings button, after the user confirmed that the server's sessions end.
   handle("restartService", async (id: string) => { sshConnection(id); await remote.restartService(id); return remote.getState(id); });
   handle("memorySettings",(project?:string)=>knowledgeService().settings(project));
-  handle("memoryHistory",(project?:string)=>{
+  handle("memoryHistory",async(project?:string)=>{
     const owner=selectedId;
+    if(owner&&!view.archive){await verifiedProfile(owner);checkOrigin(owner);}
     const {enabled,history}=knowledgeService().settings(project);
     const entries=owner && !view.archive ? historyBank(owner).list(historyScope(owner,project),space(owner).transcripts.list()) : [];
     return {owner,entries,enabled,history};
   });
   handle("includeHistory",async(owner:string,id:string,key:string,include:boolean,project?:string)=>{
+    checkOrigin(owner);
+    const profile=await verifiedProfile(owner);
     checkOrigin(owner);
     const bank=historyBank(owner),scope=historyScope(owner,project);
     const {enabled,history,revision}=knowledgeService().settings(project);
@@ -1985,13 +2046,16 @@ if (primaryInstance) app.whenReady().then(async () => {
         const reply=await dialog.showMessageBox(win!,{
           type:"question",message:"允许引用「"+title+"」中已完成的消息？",
           detail:["本次纳入 "+users+" 条提问、"+answers+" 条最终回复，最多最近 200 条。新消息需要重新纳入。",
-            "相关原文将可发送给 "+connectionById(owner).name+" 和模型提供方。",
+            "相关原文将可发送给 "+profile.name+" 和模型提供方。",targets.label(profile),
             project?"仅用于当前项目获准的对话。":"仅用于同一连接的普通 Chat。",
             project&&extract?(background?"将加入本机空闲整理，只提炼用户原话供审核，不会自动确认。":"可手动在本机提炼用户原话供审核。"):""].filter(Boolean).join("\n"),
           buttons:["取消","纳入历史"],cancelId:0,defaultId:0,
         });
         checkOrigin(owner);
-        return reply.response===1 && scope.identity===historyScope(owner,project).identity && knowledgeService().valid(revision);
+        if(reply.response!==1)return false;
+        await verifiedProfile(owner);
+        checkOrigin(owner);
+        return scope.identity===historyScope(owner,project).identity && knowledgeService().valid(revision);
       });
       if(!included)return;
       if(project){
@@ -2106,7 +2170,9 @@ if (primaryInstance) app.whenReady().then(async () => {
     const clear=()=>{reviews.clear(id);for(const s of inSpace(owner))if(s.meta.projectId===id)s.invalidateMemory();};
     if(level==="local"){clear();return service.allow(id,owner,level);}
     const p=service.catalog.get(id);
-    const c=connectionById(owner);
+    const c=await verifiedProfile(owner);
+    checkOrigin(owner);
+    if(grantRequests.get(key)!==ticket)return;
     const destination=connectionScope(c);
     let folder;
     if(pickFolder) {
@@ -2116,12 +2182,14 @@ if (primaryInstance) app.whenReady().then(async () => {
     }
     const answer=await dialog.showMessageBox(win!,{type:"question",
       message:"允许「"+c.name+"」使用「"+p.name+"」的资料？",
-      detail:[c.kind==="direct"?c.serverUrl:c.host,c.apiBaseUrl,
+      detail:[targets.label(c),c.apiBaseUrl,
         folder?"只包括子目录 "+folder.rel+" 及其有依据的决定。":"整个项目的获准资料及共享决定。",
         level==="full"?"发送相关摘录，并允许模型按需分页读取获准的正文。":"仅发送相关摘录，不允许按需读取全文。",
         "资料将到达服务器和模型提供方。关闭应用或 24 小时后失效。撤销无法收回已经发出的内容。"].filter(Boolean).join("\n"),
       buttons:["取消","允许"],defaultId:0,cancelId:0});
     if(answer.response!==1) return;
+    checkOrigin(owner);
+    await verifiedProfile(owner);
     checkOrigin(owner);
     if(grantRequests.get(key)!==ticket || destination!==connectionScope(connectionById(owner)) || p.epoch!==service.catalog.get(id).epoch) throw new Error("授权范围已变化");
     clear();
@@ -2282,7 +2350,27 @@ if (primaryInstance) app.whenReady().then(async () => {
     pendingStarts.delete(key); pushSessions();
     space().drafts.confirmDeletion();
   });
-  handle("continueSession", (id: string, origin?: string) => { checkOrigin(origin); selectSession(id); });
+  handle("continueSession", async (id:string,origin?:string)=>{
+    checkOrigin(origin);
+    const before=view;
+    const saved=space().transcripts.load(id);
+    if(saved&&saved.meta.id===view.meta?.id&&!view.live&&!view.archive){
+      const p=connectionById(selectedId);
+      if(p.kind==="ssh"&&targets.needsReview(p,saved)){
+        await verifiedProfile(p.id);
+        const reply=await dialog.showMessageBox(win!,{type:"question",message:"确认原会话属于这个 SSH 目标？",
+          detail:[targets.label(p),"旧版仅保存了别名，无法判断是否曾更改。继续会将恢复凭据发到这个目标。若不确定，请保留本机记录并新建会话。"].join("\n"),
+          buttons:["取消","确认并接续"],defaultId:0,cancelId:0});
+        if(reply.response!==1)return;
+        await targets.refresh();
+        checkOrigin(p.id);
+        checkConfiguredProfile(p);
+        if(view!==before||savedBinding(saved).profile?.id!==p.id)throw Error("会话或连接已变更，请重新打开。");
+        targets.approveLegacy(p,saved);
+      }
+    }
+    selectSession(id);
+  });
   handle("cancelAutoResume", () => cancelAutoResume(true));
   handle("disconnectSession", async (id: string, owner: string) => {
     checkOrigin(owner);
@@ -2680,20 +2768,24 @@ if (primaryInstance) app.whenReady().then(async () => {
 
   handle("listTasks", () => ({ tasks: schedulers.get(selectedId)?.list() ?? [], prefs: schedulers.get(selectedId)?.prefs ?? { keepAwake: false } }));
   handle("saveTask", async (draft: TaskDraft) => {
-    const scheduler=activeScheduler(),profile=store.selectedConnection();
+    const scheduler=activeScheduler(),profile=await verifiedProfile(selectedId);
+    checkOrigin(profile.id);
+    if(scheduler!==activeScheduler())throw Error("任务所在连接已变化");
     const before=draft.id&&scheduler.list().find(t=>t.id===draft.id);
     if(!before||!before.reviewDestination)return scheduler.save(draft,"user",profile.id);
     const target=taskDestination(profile.id);
     const checked=scheduler.preview(draft);
     const reply=await dialog.showMessageBox(win!,{
       type:"question",message:"将任务「"+checked.title+"」改到当前连接？",
-      detail:["目标连接　"+profile.name+" · "+(profile.kind==="ssh"?profile.host:profile.serverUrl),
+      detail:["目标连接　"+profile.name+" · "+targets.label(profile),
         profile.authMode==="api-key"?"模型服务　"+(profile.apiBaseUrl||"默认地址"):"使用登录账号",
         "工作文件夹　"+checked.workspace,"运行模式　"+checked.mode,
         "保存后，运行此任务会把提示词发到这个目标。请先核对任务内容。"].join("\n"),
       buttons:["取消","核对并重新绑定"],defaultId:0,cancelId:0,
     });
     if(reply.response!==1)throw new Error("已取消，任务仍处于暂停状态");
+    checkOrigin(profile.id);
+    await verifiedProfile(profile.id);
     checkOrigin(profile.id);
     if(scheduler!==activeScheduler()||taskDestination(profile.id)!==target||
       JSON.stringify(scheduler.list().find(t=>t.id===draft.id))!==JSON.stringify(before))

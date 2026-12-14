@@ -7,7 +7,7 @@ export function mobileItem(item:ChatItem):ChatItem {
   return rest;
 }
 export function mobileMeta(meta:SessionMeta):SessionMeta {
-  const {conversationKey,projectId,workspaceId,memoryIdentity,memoryOff,...rest}=meta;
+  const {conversationKey,projectId,workspaceId,memoryIdentity,sshTarget,memoryOff,...rest}=meta;
   return rest;
 }
 

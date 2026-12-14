@@ -78,6 +78,7 @@ export interface SessionConfig {
   serverIdentity?: string;
   connectionId?: string;
   connectionName?: string;
+  sshTarget?:string;
   authMode?: "api-key" | "claude-login";
   token: string;
   apiKey: string;
@@ -589,6 +590,7 @@ export class LiveSession {
       if (choice) this.meta.modelChoice = { ...choice };
     }
     if (cfg.resume || cfg.fork) expireSavedPeerMessages(this.items);
+    if(cfg.sshTarget)this.meta.sshTarget=cfg.sshTarget;
     if (cfg.connectionId) {
       this.meta.connectionId = cfg.connectionId;
       this.meta.connectionName = cfg.connectionName;

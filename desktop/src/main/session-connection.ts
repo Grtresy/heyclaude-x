@@ -54,5 +54,6 @@ export function serverPlace(profile: { kind: string; isolation?: string; preinst
 }
 
 export function connectionScope(profile: Connection) {
-  return JSON.stringify([connectionIdentity(profile), serverPlace(profile), profile.authMode, profile.apiBaseUrl]);
+  return JSON.stringify([connectionIdentity(profile), serverPlace(profile), profile.authMode, profile.apiBaseUrl,
+    ...profile.kind==="ssh"&&profile.sshTarget?[profile.sshTarget]:[]]);
 }

@@ -34,6 +34,8 @@ interface ConnectionBase {
   hasToken: boolean;
 }
 export interface SshConnection extends ConnectionBase {
+  /** Runtime digest of the SSH account, host and port. Never accepted from settings. */
+  sshTarget?: string;
   kind: "ssh";
   host: string;
   authMode: AuthMode;
@@ -54,7 +56,7 @@ export interface DirectConnection extends ConnectionBase {
 export type Connection = SshConnection | DirectConnection;
 export function draftScope(c:Connection | undefined):string {
   return c ? JSON.stringify([c.id,c.authMode,c.apiBaseUrl,c.kind,
-    ...(c.kind === "direct" ? [c.serverUrl] : [c.host,c.isolation,c.preinstalledRoot])]) : "";
+    ...(c.kind === "direct" ? [c.serverUrl] : [c.host,c.isolation,c.preinstalledRoot,...c.sshTarget?[c.sshTarget]:[]])]) : "";
 }
 export type ConnectionPatch = (Omit<SshConnection, "hasApiKey" | "hasToken"> | Omit<DirectConnection, "hasApiKey" | "hasToken">) & { apiKey?: string; token?: string };
 export type RemoteAuthStatus = "unknown" | "logged-in" | "logged-out";
@@ -371,6 +373,7 @@ export interface PeerApproval {
 }
 
 export interface SessionMeta extends ConversationScope {
+  sshTarget?: string;
   startedBy?: { id: string; title: string };
   connectionId?: string;
   connectionName?: string; // retained for history when the profile is removed
