@@ -1,6 +1,6 @@
 # heyClaude 开发手册
 
-[简体中文首页](../README.md) · [English](../README.en.md) · [实现细节](details.md) · [安全模型](threat-model.md) · [开发约定](../CONTRIBUTING.md)
+[简体中文首页](../README.md) · [English](../README.en.md) · [实现细节](details.md) · [安全模型](threat-model.md) · [开发约定](../CONTRIBUTING.md) · [桌面端改造调研与验收](desktop-roadmap.md)
 
 ## 架构
 
