@@ -34,7 +34,11 @@ export class Projects {
   private changing=new Set<string>();
   private selections=new Map<string,{root:string;identity:string;expires:number}>();
   constructor(private script:string,private safety:Safety,endpoint:(owner:string)=>string,private changed:(id:string)=>void) {
-    this.catalog=new ProjectCatalog(safety,endpoint);
+    this.catalog=new ProjectCatalog(safety,endpoint,undefined,()=>{
+      // A broken registry is global. No other project in this process may continue its previous watch.
+      this.stop();
+      this.changed("");
+    });
   }
   pick(dir:string) {
     const chosen=this.catalog.inspect(dir);

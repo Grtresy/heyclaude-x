@@ -106,3 +106,48 @@ test("ranking changes leave the existing authorization and index epoch intact",t
   assert(!open().get(scope.id).rerank);
   assert(catalog.valid(a));
 });
+
+test("a listed identity change revokes every old grant even after restoring the original folder",t=>{
+  const {catalog,root,scope}=projectLab(t);
+  const a=catalog.allow(scope.id,"A","full")!,b=catalog.allow(scope.id,"B","excerpts")!;
+  renameSync(root,root+"-old");
+  mkdirSync(root);
+  assert(catalog.list("A")[0].unavailable);
+  renameSync(root,root+"-replacement");
+  renameSync(root+"-old",root);
+  assert(!catalog.valid(a)&&!catalog.valid(b));
+  assert.equal(catalog.list("B")[0].access,"local");
+});
+test("restrictive publication updates the backup, downgrades cannot reactivate a project",t=>{
+  const {catalog,scope,open}=projectLab(t);
+  const file=path.join(catalog.home,"catalog.json");
+  const before=readFileSync(file);
+  catalog.configure(scope.id,{enabled:false,exclude:"sensitive-notes"});
+  const current=readFileSync(file);
+  assert.deepEqual(readFileSync(file+".previous"),current);
+  writeFileSync(file,before);
+  assert.throws(()=>open());
+  writeFileSync(file,current);
+  assert(!open().get(scope.id,true).enabled);
+  catalog.remove(scope.id);
+  assert(!readFileSync(file+".previous","utf8").includes(scope.root));
+});
+test("legacy registry migration can only restore a paused scope with all its exclusions",t=>{
+  const {catalog,scope,open,userData}=projectLab(t);
+  const file=path.join(catalog.home,"catalog.json");
+  let backup=0;
+  const clearGuards=()=>{
+    backup++;
+    renameSync(path.join(userData,".memory-checkpoints"),path.join(userData,"guard-backup-"+backup));
+    renameSync(file+".head",file+".head-backup-"+backup);
+  };
+  clearGuards();
+  writeFileSync(file,JSON.stringify({schema:1,revision:7,projects:[{...scope,excluded:["test.txt"]}]}));
+  const imported=open();
+  assert(!imported.get(scope.id,true).enabled);
+  assert.deepEqual(imported.get(scope.id,true).excluded,["test.txt"]);
+  assert.notEqual(imported.get(scope.id,true).epoch,scope.epoch);
+  assert(open().configure(scope.id,{enabled:true}).enabled);
+  clearGuards();
+  assert.throws(()=>open());
+});

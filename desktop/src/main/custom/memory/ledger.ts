@@ -1,12 +1,19 @@
-import { lstatSync, readFileSync, renameSync } from "node:fs";
+import { chmodSync, mkdirSync, lstatSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import { writePrivateAtomic } from "../../state-files";
-import { privateFolder } from "./catalog";
 import { sha } from "./paths";
 
 const damaged=()=>new Error("记忆记录不完整，已停用自动读取与写入。请检查本机备份。");
-const maxBytes=4*1024*1024;
-function read(file:string) {
+export function privateFolder(folder:string) {
+  try { mkdirSync(folder,{mode:0o700}); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  const s = lstatSync(folder);
+  if (!s.isDirectory() || (process.getuid && s.uid !== process.getuid())) throw damaged();
+  chmodSync(folder,0o700);
+}
+
+const defaultLimit=4*1024*1024;
+function read(file:string,maxBytes=defaultLimit) {
   const st=lstatSync(file,{throwIfNoEntry:false});
   if(!st)return;
   if(!st.isFile() || st.nlink!==1 || st.size>maxBytes || (process.getuid && st.uid!==process.getuid()))
@@ -22,7 +29,8 @@ export class Ledger<T extends {schema:1;revision:number}> {
   private content:T;
   readonly file:string;
   private checkpoint:string;
-  constructor(home:string,name:string,initial:T,private check:(value:T)=>void,private write=writePrivateAtomic) {
+  constructor(home:string,name:string,initial:T,private check:(value:T)=>void,private write=writePrivateAtomic,
+    private options:{maxBytes?:number;upgradeUnsigned?:(draft:T)=>void}={}) {
     privateFolder(home);
     this.file=path.join(home,name+".json");
     try {
@@ -33,13 +41,20 @@ export class Ledger<T extends {schema:1;revision:number}> {
       this.checkpoint=path.join(guards,sha(JSON.stringify([path.basename(home),name])));
       const guard=read(this.checkpoint);
       if(read(this.file+".blocked")!==undefined)throw damaged();
-      const raw=read(this.file),head=read(this.file+".head");
+      const raw=read(this.file,this.options.maxBytes),head=read(this.file+".head");
       if(raw===undefined) {
         if(guard!==undefined || head!==undefined || read(this.file+".previous")!==undefined)throw damaged();
         this.content=structuredClone(initial);
       } else {
-        if(sha(raw)!==head || head!==guard)throw damaged();
-        this.content=JSON.parse(raw);
+        if (head===undefined && guard===undefined && this.options.upgradeUnsigned) {
+          // Only a known legacy format can be adopted, never with an active read permission.
+          this.content=JSON.parse(raw);
+          this.verify(this.content);
+          this.change(this.options.upgradeUnsigned,true);
+        } else {
+          if(sha(raw)!==head || head!==guard)throw damaged();
+          this.content=JSON.parse(raw);
+        }
       }
       this.verify(this.content);
       this.shared=this.content.revision;
@@ -65,8 +80,10 @@ export class Ledger<T extends {schema:1;revision:number}> {
     draft.revision++;
     this.verify(draft);
     const next=JSON.stringify(draft);
-    if(Buffer.byteLength(next)>maxBytes)throw new Error("记忆记录已满，请先清理不需要的条目");
+    const tooLarge=Buffer.byteLength(next)>(this.options.maxBytes??defaultLimit);
+    if (tooLarge && !forget) throw new Error("记忆记录已满，请先清理不需要的条目");
     try {
+      if(tooLarge)throw damaged();
       privateFolder(path.dirname(this.file));
       // Invalidate the previous head before changing either copy.
       privateFolder(path.dirname(this.checkpoint));

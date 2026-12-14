@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync } from "node:fs";
+import { Ledger } from "./ledger";
+export {privateFolder} from "./ledger";
 import path from "node:path";
 import { formats, type Format, type AccessLevel, type Project } from "../../../shared/projects";
 import { writePrivateAtomic } from "../../state-files";
@@ -9,13 +10,6 @@ import { grantFolder, type Folder, legalRelative, projectRoot, sha, verifyRoot, 
 const privateName = "project-memory";
 export const databaseHome = (userData:string) => path.join(userData,privateName);
 const corrupt = "项目登记损坏或有未完成的撤销。自动读取已停用，请检查备份。";
-export function privateFolder(folder:string) {
-  try { mkdirSync(folder,{mode:0o700}); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
-  const s = lstatSync(folder);
-  if (!s.isDirectory() || (process.getuid && s.uid !== process.getuid())) throw new Error(corrupt);
-  chmodSync(folder,0o700);
-}
 export function nameOf(s:unknown):string {
   if (typeof s !== "string" || !s.trim() || s.length > 96 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(s)) throw new Error("请填写简短的项目名称");
   return s.trim();
@@ -24,9 +18,9 @@ function kinds(input:Format[]) {
   if (!Array.isArray(input) || !input.length || input.some(k=>!formats.includes(k))) throw new Error("请选择允许的格式");
   return [...new Set(input)];
 }
-type Registry = { schema:1; revision:number; projects:Scope[] };
+type Registry = { schema:1; integrity?:1; revision:number; projects:Scope[] };
 function validate(data:Registry) {
-  if (data?.schema !== 1 || !Number.isSafeInteger(data.revision) || !Array.isArray(data.projects)) throw new Error(corrupt);
+  if (data?.schema !== 1 || data.integrity!==undefined && data.integrity!==1 || !Number.isSafeInteger(data.revision) || !Array.isArray(data.projects)) throw new Error(corrupt);
   const keys = new Set<string>();
   for (const p of data.projects) {
     if (!p || !uuid(p.id) || !uuid(p.epoch) || keys.has(p.id) || typeof p.enabled !== "boolean" || (p.semantic!==undefined && typeof p.semantic!=="boolean") ||
@@ -56,56 +50,59 @@ export interface Authorization {
  */
 export class ProjectCatalog {
   readonly home:string;
-  private data:Registry;
-  private file:string;
+  private records:Ledger<Registry>;
   private blocked=false;
   private grants=new Map<string,Authorization>();
   private readonly key=(id:string,owner:string)=>JSON.stringify([id,owner]);
-  constructor(private safety:Safety,private endpoint:(owner:string)=>string,private write=writePrivateAtomic) {
+  constructor(private safety:Safety,private endpoint:(owner:string)=>string,write=writePrivateAtomic,
+    private onBlocked:()=>void=()=>{}) {
     this.home=databaseHome(safety.userData);
-    privateFolder(this.home);
-    this.file=path.join(this.home,"catalog.json");
     try {
-      if (existsSync(this.file+".blocked")) throw new Error(corrupt);
-      if (!existsSync(this.file)) {
-        if (existsSync(this.file+".previous")) throw new Error(corrupt);
-        this.data={schema:1,revision:0,projects:[]};
-      } else {
-        const st=lstatSync(this.file);
-        if (!st.isFile() || st.nlink !== 1 || st.size>8*1024*1024) throw new Error(corrupt);
-        this.data=validate(JSON.parse(readFileSync(this.file,"utf8")));
-      }
+      this.records=new Ledger<Registry>(this.home,"catalog",{schema:1,integrity:1,revision:0,projects:[]},validate,write,{
+        maxBytes:8*1024*1024,
+        upgradeUnsigned:data=>{
+          if (data.integrity!==undefined) throw new Error(corrupt);
+          data.integrity=1;
+          for (const p of data.projects) {
+            p.enabled=false;
+            p.epoch=randomUUID();
+          }
+        },
+      });
+      if (this.records.current.integrity!==1) throw new Error(corrupt);
     } catch { throw new Error(corrupt); }
+  }
+  private get data(){
+    if (this.blocked) throw new Error(corrupt);
+    return this.records.current;
   }
   private publish(projects:Scope[], restrictive:boolean) {
     if (this.blocked) throw new Error(corrupt);
-    const next=validate({schema:1,revision:this.data.revision+1,projects});
     try {
-      this.write(this.file+".previous",JSON.stringify(this.data));
-      this.write(this.file,JSON.stringify(next));
-      this.data=next;
+      this.records.change(data=>{data.projects=projects;},restrictive);
     } catch {
-      if (restrictive) {
-        this.grants.clear();
-        this.blocked=true;
-        // A rename normally still works on a full volume. Never repair from an older backup on startup.
-        try { renameSync(this.file,this.file+".blocked"); } catch { /* sending still needs a new explicit grant */ }
-      }
-      throw new Error("无法安全保存项目登记，请检查磁盘空间与权限。已暂停涉及的操作。");
+      this.blocked=true;
+      this.grants.clear();
+      this.onBlocked();
+      throw new Error("项目登记写入失败，请检查空间与权限。已暂停涉及的操作。");
     }
+  }
+  private verify(scope:Scope){
+    try {verifyRoot(scope);}
+    catch (error) {this.revoke(scope.id);throw error;}
   }
   get all() { return this.blocked ? [] : this.data.projects.map(p=>structuredClone(p)); }
   get(id:string,allowPaused=false):Scope {
     const p=this.data.projects.find(q=>q.id===id);
     if (this.blocked || !p || (!allowPaused && !p.enabled)) throw new Error("项目不可用");
-    if (!allowPaused) verifyRoot(p);
+    if (!allowPaused) this.verify(p);
     return structuredClone(p);
   }
   list(owner?:string):Project[] {
     if (this.blocked) throw new Error(corrupt);
     return this.all.map(({id,root,name,formats,enabled,excluded,semantic,rerank})=>{
       let unavailable=false;
-      try { verifyRoot(this.get(id,true)); } catch { unavailable=true; }
+      try { this.verify(this.get(id,true)); } catch { unavailable=true; }
       const grant = !unavailable && owner ? this.access(id,owner) : undefined;
       return {id,name,root,formats,enabled,excluded,access:grant?.level??"local",accessFolder:grant?.folder?.rel,unavailable,semantic,rerank};
     });
@@ -141,7 +138,7 @@ export class ProjectCatalog {
       next.excluded=[...new Set([...old.excluded,patch.exclude])];
     }
     if (patch.include!==undefined) next.excluded=next.excluded.filter(p=>p!==patch.include);
-    if (next.enabled && (patch.enabled===true || patch.include || patch.formats)) verifyRoot(next);
+    if (next.enabled && (patch.enabled===true || patch.include || patch.formats)) this.verify(next);
     this.revoke(id);
     this.publish(this.data.projects.map(p=>p.id===id ? next : p),true);
     return structuredClone(next);
