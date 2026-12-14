@@ -244,6 +244,7 @@ export type UserItem = {
   /** Issue #21: images sent with the message (type and size only), or that this server could not take (`unsent`). */
   images?: ImageMeta[];
   imagesUnsent?: boolean;
+  legacyUnconfirmed?:boolean;
   delivery?: UserDelivery;
   /** Sent while Claude was working, so it joined the running turn's input. */
   appended?: boolean;
@@ -633,7 +634,7 @@ export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi {
   discardStart(key: string): Promise<void>;
   /** Issue #93: queue a message for after the running turn; take one back or put it into the running turn; continue or clear a paused queue. */
   queueNext(text: string, images: Uint8Array[] | undefined, localId?: string): Promise<void>;
-  withdrawNext(localId: string, id: string): Promise<{ text: string; images: Uint8Array[] } | undefined>;
+  withdrawNext(localId: string, id: string, edit?:boolean): Promise<{ text: string; images: Uint8Array[]; recovery?:string } | undefined>;
   resumeNext(localId: string): Promise<void>;
   insertNext(localId: string, id: string): Promise<void>;
   clearNext(localId: string): Promise<void>;
@@ -690,7 +691,8 @@ export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi {
   /** Issue #17: resend a message the server did not confirm, or send again one an interrupt cancelled. */
   resendMessage(messageId: string): Promise<void>;
   /** Issue #17: the fixed “继续” request after an interrupted or failed turn. */
-  cancelQueued(localId: string, ticket: string): Promise<{ text: string; droppedImages: boolean; images?: Uint8Array[] } | undefined>;
+  completeRestore(localId:string,recovery:string):Promise<void>;
+  cancelQueued(localId: string, ticket: string): Promise<{ text: string; recovery?:string; droppedImages: boolean; images?: Uint8Array[] } | undefined>;
   continueTurn(): Promise<void>;
   interrupt(): Promise<void>;
   /** `/btw`: closes the session's side-question card (and cancels the question if it is still being answered). */

@@ -402,3 +402,54 @@ test("a successful turn after a local interruption keeps its own clickable evide
   const block=turnBlocks(groupOperations(a.s.items)).at(-1)!;
   assert.equal(delivered(block)?.id,turn.id);
 });
+
+test("a failed legacy send of a parked first chat cannot roll back a sealed or silently resend a possibly delivered draft",async t=>{
+  const {make}=await setup(t);
+  for(const supported of [true,false]){
+    const events:string[]=[],stash:unknown[]=[];
+    const a=make(),b=make({userImages:supported},{keepUnsent:(text,images,uncertain)=>stash.push([text,images,uncertain])});
+    a.send();
+    b.socket.send=raw=>{if(JSON.parse(raw).type==="user_message")throw Error("offline");};
+    b.s.sendUser(q,[pixel],undefined,{waiting:()=>events.push("park"),commit:()=>events.push("commit"),cancelled:()=>events.push("cancel")},true);
+    a.s.cancelQueued();
+    await settle(()=>!!b.user()?.legacyUnconfirmed);
+    assert.deepEqual(events,["park","commit"]);
+    assert.deepEqual(stash,[[q,[Buffer.from("test picture")],true]]);
+    assert.equal(b.user().delivery,"unconfirmed");
+    assert(!b.s.aux().retrieving);
+    assert(JSON.stringify(b.saved.at(-1)).includes("legacyUnconfirmed"));
+    assert.throws(()=>b.s.resend(b.user().id),/旧服务/);
+    await b.s.close();
+    await a.s.close();
+  }
+});
+test("desktop picture withdrawal must reserve before removal and cannot be taken by mobile",async t=>{
+  const {make}=await setup(t);
+  let full=true;
+  const stash:unknown[]=[];
+  const a=make(),b=make(caps,{reserveImages:(text,images)=>{
+    if(full)throw Error("disk full");
+    stash.push([text,images.map(i=>Buffer.from(i))]);return "receipt";
+  }});
+  a.send();
+  b.s.sendUser("",[pixel],undefined,undefined,true);
+  const ticket=b.s.aux().queueTicket!;
+  assert.throws(()=>b.s.cancelQueued(ticket,false,false,"mobile"),/电脑/);
+  assert.throws(()=>b.s.cancelQueued(ticket,false,false,"desktop"),/disk full/);
+  assert.equal(b.s.aux().queueTicket,ticket);
+  full=false;
+  const cancelled=b.s.cancelQueued(ticket,false,false,"desktop");
+  assert.equal(cancelled?.recovery,"receipt");
+  assert(cancelled?.images?.[0]&&Buffer.from(cancelled.images[0]).equals(Buffer.from("test picture")));
+  assert.equal(b.s.cancelQueued(ticket,false,false,"desktop"),undefined);
+  a.s.cancelQueued();
+  b.send();await settle(()=>!!last(b.socket));b.received();
+  b.s.queueNext(q,[pixel]);b.s.queueNext("remove",[pixel]);
+  const [edit,remove]=b.s.aux().nextQueue!;
+  full=true;
+  assert.throws(()=>b.s.withdrawNext(edit.id,true),/disk full/);
+  full=false;
+  assert.equal(b.s.withdrawNext(edit.id,true)?.recovery,"receipt");
+  assert(!b.s.withdrawNext(remove.id)?.recovery);
+  assert.deepEqual(stash,[["",[Buffer.from("test picture")]],[q,[Buffer.from("test picture")]]]);
+});

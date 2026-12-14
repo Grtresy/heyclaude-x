@@ -45,6 +45,41 @@ try {
   await page.locator(".composer img").first().waitFor();
   await t("send").click();
   await page.locator(".queued-turn .link").waitFor();
+  const readDrafts=()=>page.evaluate(async()=>{
+    const api=window.heyclaude;
+    const draft=await api.prepareChat("local");
+    const keys=[draft.draftId,...(draft.others??[]).map(r=>r.id)];
+    return Promise.all(keys.map(async id=>{
+      const key="chat:"+id;
+      return {text:await api.getDraft(key),images:(await api.getDraftImages(key)).map(i=>Array.from(i))};
+    }));
+  });
+
+  const cancel=page.locator(".queued-turn .link");
+  await cancel.click();
+  await page.locator(".composer img").first().waitFor();
+  let cleaned=false;
+  for(let i=0;i<60;i++){
+    const inSession=await page.evaluate(id=>window.heyclaude.getDraftImages(id),first.id);
+    if(inSession.length===1&&Buffer.from(inSession[0]).equals(png)&&!(await readDrafts()).some(d=>d.images.length)){cleaned=true;break;}
+    await page.waitForTimeout(50);
+  }
+  assert(cleaned,"successful recovery should retire the backup");
+  await t("send").click();
+  await cancel.waitFor();
+  await page.locator('input[type="file"][accept*="image/png"]').first().setInputFiles(Array.from({length:4},(_,i)=>({name:i+".png",mimeType:"image/png",buffer:png})));
+  await page.locator(".composer img").nth(3).waitFor();
+  await t("composer-input").fill("后写的另一条");
+  await cancel.click();
+  await page.getByText(/图片未能全部放回输入框/).first().waitFor();
+  assert.equal(await page.locator(".composer img").count(),4);
+  assert.equal(await t("composer-input").inputValue(),"后写的另一条");
+  const backups=(await readDrafts()).filter(d=>d.images.length);
+  assert.equal(backups.length,1);
+  assert.equal(backups[0].images.length,1);
+  assert(Buffer.from(backups[0].images[0]).equals(png));
+  await t("send").click();
+  await cancel.waitFor();
   await t("composer-input").fill("后写的另一条");
   await t("new-session").click();
   await page.getByLabel("对话范围",{exact:true}).waitFor();
@@ -58,18 +93,10 @@ try {
   const away=await page.evaluate(()=>window.heyclaude.prepareChat("temporary"));
   assert(!away.others?.length);
   await choose("local");
-  const readDrafts=()=>page.evaluate(async()=>{
-    const api=window.heyclaude;
-    const draft=await api.prepareChat("local");
-    const keys=[draft.draftId,...(draft.others??[]).map(r=>r.id)];
-    return Promise.all(keys.map(async id=>{
-      const key="chat:"+id;
-      return {text:await api.getDraft(key),images:(await api.getDraftImages(key)).map(i=>Array.from(i))};
-    }));
-  });
   const drafts=await readDrafts();
   assert(drafts.some(d=>d.text==="另一条被排队的首条"));
   assert(drafts.some(d=>!d.text&&d.images.length===1&&Buffer.from(d.images[0]).equals(png)));
+  assert(drafts.some(d=>d.text==="后写的另一条"&&d.images.length===4));
   assert.equal(await page.evaluate(id=>window.heyclaude.getDraft(id),first.id),"后写的另一条");
   assert(!(await page.evaluate(()=>window.heyclaude.listSessions())).some(s=>s.id===parked));
   assert.equal(lab.events.filter(e=>e.type==="user_message").length,2);
@@ -80,7 +107,8 @@ try {
     const draft=await api.prepareChat("local");
     return Promise.all([draft.draftId,...(draft.others??[]).map(d=>d.id)].map(id=>api.getDraftImages("chat:"+id)));
   });
-  assert(saved.flat().some(i=>Buffer.from(i).equals(png)));
+  assert.equal(saved.flat().length,5);
+  assert(saved.flat().every(i=>Buffer.from(i).equals(png)));
   assert.deepEqual(lab.errors,[]);
   console.log("PASS change selection then restart, picture-only prompt, simultaneous draft, parked first Chat. No unintended send.");
 } catch(e) {

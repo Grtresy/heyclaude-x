@@ -28,7 +28,7 @@ export interface ComposerHandle {
   forgetImported?(name:string):void;
   setDraft(text: string): void; restoreDraft(text: string): void; focus(): void;
   /** Puts a message back (issues #83, #84): its text before what is in the box, its images after those attached. */
-  restoreMessage(text: string, images: Uint8Array[]): void;
+  restoreMessage(text: string, images: Uint8Array[], recovery?:string): void;
 }
 
 /**
@@ -66,7 +66,7 @@ const readPreview = (file: Blob) => new Promise<string | undefined>((resolve) =>
  * message list. `initialDraft` and `onDraftChange` are the seam for keeping a draft per session (issue #20).
  * `onSend` gets the text; the box is cleared at once and the text put back if sending fails.
  */
-export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, onContinue, initialDraft = "", onDraftChange, onImagesChange, ref, welcome, environment, onEnvironment, onModel, filesTarget, onFilesChange }: {
+export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, onContinue, initialDraft = "", onDraftChange, onImagesChange, onRecovered, ref, welcome, environment, onEnvironment, onModel, filesTarget, onFilesChange }: {
   view: SessionView; mode: Mode; onMode: (m: Mode) => void; onError: (e: unknown) => void;
   files: string[]; onSend: (text: string, images: Uint8Array[]) => Promise<void>; onContinue?: () => void;
   /** Issue #93: sends the message after the running turn ends (onSend while busy joins the running turn). */
@@ -78,6 +78,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   initialDraft?: string; onDraftChange?: (text: string) => void; ref?: Ref<ComposerHandle>;
   /** Issue #83: the attached images changed (added, removed, sent, put back). */
   onImagesChange?: (images: Uint8Array[]) => void;
+  onRecovered?:(token:string)=>Promise<void>;
 }) {
   const [draft, setDraftState] = useState(initialDraft);
   const dismissedSuggestion = useRef<SessionView["promptSuggestion"]>(undefined);
@@ -112,7 +113,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
       record.after=record.names.length ? record.before.slice(0,record.start)+formatPaths(record.names)+" "+record.before.slice(record.end) : record.before;
       setDraft(record.after);
     },
-    restoreMessage: (text, images) => { if (text) restoreDraft(text); if (images.length) void prepare(restoreImages(images)); } }), []);
+    restoreMessage }), []);
   const mounted = useRef(true);
   const processing = useRef(0);
   const [preparing,setPreparing] = useState(false);
@@ -139,7 +140,17 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
   // Issue #83: every change of the attached images is reported, so the draft keeps them too.
   const setAttachments = (next: Attachment[]) => { attached.current = next; setAttachmentsState(next); imagesChanged.current?.(next.map(a => a.bytes)); };
   /** Images put back from a saved draft or a message that did not go out: checked again like newly attached ones. */
-  async function restoreImages(list: Uint8Array[]) {
+  function restoreMessage(text:string,images:Uint8Array[],recovery?:string) {
+    if(!recovery){if(text)restoreDraft(text);if(images.length)void prepare(restoreImages(images));return;}
+    void prepare((async()=>{
+      const ok=await restoreImages(images,true);
+      if(!mounted.current)return;
+      if(!ok)throw new Error("图片未能全部放回输入框，图文已单独保留。可在新 Chat 的对话范围或 Code 的工作文件夹菜单取回。");
+      if(text)restoreDraft(text);
+      await onRecovered?.(recovery);
+    })());
+  }
+  async function restoreImages(list: Uint8Array[],atomic=false) {
     const restored:Attachment[]=[];
     for (const bytes of list) {
       try {
@@ -148,9 +159,16 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
         const preview = await readPreview(new Blob([bytes as BlobPart], { type: meta.mimeType }));
         if (!mounted.current) return;
         restored.push({ id: `${Date.now()}-${Math.random()}`, bytes, meta, preview });
-      } catch { /* an image that no longer reads as one is left out */ }
+      } catch { if(atomic)return false; }
     }
-    if (restored.length && mounted.current) setAttachments([...attached.current,...restored]);
+    if(!mounted.current||!restored.length)return false;
+    const batch=[...attached.current];
+    for(const a of restored){
+      if(attachmentProblem(batch,a.meta))return false;
+      batch.push(a);
+    }
+    setAttachments(batch);
+    return true;
   }
   useEffect(() => {
     if (draft || attachments.length) dismissedSuggestion.current = view.promptSuggestion;
@@ -326,7 +344,7 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
       onRemove={a => { const rest = viewable.filter(x => x !== a); setViewing(rest[Math.min(viewed, rest.length - 1)]?.id ?? null); setAttachments(attached.current.filter(x => x !== a)); }} />}
     {!!view.aux?.nextQueue?.length && view.meta?.localId && <NextQueue queue={view.aux.nextQueue} paused={!!view.aux.nextPaused} localId={view.meta.localId} onError={onError}
       canInsert={busy ? canQueue : view.live && view.status === "ready"}
-      onWithdraw={(text, images) => { if (text) restoreDraft(text); if (images.length) void prepare(restoreImages(images)); input.current?.focus(); }} />}
+      onWithdraw={(text, images,token) => { restoreMessage(text,images,token); input.current?.focus(); }} />}
     <div className={`composer ${dragging ? "dragging" : ""}`}
     onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); if (!reconnecting) { e.dataTransfer.dropEffect = "copy"; setDragging(true); } } }}
     onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
@@ -443,9 +461,9 @@ export function Composer({ view, mode, onMode, onError, files, onSend, onQueue, 
  */
 function NextQueue({ queue, paused, localId, canInsert, onWithdraw, onError }: {
   queue: NonNullable<SessionAux["nextQueue"]>; paused: boolean; localId: string; canInsert: boolean; onError: (e: unknown) => void;
-  onWithdraw: (text: string, images: Uint8Array[]) => void;
+  onWithdraw: (text: string, images: Uint8Array[],token?:string) => void;
 }) {
-  const take = (id: string, back: boolean) => void api.withdrawNext(localId, id).then(r => { if (r && back) onWithdraw(r.text, r.images); }).catch(onError);
+  const take = (id: string, back: boolean) => void api.withdrawNext(localId, id,back).then(r => { if (r && back) onWithdraw(r.text, r.images,r.recovery); }).catch(onError);
   return <div className="next-queue" data-testid="next-queue" role="region" aria-label="排队到下一轮的消息">
     <div className="next-queue-head"><span>{paused ? "你停止了这一轮，排队的消息先不发" : `排队中 · ${queue.length} 条，这一轮结束后依次发送`}</span>
       {paused && <><button className="link" data-testid="next-resume" onClick={() => void api.resumeNext(localId).catch(onError)}>继续发送</button>

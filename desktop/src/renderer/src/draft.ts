@@ -18,8 +18,10 @@ export function useDraft(composer: RefObject<ComposerHandle | null>, key: string
   const flush = useCallback(() => {
     clearTimeout(timer.current);
     const { key, owner } = target.current;
-    if (text.current !== null) { void api.saveDraft(key, text.current, owner).catch(() => { /* drafts are best effort */ }); text.current = null; }
-    if (images.current !== null) { const list = images.current; void Promise.resolve().then(() => api.saveDraftImages(key, list, owner)).catch(() => {}); images.current = null; }
+    const writes:Promise<unknown>[]=[];
+    if (text.current !== null) { writes.push(api.saveDraft(key, text.current, owner).catch(() => {})); text.current = null; }
+    if (images.current !== null) { const list = images.current; writes.push(Promise.resolve().then(() => api.saveDraftImages(key, list, owner)).catch(() => {})); images.current = null; }
+    return Promise.all(writes);
   }, []);
   const later = useCallback(() => { typed.current = true; clearTimeout(timer.current); timer.current = setTimeout(flush, 300); }, [flush]);
   const onText = useCallback((value: string) => { text.current = value; later(); }, [later]);

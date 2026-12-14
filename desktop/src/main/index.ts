@@ -751,6 +751,8 @@ async function openInteractive(workspace: string, profile: Connection, options: 
   return session;
 }
 
+const recoveries=new WeakMap<LiveSession,Map<string,()=>void>>();
+
 async function createSession(workspace: string, profile: Connection, { scope, task, resume, fork, attempt, first, peerOptions, onHandshake, holdResumeSave, signal }: OpenOptions, hostUse?: HostUse) {
   const s = store.getSettings();
   checkConfiguredProfile(profile, s.connections);
@@ -759,6 +761,47 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
   signal?.throwIfAborted();
   const sec = connection.secrets;
   const local = space(profile.id);
+  // An unsubscribe, a slow decoder or a full composer must leave an independently recoverable copy.
+  const retainPrompt=(text:string,images:Uint8Array[],temporary=false,uncertain=false)=>{
+    const chat=session.meta.surface==="chat"&&connectionScope(profile)===connectionScope(connectionById(profile.id))
+      ?chats(profile.id).prepare(session.meta.projectId,new Set(),true):undefined;
+    const key=chat?"chat:"+chat.draftId:projectDraftPrefix(draftScope(profile))+randomUUID();
+    if(chat){
+      const {model,mode,effort}=session.peerStartOptions;
+      chats(profile.id).setOptions(chat.draftId,{model,mode,effort:effort??null,memoryOff:session.meta.memoryOff});
+    }
+    local.drafts.set(key,text);
+    local.drafts.setImages(key,images);
+    local.drafts.flushChecked();
+    const token=randomUUID();
+    if(!temporary){
+      const reason=uncertain?"旧服务送达未知，重发前请核对。":"本轮未发送。";
+      emit({type:"link_notice",message:reason+(chat?"可在原连接新 Chat 的对话范围中取回草稿。":"可从新 Code 的工作文件夹菜单取回。")});
+      return token;
+    }
+    const digests=images.map(sha);
+    const expected=sha(text);
+    const pending=recoveries.get(session)??new Map<string,()=>void>();
+    if(pending.size>=16)pending.delete(pending.keys().next().value!);
+    pending.set(token,()=>{
+      const drafts=local.drafts;
+      drafts.flushChecked();
+      const saved=drafts.get(key);
+      const before=drafts.getImages(key).map(sha),after=drafts.getImages(session.meta.id).map(sha);
+      if(sha(saved)!==expected||!drafts.get(session.meta.id).includes(saved)||
+        JSON.stringify(before)!==JSON.stringify(digests)||JSON.stringify(after.slice(-digests.length))!==JSON.stringify(digests))
+        throw new Error("没有核实取回的图文，请检查保留的独立草稿。");
+      if(chat){
+        const registry=chats(profile.id);
+        if(!registry.writable(chat.draftId)||registry.existing(chat.draftId))return;
+        registry.discard(chat.draftId);
+      }
+      drafts.delete(key);
+      drafts.flush();
+    });
+    recoveries.set(session,pending);
+    return token;
+  };
   const scheduler = schedulers.get(profile.id)!;
   if (profile.authMode === "api-key" && !sec.apiKey) throw new Error("还没有设置 API key，请先在设置里填写");
   if ("authStatus" in connection && connection.authStatus !== "logged-in") throw new Error(AUTH_MESSAGE[connection.authStatus]);
@@ -812,19 +855,8 @@ async function createSession(workspace: string, profile: Connection, { scope, ta
           return response.response===1&&current===session&&profile.id===selectedId;
         },
       }):undefined,
-      keepUnsent:(text,images)=>{
-        const chat=session.meta.surface==="chat"&&connectionScope(profile)===connectionScope(connectionById(profile.id))
-          ?chats(profile.id).prepare(session.meta.projectId,new Set(),true):undefined;
-        const key=chat?"chat:"+chat.draftId:projectDraftPrefix(draftScope(profile))+randomUUID();
-        if(chat){
-          const {model,mode,effort}=session.peerStartOptions;
-          chats(profile.id).setOptions(chat.draftId,{model,mode,effort:effort??null,memoryOff:session.meta.memoryOff});
-        }
-        local.drafts.set(key,text);
-        local.drafts.setImages(key,images);
-        local.drafts.flush();
-        emit({type:"link_notice",message:chat?"本轮未发送。可在原连接新 Chat 的对话范围中取回草稿。":"本轮未发送。可从新 Code 的工作文件夹菜单取回。"});
-      },
+      keepUnsent:(text,images,uncertain)=>{retainPrompt(text,images,false,uncertain);},
+      reserveImages:(text,images)=>retainPrompt(text,images,true),
       verifyWorkspace:()=> {
         const bound=resume?.meta??scope;
         if(bound?.projectId || bound?.surface==="chat") validateSessionWorkspace(workspace,bound,profile.id);
@@ -2299,7 +2331,14 @@ if (primaryInstance) app.whenReady().then(async () => {
     if (sendSideQuestion(s, text, blocks.length)) return;
     s.queueNext(text.trim(), blocks);
   });
-  handle("withdrawNext", (localId: string, id: string) => queueSession(localId).withdrawNext(String(id)));
+  handle("withdrawNext", (localId: string, id: string, edit?:boolean) => queueSession(localId).withdrawNext(String(id),edit===true));
+  handle("completeRestore",(localId:string,token:string)=>{
+    const session=queueSession(localId),pending=recoveries.get(session);
+    const finish=pending?.get(token);
+    if(!finish)return;
+    pending!.delete(token);
+    finish();
+  });
   handle("resumeNext", (localId: string) => queueSession(localId).resumeNext());
   handle("insertNext", (localId: string, id: string) => queueSession(localId).insertNext(String(id)));
   handle("clearNext", (localId: string) => queueSession(localId).clearNext());
@@ -2345,8 +2384,8 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("cancelQueued", (localId: string, ticket: string) => {
     const session = currentLive();
     if (!session || session.meta.localId !== localId || typeof ticket !== "string") return;
-    const result = session.cancelQueued(ticket);
-    if (result?.text) {
+    const result = session.cancelQueued(ticket,false,false,"desktop");
+    if (result?.text&&!result.recovery) {
       const drafts = space(session.meta.connectionId).drafts;
       drafts.set(session.meta.id, [result.text, drafts.get(session.meta.id)].filter(Boolean).join("\n"));
     }

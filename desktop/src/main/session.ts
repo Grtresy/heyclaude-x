@@ -60,7 +60,8 @@ export interface SessionConfig {
   activeOwner?:()=>boolean;
   scope?: import("../shared/types").ConversationScope;
   verifyWorkspace?:()=>void;
-  keepUnsent?:(text:string,images:Uint8Array[])=>void;
+  keepUnsent?:(text:string,images:Uint8Array[],uncertain?:boolean)=>void;
+  reserveImages?:(text:string,images:Uint8Array[])=>string;
   promptSuggestions?: () => boolean;
   /**
    * Local UI (设置 → 权限与文件): whether Claude gets the preview and window capture tools at all, and whether it checks
@@ -1046,7 +1047,7 @@ export class LiveSession {
         const {contextV1,projectReadGrant,...base}=message;
         this.sentMessages.set(id,base);
       }
-      if (this.transmit(message) && !append) this.setStatus("busy");
+      if (this.transmit(message,options.desktop||options.dispatch?images:undefined) && !append) this.setStatus("busy");
       this.save(true);
     };
     this.admit(append,()=>{
@@ -1196,10 +1197,15 @@ export class LiveSession {
     if (!closing) void this.close().catch(error=>this.emit.saveFailed?.(error));
   }
 
-  cancelQueued(ticket = this.waiting?.ticket, closing = false, leaving = false) {
+  cancelQueued(ticket = this.waiting?.ticket, closing = false, leaving = false, origin?:"desktop"|"mobile") {
     const entry = this.waiting;
     const preparing=this.retrieving?.pending;
-    if (!entry || ticket !== entry.ticket || (!preparing&&!this.services.runQueue?.remove(this))) return;
+    if (!entry || ticket !== entry.ticket) return;
+    if(origin==="mobile"&&entry.desktop&&entry.item?.images?.length)throw new Error("这条消息含电脑上的图片，请在电脑上取回");
+    const imageBytes=entry.desktop&&entry.images?.length?entry.images.map(i=>Buffer.from(i.data,"base64")):undefined;
+    const recovery=origin==="desktop"&&imageBytes&&!entry.original&&!entry.managed&&entry.item?
+      this.cfg.reserveImages?.(entry.item.text,imageBytes):undefined;
+    if(!preparing&&!this.services.runQueue?.remove(this))return;
     if(preparing)this.releasePreparation(!leaving&&!closing);
     this.waiting = undefined;
     if (entry.managed && entry.item) {
@@ -1207,7 +1213,6 @@ export class LiveSession {
       this.services.runQueue?.drain();
       return;
     }
-    const imageBytes=entry.desktop&&entry.images?.length?entry.images.map(i=>Buffer.from(i.data,"base64")):undefined;
     const restored = entry.cancel?.(closing)??imageBytes?.map(image=>new Uint8Array(image));
     const item = entry.item;
     if (item) {
@@ -1228,7 +1233,7 @@ export class LiveSession {
     this.services.runQueue?.drain();
     if (leaving||closing||entry.original)return;
     this.flush(); // 等待用户消息时也可能来了后台事件。
-    return { text: item?.text ?? "", droppedImages: !restored && !!item?.images?.length, ...(restored && { images:restored }) };
+    return { ...(recovery?{recovery}:{}),text: item?.text ?? "", droppedImages: !restored && !!item?.images?.length, ...(restored && { images:restored }) };
   }
 
   private finishTurn() {
@@ -1240,13 +1245,18 @@ export class LiveSession {
   private get canAppend() { return this.status === "busy" && this.connected && this.serverQueues; }
 
   /** False when the connection turned out to be gone; the message then waits for a resend. */
-  private transmit(message: UserMessage): boolean {
+  private transmit(message: UserMessage, originalImages?:UserImageBlock[]): boolean {
     // The draft is sealed. A synchronous close during send must only reconcile delivery.
     if(this.retrieving&&this.retrieving.pending.item?.id===message.id)this.retrieving=undefined;
     try { send(this.ws, message); return true; }
     catch (error) {
-      if (!this.serverMessageIds) throw error;
       const item = this.userItem(message.id!);
+      if (!this.serverMessageIds) {
+        if(!originalImages||!item)throw error;
+        item.legacyUnconfirmed=true;
+        try {this.cfg.keepUnsent?.(item.text,originalImages.map(i=>Buffer.from(i.data,"base64")),true);}
+        catch(e){this.emit.saveFailed?.(e);}
+      }
       if (item) this.setDelivery(item, "unconfirmed");
       this.dropConnection();
       return false;
@@ -1277,6 +1287,7 @@ export class LiveSession {
     this.cfg.verifyWorkspace?.();
     const item = this.userItem(id);
     if (!item) return;
+    if(item.legacyUnconfirmed)throw new Error("旧服务无法确认送达状态。请先核对服务端记录。");
     // Issue #21: image bytes are kept only in the wire copy of a message still waiting for confirmation.
     const lostImages = !!item.images?.length && !item.imagesUnsent && !this.sentMessages.has(id);
     if (lostImages && (item.delivery === "cancelled" || item.delivery === "unconfirmed")) throw new Error("这条消息的图片没有保存在本机，请重新粘贴图片后再发送");
@@ -1478,13 +1489,16 @@ export class LiveSession {
   }
 
   /** The queued message back (its text and image bytes for the composer); undefined when it already went. */
-  withdrawNext(id: string): { text: string; images: Uint8Array[] } | undefined {
+  withdrawNext(id: string, edit=false): { text: string; images: Uint8Array[]; recovery?:string } | undefined {
     const index = this.nextQueue.findIndex(q => q.id === id);
     if (index === -1) return undefined;
-    const [entry] = this.nextQueue.splice(index, 1);
+    const entry=this.nextQueue[index];
+    const images=entry.images.map(i=>new Uint8Array(Buffer.from(i.data,"base64")));
+    const recovery=edit&&images.length?this.cfg.reserveImages?.(entry.text,images):undefined;
+    this.nextQueue.splice(index,1);
     if (!this.nextQueue.length) this.nextPaused = false;
     this.emitAux();
-    return { text: entry.text, images: entry.images.map(i => new Uint8Array(Buffer.from(i.data, "base64"))) };
+    return {text:entry.text,images,...(recovery?{recovery}:{})};
   }
 
   /**

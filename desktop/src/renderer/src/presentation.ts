@@ -380,7 +380,7 @@ export function canContinueTurn(items: ChatItem[]): boolean {
 /** The quiet line under a user message (issue #17); only appended messages show their normal progress. */
 export function deliveryNote(item: UserItem): { text: string; warn?: boolean; resend?: boolean; hint?: string } | undefined {
   switch (item.delivery) {
-    case "unconfirmed": return { text: "可能没有送达", warn: true, resend: true };
+    case "unconfirmed": return item.legacyUnconfirmed?{text:"送达未知，请先核对旧服务的记录",warn:true}:{ text: "可能没有送达", warn: true, resend: true };
     case "cancelled": return { text: "停止时还没处理，已取消", resend: true };
     case "still_queued": return { text: "已停止本轮，这条消息仍会处理" };
     case "sending": return item.appended ? { text: "发送中" } : undefined;

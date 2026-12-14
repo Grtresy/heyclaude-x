@@ -169,6 +169,11 @@ export class DraftStore {
     }
   }
 
+  flushChecked(){
+    this.flush();
+    if(this.dirty)throw new Error("未能确认草稿已保存，请检查磁盘空间");
+  }
+
   private schedule() {
     this.dirty = true;
     if (this.timer) return;

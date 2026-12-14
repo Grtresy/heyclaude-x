@@ -685,7 +685,7 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
               flushDraft();
               void api.cancelQueued(view.meta!.localId!, view.aux!.queueTicket!).then(result => {
                 if (!result) return;
-                if (result.images) composer.current?.restoreMessage(result.text, result.images);
+                if (result.images) composer.current?.restoreMessage(result.text, result.images, result.recovery);
                 else if (result.text) composer.current?.restoreDraft(result.text);
                 if (result.droppedImages) notice("请重新粘贴图片后再发送。");
               }).catch(onError);
@@ -706,7 +706,9 @@ export function Conversation({ view, mode, onMode, onError, onRestart, pane, set
         {view.live && view.aux?.side && <SideQuestionCard card={view.aux.side} localId={view.meta?.localId} onError={onError} />}
         <SessionCost items={view.items} authMode={authMode} cache={cache} />
         <CacheExpiry view={view} lastTurn={cache.lastTurn} ttl={ttl} price={cache.latestPrice} onNew={onRestart} onError={onError} />
-        <Composer ref={composer} view={view} mode={mode} onMode={view.live ? onMode : () => {}} onError={onError} files={files} onSend={send}
+        <Composer ref={composer} view={view} mode={mode}
+          onRecovered={async token=>{await flushDraft();await api.completeRestore(view.meta!.localId!,token);}}
+          onMode={view.live ? onMode : () => {}} onError={onError} files={files} onSend={send}
           onDraftChange={draft.onText} onImagesChange={draft.onImages}
           onQueue={(text, images) => api.queueNext(text, images.length ? images : undefined, view.meta?.localId)}
           onContinue={() => { follow.resume(scroller.current); api.continueTurn().catch(onError); }} />

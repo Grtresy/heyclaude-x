@@ -64,7 +64,7 @@ export function act(host: MobileHost, call: Action) {
     case "session.setMode": return session.setMode(call.params.mode);
     case "session.setModel": return session.switchModel(call.params, false);
     case "session.cancelQueued": {
-      const result = session.cancelQueued(call.params.ticket);
+      const result = session.cancelQueued(call.params.ticket,false,false,"mobile");
       return result && { text: result.text };
     }
     case "session.stopCommand":
