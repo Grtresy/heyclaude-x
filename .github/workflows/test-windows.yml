@@ -1,7 +1,7 @@
 name: Windows desktop client
 on:
   push:
-    branches: [main]
+    branches: [main, custom, 'sync/**', 'codex/sync/**']
     paths: ["desktop/**", "src/**", "test/windows-client.test.ts", "scripts/build-server.mjs", "package*.json", ".github/workflows/test-windows.yml"]
   pull_request:
     paths: ["desktop/**", "src/**", "test/windows-client.test.ts", "scripts/build-server.mjs", "package*.json", ".github/workflows/test-windows.yml"]

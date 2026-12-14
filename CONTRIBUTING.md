@@ -2,6 +2,15 @@
 
 [简体中文首页](README.md) · [English overview](README.en.md) · [开发手册](docs/handbook.md) · [Security](SECURITY.md)
 
+## 这个 Fork 的开发约定
+
+- 在 `Grtresy/heyclaude-desktop`，`main` 仅快进跟踪 `CosmoFrontProject/heyclaude-desktop` 的 `main`。`custom` 是产品主线。功能与修复从 `custom` 分支开始，PR 目标明确选择 **本 Fork 的 custom**。
+- 每天检查上游。运行 `sh scripts/fork-status.sh --fetch` 预判冲突，在临时同步分支解决，保留上游合并历史。长期分支禁止强推和改写已发布历史。
+- 定制功能优先独立成模块，尽量减少上游核心文件中的改动。为每个改动补回归用例，运行 `sh scripts/fork-regression.sh`，按[验收清单](docs/desktop-roadmap.md)记录结果。
+- 详见[初始化、同步、回退和发布流程](docs/fork-workflow.md)。向原作者贡献时，另从上游基线创建只含通用改动的分支。
+
+For this fork, branch from and target `Grtresy:custom` for product work. Keep `main` as a fast-forward mirror of upstream. Preserve merge history during upstream syncs.
+
 ## 第一次贡献
 
 1. 从[源码运行](README.md#从源码运行)启动开发版。新建一个临时项目，使用虚构的文件名、地址和会话内容复现问题。
