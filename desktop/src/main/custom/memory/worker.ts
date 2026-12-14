@@ -89,7 +89,7 @@ async function dispatch(m:Request) {
   switch(m.method) {
     case "refresh":return existing.scan(m.data.retry);
     case "list":return db.list(m.data.offset,m.data.limit,m.data.folder,m.data.readable);
-    case "search":return retrieve(db,m.data.q,m.data.limit,{folder:m.data.folder});
+    case "search":return retrieve(db,m.data.q,m.data.limit,{folder:m.data.folder,method:m.data.rerank?"rerank":"hybrid"});
     case "read":return db.read(m.data.id,m.data.version,m.data.start,m.data.limit,m.data.folder);
     case "validate":return db.validate(m.data.refs,m.data.folder);
   }

@@ -1961,6 +1961,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("projectDecisions",(id:string)=>knowledgeService().list(id));
   handle("updateDecision",(req:DecisionRequest)=>knowledgeService().update(req));
   handle("projects",()=>projectService().catalog.list(selectedId));
+  handle("setProjectRanking",(id:string,enabled:boolean)=>projectService().setRanking(id,enabled));
   handle("projectModelInfo",()=>projectService().modelInfo());
   let modelBusy=false;
   handle("installProjectModel",async()=>{

@@ -2,7 +2,7 @@
 export const formats = ["md", "txt", "docx", "pdf"] as const;
 export type Format = typeof formats[number];
 export type AccessLevel = "local" | "excerpts" | "full";
-export type ProjectScope = { id: string; name: string; root: string; semantic?:boolean; formats: Format[] };
+export type ProjectScope = { id: string; name: string; root: string; semantic?:boolean; rerank?:boolean; formats: Format[] };
 export interface Project extends ProjectScope {
   enabled: boolean;
   excluded: string[];
@@ -44,6 +44,7 @@ export interface ProjectApi {
   createProject(ticket:string,name:string,formats:Format[]):Promise<string>;
   configureProject(id:string,patch:{semantic?:boolean;enabled?:boolean;formats?:Format[];exclude?:string;include?:string}|"remove"|"rebuild"):Promise<void>;
   allowProject(id:string,owner:string,level:AccessLevel,pickFolder?:boolean):Promise<void>;
+  setProjectRanking(id:string,enabled:boolean):Promise<void>;
   refreshProject(id:string):Promise<void>;
   projectSources(id:string,offset?:number,limit?:number):Promise<SourcePage>;
   projectSearch(id:string,q:string,limit?:number):Promise<SearchResult>;

@@ -1,0 +1,30 @@
+{
+  "digest": "57c4a8ffcdd3afeb1bf1cc18fcdd5f27f55075abeb4578e5692f2f05eae0e5a1",
+  "cases": 50,
+  "invalid": 0,
+  "method": "Qwen3-4B-Instruct-2507 MLX 4bit greedy",
+  "limits": {
+    "generation": 96,
+    "seconds": 30
+  },
+  "promptSha256": "f302673856c73a030e299fc0cf4b984fd5fce6baa749da2a1674bfbb46531f2a",
+  "calls": {
+    "model": "2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f",
+    "calls": 50,
+    "loadMs": 6244,
+    "inputTokens": 11731,
+    "generatedTokens": 213,
+    "firstMs": 4226,
+    "p95Ms": 1373,
+    "totalMs": 47253,
+    "peakMlxBytes": 2754757852
+  },
+  "hits": 32,
+  "predicted": 54,
+  "expected": 36,
+  "missed": 4,
+  "extra": 22,
+  "whole": 25,
+  "precision": 0.5925925925925926,
+  "coverage": 0.8888888888888888
+}

@@ -21,7 +21,7 @@ test("separate vector stores, strict identifiers, no stale hit on edit, and a di
   await Promise.all([x.scan(),y.scan()]);
   await Promise.all([x.encoded(),y.encoded()]);
   assert.equal(x.coverage().semantic?.done,2);
-  for(const method of ["vector","fusion","hybrid"] as const) {
+  for(const method of ["vector","fusion","hybrid","rerank"] as const) {
     const r=await retrieve(x,"Where did we sleep?",5,{method});
     assert.equal(r.matches[0].source.name,"A.txt");
     assert(!r.matches.some(m=>m.source.name==="other.txt"));
@@ -87,7 +87,7 @@ test("directory filtering happens before lexical, short word and semantic candid
   await db.encoded();
   const folder="A%_";
   assert.equal(db.list(0,10,folder).total,1);
-  for(const method of ["lexical","vector","fusion","hybrid"] as const) {
+  for(const method of ["lexical","vector","fusion","hybrid","rerank"] as const) {
     for(const query of ["H-01","住","住宿方案"]) {
       const r=await retrieve(db,query,5,{method,folder});
       assert.equal(r.coverage.total,1);
@@ -111,4 +111,28 @@ test("failures of the query engine surface separately and a retry can recover",a
   fail=false;
   assert.equal((await retrieve(db,"写首七言绝句")).matches.length,0);
   assert.equal(db.coverage().semantic?.state,"ready");
+});
+
+test("reranking connects section references inside a single authorized pool and still respects identifiers",async t=>{
+  const {file,scope,catalog}=projectLab(t);
+  file("公开/说明.md","数据归档的具体做法请参阅交接手册附录六。");
+  file("公开/附录.txt","交接手册附录六规定，先对照清单再移交备份。");
+  for(let i=0;i<9;i++)file("公开/其他"+i+".txt","归档操作时可能遇到另一种情况，编号 "+i);
+  file("另一个范围/说明.md","交接手册附录六与外部非授权说明。");
+  file("公开/编号.txt","H-01 项目通过。");
+  file("公开/同前缀.txt","H-010 项目通过。");
+  const x=new ProjectIndex(scope,catalog.home,undefined,undefined,async(s,q)=>{
+    const a=vector(q||s.includes("请参阅")?0:1);
+    if(!q&&a[1])a[0]=s.includes("交接") ? .8 : .9;
+    return a;
+  });
+  t.after(()=>x.close());
+  await x.scan();await x.encoded();
+  const options={method:"rerank" as const,folder:"公开"};
+  const result=await retrieve(x,"数据归档的具体做法",5,options);
+  assert.equal(result.matches[0].source.name,"公开/说明.md");
+  assert(result.matches.some(m=>m.source.name==="公开/附录.txt"));
+  assert(!JSON.stringify(result).includes("非授权"));
+  assert.deepEqual((await retrieve(x,"H-01",5,options)).matches.map(m=>m.source.name),["公开/编号.txt"]);
+  assert.deepEqual((await retrieve(x,"H-02",5,options)).matches,[]);
 });

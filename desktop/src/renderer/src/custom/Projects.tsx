@@ -254,6 +254,11 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
         onChange={e=>configure({semantic:e.target.checked})}/> 为此项目启用本地语义检索</label>
       <p>{installed?"文件和问题在本机编码，可能增加内存和索引时间。":"从左下角「本地语义模型」导入 E5 后可启用。"}
         默认关闭。变更会重建此项目的索引并重置发送许可。语义匹配仍可能漏掉证据，请核对原文。</p>
+      <label><input type="checkbox" data-testid="enable-ranking" checked={!!p.rerank} disabled={busy||!canRead}
+        onChange={e=>{const enabled=e.target.checked;void act(async()=>{
+          await api.setProjectRanking(p.id,enabled);force(v=>v+1);
+        });}}/> 关联重排实验</label>
+      <p>让提到同一章节或关键短语的资料优先出现，便于对照决定和变更。无需额外模型。相关材料也可能只是提议，请核对来源。</p>
       {owner && <><h3>当前连接 · {owner.name}</h3>
         <p>已生效范围　{p.access==="local"?"未允许发送":p.accessFolder?"仅 "+p.accessFolder:"全部已纳入的资料"}</p>
         <label><input type="checkbox" data-testid="folder-grant" checked={subset} disabled={!canRead||busy} onChange={e=>setSubset(e.target.checked)}/>

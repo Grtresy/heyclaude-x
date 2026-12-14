@@ -158,7 +158,17 @@ export class Projects {
   /** Desktop-only local search. Outbound requests must go through a separate checked grant. */
   refresh(id:string) {return this.request(id,"refresh",{retry:true});}
   list(id:string,offset?:number,limit?:number,folder?:string,readable?:string) {return this.request(id,"list",{offset,limit,folder,readable});}
-  search(id:string,q:string,limit?:number,folder?:string) {return this.request(id,"search",{q,limit,folder});}
+  setRanking(id:string,enabled:boolean) {
+    if(this.changing.has(id))throw unavailable();
+    this.catalog.setRanking(id,enabled);
+    this.changed(id);
+  }
+  async search(id:string,q:string,limit?:number,folder?:string) {
+    const {rerank}=this.catalog.get(id);
+    const result=await this.request(id,"search",{q,limit,folder,rerank});
+    if(!!this.catalog.get(id).rerank!==!!rerank)throw unavailable();
+    return result;
+  }
   read(id:string,c:Citation,limit?:number,folder?:string) {return this.request(id,"read",{id:c.id,version:c.version,start:c.part,limit,folder});}
   validate(id:string,refs:Pick<Citation,"id"|"version">[],folder?:string) {return this.request(id,"validate",{refs,folder});}
   authorize(a:Authorization) {if(!this.catalog.valid(a)) throw unavailable();}

@@ -8,6 +8,7 @@ import { EmbeddingQueue } from "../src/main/custom/memory/embedding-queue";
 import { ProjectIndex } from "../src/main/custom/memory/project-index";
 import { retrieve,type Method } from "../src/main/custom/memory/retrieval";
 import { sha } from "../src/main/custom/memory/paths";
+import { CrossEncoder,rankerSha } from "./fixtures/cross-encoder";
 import { projectModel } from "../src/shared/project-model";
 const file=readFileSync("../scripts/batch0/cases.json");
 const dev=JSON.parse(file.toString()) as {sources:Record<string,string>;queries:string[][]};
@@ -23,7 +24,17 @@ const create=(tag:string)=>{
   const db=new ProjectIndex(scope,c.home,undefined,undefined,enc.encode);
   return {source,db,home:c.home};
 };
-const methods:Method[]=["lexical","vector","fusion","hybrid"];
+const init=performance.now();
+const bge=process.env.HC_BGE_DIR?await CrossEncoder.create(process.env.HC_BGE_DIR):undefined;
+const bgeInit=Math.round(performance.now()-init);
+const methods:(Method|"bge")[]=["lexical","vector","fusion","hybrid","rerank"];
+if(bge)methods.push("bge");
+async function run(db:ProjectIndex,q:string,limit:number,method:typeof methods[number]){
+  if(method!=="bge")return retrieve(db,q,limit,{method});
+  const r=await retrieve(db,q,Math.max(limit,12),{method:"rerank"});
+  r.matches=(await bge!.rank(q,r.matches)).slice(0,limit);
+  return r;
+}
 const ms=(t:number)=>Math.round(performance.now()-t);
 const timing=(times:number[])=>{
   times.sort((a,b)=>a-b);
@@ -42,7 +53,7 @@ async function development() {
     for(const [group,question,...targets] of dev.queries){
       const result:Record<string,number[]>={};
       for(const method of methods) {
-        const {matches}=await retrieve(db,question,20,{method});
+        const {matches}=await run(db,question,20,method);
         const ids=matches.map(m=>path.parse(m.source.name).name);
         const grades=scores[method]??={};
         const ranks=result[method]=targets.map(k=>ids.indexOf(k)+1);
@@ -50,7 +61,7 @@ async function development() {
       }
       queries.push({question,targets,ranks:result});
     }
-    return {caseSha256:sha(file),model:projectModel.revision,readyMs,scores,queries};
+    return {caseSha256:sha(file),model:projectModel.revision,...(bge?{bgeSha:rankerSha,bgeInit}:{}),readyMs,scores,queries};
   } finally {db.close();}
 }
 async function load(count:number) {
@@ -75,7 +86,7 @@ async function load(count:number) {
       let fallback=0;
       for(let i=0;i<110;i++) {
         const t=performance.now();
-        const r=await retrieve(db,dev.queries[i%dev.queries.length][1],5,{method});
+        const r=await run(db,dev.queries[i%dev.queries.length][1],5,method);
         if(i>=10) {
           times.push(ms(t));
           if(/超时|不可用/.test(r.method))fallback++;
@@ -92,6 +103,7 @@ try {
   if(process.argv.includes("--load"))for(const n of [1000,10000])performanceData.push(await load(n));
   console.log(JSON.stringify({...small,performanceData},null,2));
 } finally {
+  await bge?.close();
   enc.stop();
   rmSync(root,{recursive:true,force:true});
 }

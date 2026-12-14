@@ -5,7 +5,7 @@ export interface Operations {
   start: [{safety:Safety;scope:Scope},void];
   refresh: [{retry:boolean},void];
   list: [{folder?:string;readable?:string;offset?:number;limit?:number},SourcePage];
-  search: [{folder?:string;q:string;limit?:number},SearchResult];
+  search: [{folder?:string;rerank?:boolean;q:string;limit?:number},SearchResult];
   read: [{folder?:string;id:string;version:string;start?:number;limit?:number},Reading];
   validate: [{folder?:string;refs:Pick<Citation,"id"|"version">[]},void];
   stop: [{home:string;action:"close"|"purge"|"rebuild"},void];

@@ -30,6 +30,7 @@ function validate(data:Registry) {
   const keys = new Set<string>();
   for (const p of data.projects) {
     if (!p || !uuid(p.id) || !uuid(p.epoch) || keys.has(p.id) || typeof p.enabled !== "boolean" || (p.semantic!==undefined && typeof p.semantic!=="boolean") ||
+        (p.rerank!==undefined && typeof p.rerank!=="boolean") ||
         typeof p.root !== "string" || !path.isAbsolute(p.root) || typeof p.identity !== "string" ||
         !Array.isArray(p.excluded) || !p.excluded.every(legalRelative)) throw new Error(corrupt);
     kinds(p.formats);
@@ -102,11 +103,11 @@ export class ProjectCatalog {
   }
   list(owner?:string):Project[] {
     if (this.blocked) throw new Error(corrupt);
-    return this.all.map(({id,root,name,formats,enabled,excluded,semantic})=>{
+    return this.all.map(({id,root,name,formats,enabled,excluded,semantic,rerank})=>{
       let unavailable=false;
       try { verifyRoot(this.get(id,true)); } catch { unavailable=true; }
       const grant = !unavailable && owner ? this.access(id,owner) : undefined;
-      return {id,name,root,formats,enabled,excluded,access:grant?.level??"local",accessFolder:grant?.folder?.rel,unavailable,semantic};
+      return {id,name,root,formats,enabled,excluded,access:grant?.level??"local",accessFolder:grant?.folder?.rel,unavailable,semantic,rerank};
     });
   }
   inspect(root:string) { return projectRoot(root,this.safety,this.data.projects); }
@@ -116,6 +117,11 @@ export class ProjectCatalog {
     const scope:Scope={ ...location, name:nameOf(name),id:randomUUID(),epoch:randomUUID(),formats:kinds(input),enabled:true,excluded:[] };
     this.publish([...this.data.projects,scope],false);
     return structuredClone(scope);
+  }
+  setRanking(id:string,enabled:boolean){
+    if(typeof enabled!=="boolean")throw new Error("重排选项无效");
+    const current=this.get(id);
+    if(!!current.rerank!==enabled)this.publish(this.data.projects.map(p=>p.id===id?{...p,rerank:enabled}:p),false);
   }
   /** Apply revocations before any asynchronous cleanup. A regrant always gets a fresh epoch. */
   configure(id:string,patch:{semantic?:boolean;enabled?:boolean;formats?:Format[];exclude?:string;include?:string}) {

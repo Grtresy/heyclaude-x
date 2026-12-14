@@ -92,3 +92,17 @@ test("damaged registry does not overwrite the original",t=>{
   assert.throws(()=>open());
   assert.equal(readFileSync(p,"utf8"),"broken");
 });
+
+test("ranking changes leave the existing authorization and index epoch intact",t=>{
+  const {catalog,scope,open}=projectLab(t);
+  const a=catalog.allow(scope.id,"A","full")!;
+  assert(!catalog.list("A")[0].rerank);
+  catalog.setRanking(scope.id,true);
+  assert(catalog.valid(a));
+  assert.equal(catalog.get(scope.id).epoch,scope.epoch);
+  assert(open().get(scope.id).rerank);
+  assert.throws(()=>catalog.setRanking(scope.id,"true" as unknown as boolean));
+  catalog.setRanking(scope.id,false);
+  assert(!open().get(scope.id).rerank);
+  assert(catalog.valid(a));
+});

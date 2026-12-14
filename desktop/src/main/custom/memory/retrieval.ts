@@ -1,8 +1,9 @@
 import type { Match, SearchResult } from "../../../shared/projects";
+import { rerank } from "./ranking";
 import { exactKeys, normalize } from "./lexical";
 import { bounded, type ProjectIndex } from "./project-index";
 
-export type Method="lexical"|"vector"|"fusion"|"hybrid";
+export type Method="lexical"|"vector"|"fusion"|"hybrid"|"rerank";
 export type SearchOptions={folder?:string;method?:Method;signal?:AbortSignal;timeout?:number};
 // Ordinary activity vocabulary, never a person, a place, or an assignment from a project.
 const topics=[
@@ -79,13 +80,14 @@ export async function retrieve(db:ProjectIndex,q:string,limit=10,{folder,method=
   signal?.throwIfAborted();
   if(method==="vector")return {matches:diverse(vector,amount),...(late||vector.length>=n||vector.length>amount?{truncated:true}:{}),coverage:db.coverage(folder),method:vector.length?"语义":"语义不可用"};
   const base=db.lookup(query,n,folder);
-  const groups=method==="hybrid"?concepts(query):[];
+  const groups=method==="hybrid"||method==="rerank"?concepts(query):[];
   const lists=[base.matches];
   const related=groups.length?db.lookup(groups.flat().join(" ").slice(0,512),n,folder):undefined;
   if(related)lists.push(related.matches);
   if(vector.length)lists.push(vector);
-  const matches=diverse(fuse(lists),amount+1);
+  const ranked=method==="rerank"?rerank(query,base.matches,vector,related?.matches??[],groups):fuse(lists);
+  const matches=diverse(ranked,amount+1);
   const truncated=!!(base.truncated||related?.truncated||late||vector.length>=n||matches.length>amount);
   const label=vector.length ? "词法 + 本地语义" : late ? "语义超时或不可用 · 词法" : "词法";
-  return {matches:matches.slice(0,amount),...(truncated?{truncated}:{}),coverage:db.coverage(folder),method:label+(groups.length?" + 关联词":"")};
+  return {matches:matches.slice(0,amount),...(truncated?{truncated}:{}),coverage:db.coverage(folder),method:label+(groups.length?" + 关联词":"")+(method==="rerank"?" + 重排":"")};
 }
