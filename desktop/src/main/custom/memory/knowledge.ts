@@ -256,8 +256,10 @@ export class Knowledge {
     return {revision:this.revision,records:conflicts(rows).reverse()};
   }
 
-  /** Retain at most one closely related topic and its counter-evidence. No persistent text cache. */
-  async select(a:Authorization,question:string):Promise<{records:Supplement[];changed:boolean}> {
+  /** A superseded name can locate a current answer, but never grants access to its successor. */
+  async select(a:Authorization,question:string):Promise<{
+    records:Supplement[];changed:boolean;partial?:boolean;dependencies?:Citation[];
+  }> {
     this.db.authorize(a);
     const revision=this.readRevision(a.projectId),{data,options}=this.ledger.current;
     if(!options.enabled)return {records:[],changed:false};
@@ -265,41 +267,20 @@ export class Knowledge {
     const history=/之前|为何|为什么|原来|当时|历史|曾经|变更|旧版|原先|previous|earlier|why/i.test(question);
     const visible=data.filter(row=>row.project===project && row.entry.enabled).map(r=>r.entry)
       .filter(r=>!folder || r.support?.name.startsWith(folder+"/"))
-      .filter(r=>history || r.status!=="superseded")
       .filter(r=>exactPassage(question,r.statement,r.topic??null,""));
     const ordered=visible.map(r=>({r,value:relevance(question,(r.topic??"")+" "+r.statement)}))
       .filter(h=>h.value>0).sort((a,b)=>b.value-a.value || b.r.recordedAt-a.r.recordedAt);
-    const first=ordered[0]?.r;
-    const candidates=new Set<Decision>();
-    if(first) {
-      candidates.add(first);
-      if(history)for(const r of visible)if(r.id===first.supersedes || r.supersedes===first.id)candidates.add(r);
-      if(first.topic)for(const r of visible.filter(r=>r.topic&&topicOf(first)===topicOf(r))
-        .sort((a,b)=>Number(b.status==="confirmed")-Number(a.status==="confirmed")))candidates.add(r);
-      for(const {r} of ordered.slice(1,6))candidates.add(r);
-    }
-    const found:Decision[]=[];
-    let stale=false;
-    for(const r of [...candidates].slice(0,12)) {
-      if(r.support) {
-        try {await this.check(project,r.support,folder);}
-        catch {stale=true;continue;}
-      }
+    const verify=()=>{
       if(this.readRevision(project)!==revision)throw changed();
       this.db.authorize(a);
-      found.push(r);
-    }
-    const primary=first?.topic?topicOf(first):undefined;
-    const priority=(e:DecisionView)=>
-      (e.id===first?.id?(history?30:0.5):history&&first&&(e.id===first.supersedes||e.supersedes===first.id)?20:0)+
-      (e.topic && topicOf(e)===primary?5:0)+(e.conflict?4:0)+(e.status==="confirmed"?2:e.status==="proposal"?1:0);
-    const rows=conflicts(found).sort((a,b)=>priority(b)-priority(a));
-    const exact=rows.findIndex(d=>d.id===first?.id);
-    if(exact>2)rows.splice(2,0,...rows.splice(exact,1));
-    if(this.readRevision(project)!==revision)throw changed();
-    this.db.authorize(a);
+    };
+    const {rows,stale,partial,dependencies}=await relatedDecisions(visible,ordered.map(x=>x.r),history,async support=>{
+      verify();
+      await this.check(project,support,folder);
+    });
+    verify();
     return {
-      changed:stale || candidates.size>12,
+      changed:stale,partial,dependencies,
       records:rows.slice(0,3).map(d=>{
         const excerpt=(d.topic?"【"+d.topic+"】":"")+d.statement;
         return {
@@ -312,4 +293,68 @@ export class Knowledge {
       }),
     };
   }
+}
+
+/** The ledger enforces acyclic, one-to-one explicit replacements. Never walk the unfiltered ledger. */
+async function relatedDecisions(visible:Decision[],hits:Decision[],history:boolean,check:(support:Support)=>Promise<void>) {
+  const byId=new Map(visible.map(d=>[d.id,d]));
+  const next=new Map(visible.filter(d=>d.supersedes).map(d=>[d.supersedes,d]));
+  const checked=new Map<Decision,boolean>(),found=new Set<Decision>();
+  const dependencies:Citation[]=[];
+  let stale=false,partial=hits.length>6;
+  const valid=async(r?:Decision):Promise<boolean>=>{
+    if(!r){stale=true;return false;}
+    if(checked.has(r))return checked.get(r)!;
+    if(checked.size>=12){partial=true;return false;}
+    if(r.support) {
+      try {await check(r.support);}
+      catch {checked.set(r,false);stale=true;return false;}
+      dependencies.push(r.support.citation);
+    }
+    checked.set(r,true);
+    return true;
+  };
+  let primary:Decision|undefined,anchor:Decision|undefined;
+  for(const hit of hits.slice(0,6)) {
+    if(!await valid(hit))continue;
+    let end=hit;
+    while(end.status==="superseded") {
+      if(history)found.add(end);
+      const successor=next.get(end.id);
+      if(!await valid(successor))break;
+      end=successor!;
+    }
+    if(end.status!=="superseded")found.add(end);
+    if(!anchor) {
+      anchor=hit;
+      if(end.status!=="superseded")primary=end;
+      // Give a conflicting live decision a place ahead of distant historical records.
+      const topic=primary?.topic?topicOf(primary):hit.topic?topicOf(hit):undefined;
+      if(topic) {
+        const peers=visible.filter(r=>r.topic&&r.status!=="superseded"&&topicOf(r)===topic)
+          .sort((a,b)=>Number(b.status==="confirmed")-Number(a.status==="confirmed"));
+        for(const r of peers) {
+          if(checked.size>=12&&!checked.has(r)){partial=true;break;}
+          if(await valid(r))found.add(r);
+        }
+      }
+    }
+    if(history) {
+      let before=hit;
+      while(before.supersedes) {
+        const parent=byId.get(before.supersedes);
+        if(!await valid(parent))break;
+        before=parent!;
+        found.add(before);
+      }
+    }
+  }
+  const priority=(d:DecisionView)=>d.id===primary?.id&&d.status==="confirmed"?8:d.conflict?7:
+    primary?.topic&&d.topic&&topicOf(d)===topicOf(primary)&&d.status==="confirmed"?6:
+    d.id===anchor?.id?5:history&&anchor&&(d.id===anchor.supersedes||d.supersedes===anchor.id)?4:
+    d.status==="confirmed"?2:d.status==="proposal"?1:0;
+  const rows=conflicts([...found]).sort((a,b)=>priority(b)-priority(a));
+  const direct=rows.findIndex(d=>d.id===anchor?.id);
+  if(direct>2)rows.splice(2,0,...rows.splice(direct,1));
+  return {rows,stale,partial:partial||stale||rows.length>3,dependencies};
 }

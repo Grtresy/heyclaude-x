@@ -240,3 +240,23 @@ test("delivery reports incomplete while a read cursor remains, then clears when 
   }while(cursor&&count<7);
   assert(!cursor&&count>1);
 });
+
+test("when a visible old decision has no readable successor a file hit cannot imply complete resolution",async t=>{
+  const {book,scope,file,next,index}=lab(t);
+  file("当天.md",statement);
+  await index.scan();
+  const update=(action:Parameters<Knowledge["update"]>[0]["action"])=>book.update({request:randomUUID(),project:scope.id,action,revision:book.revision});
+  await update({op:"add",data:{status:"confirmed",statement}});
+  const supersedes=(await book.list(scope.id)).records[0].id;
+  await update({op:"add",data:{status:"confirmed",supersedes,statement:"换到翠湖宾馆"}});
+  await update({op:"toggle",id:(await book.list(scope.id)).records[0].id,enabled:false});
+  const job=next()!;
+  const context=(await job.prepare())!.contextV1;
+  assert.equal(context.coverage,"partial");
+  assert(context.changed&&context.items.every(i=>i.kind==="file"));
+  assert(!JSON.stringify(context).includes("翠湖"));
+  job.received();
+  const result=await job.call(job.grant!,"a","project_search",{query:"乙城过夜"},new AbortController().signal);
+  assert.equal(JSON.parse(result.text).coverage,"partial");
+  job.end();
+});

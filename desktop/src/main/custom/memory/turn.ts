@@ -26,6 +26,7 @@ export type Supplement={item:Omit<EvidenceItem,"ref">;local:Omit<LocalEvidence,"
 export type Extras={
   preferences?:ProjectContext["preferences"];
   records?:Supplement[];
+  dependencies?:Citation[]; // Local only. Includes links used for resolution even if their text was not sent.
   changed?:boolean;
   partial?:boolean;
   verify?:()=>boolean;
@@ -121,6 +122,7 @@ export class ProjectTurn {
   private async verify(items:LocalEvidence[]) {
     this.check();
     const refs=items.flatMap(i=>i.citation?[i.citation]:[]);
+    refs.push(...this.extras?.dependencies??[]);
     if(refs.length){
       // A failed final source check cannot be downgraded to a plain user turn.
       this.checking=true;
@@ -270,6 +272,7 @@ export class ProjectTurn {
       }
       next??=reading.next;
     }
+    if(this.extras?.partial)body.coverage="partial";
     if(slot?.stamp!==undefined && slot.stamp!==stamp || next!==undefined && next<=start)throw stop();
     if(next!==undefined)body.next=randomUUID();
     const text=JSON.stringify(body),size=Buffer.byteLength(text);

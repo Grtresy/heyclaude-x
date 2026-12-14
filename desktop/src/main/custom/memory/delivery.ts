@@ -140,7 +140,8 @@ export class EvidenceJob {
       this.replace=true;
     }
     this.extras.records=[...decisions?.records??[],...history?.records??[]];
-    this.extras.partial=history?.partial;
+    this.extras.partial=!!(history?.partial||decisions?.partial);
+    this.extras.dependencies=decisions?.dependencies;
     if(this.turn) {
       const context=await this.turn.prepare(text,this.extras);
       this.verify();

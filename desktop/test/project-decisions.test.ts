@@ -160,3 +160,85 @@ test("a why question follows an explicit replacement across topics in both direc
   }
   assert(!(await book.select(full,"在蓝城住一晚")).records.some(r=>r.item.status==="superseded"));
 });
+
+test("an old name locates the current decision across a chain, never bridging an absent link or a similar key",async t=>{
+  const {record,list,book,full,make,index}=lab(t);
+  await index.scan();
+  let supersedes:string|undefined;
+  for(const statement of ["榆树里","白杨酒店","西山宾馆"]){
+    await record({statement,status:"confirmed",supersedes});
+    supersedes=(await list())[0].id;
+  }
+  const [latest,mid]=await list();
+  const q="榆树里还算数吗？";
+  const now=await book.select(full,q);
+  assert.deepEqual(now.records.map(r=>r.item.excerpt),["西山宾馆"]);
+  assert(!now.partial);
+  for(const old of ["榆树里经过变更后现在去哪？","之前为什么选西山宾馆？","白杨酒店原来怎么定的？"]){
+    const result=await book.select(full,old);
+    assert.deepEqual(result.records.map(r=>r.item.status).sort(),["confirmed","superseded","superseded"]);
+    assert.equal(result.records[0].item.excerpt,"西山宾馆");
+  }
+  for(const action of [{op:"toggle",id:mid.id,enabled:false},{op:"forget",id:mid.id}] as const) {
+    await book.update(make(action));
+    const gap=await book.select(full,q);
+    assert(gap.partial&&gap.changed);
+    assert(!gap.records.length);
+    assert.equal((await book.select(full,"西山宾馆")).records[0].local.record,latest.id);
+  }
+  await record({statement:"H-01 入场",status:"confirmed"});
+  await record({statement:"H-010 离场",status:"confirmed",supersedes:(await list())[0].id});
+  const old=await book.select(full,"H-01 如何安排？");
+  assert(old.partial&&!old.records.length);
+});
+
+test("a replacement through an out-of-scope or modified source is never a route to a fact",async t=>{
+  const {record,list,book,full,catalog,root,index,file,id,begin}=lab(t);
+  const names=["榆树里","白杨酒店","西山宾馆"];
+  const paths=names.map((name,i)=>(i===1?"其他/":"议程/")+name+".md");
+  paths.forEach((p,i)=>file(p,names[i]));
+  await index.scan();
+  for(const statement of names) {
+    const {id,version}=index.lookup(statement).matches[0].source;
+    await record({statement,status:"confirmed",supersedes:(await list())[0]?.id,citation:{id,version:version!,part:0}});
+  }
+  const q="榆树里还算数吗？";
+  const a=catalog.allow(id,"B","full",grantFolder(catalog.get(id),path.join(root,"议程")))!;
+  const result=await book.select(a,q);
+  assert(result.partial&&!result.records.length);
+  const limited=begin({owner:"B",authorized:a});
+  const context=await limited.prepare(q,result);
+  assert.equal(context.coverage,"partial");
+  assert(!/西山|白杨/.test(JSON.stringify(context)));
+  const tool=await limited.call(limited.grant,"1","project_search",{query:"榆树里"});
+  assert.equal(JSON.parse(tool.text).coverage,"partial");
+  const turn=begin();
+  const all=await turn.prepare(q,await book.select(full,q));
+  assert(all.items.some(i=>i.excerpt==="西山宾馆"&&i.status==="confirmed"));
+  assert(!JSON.stringify(all).includes("白杨酒店"));
+  file(paths[1],"中间的纪要已经改变");
+  await assert.rejects(turn.revalidate());
+  const changed=await book.select(full,q);
+  assert(changed.changed&&changed.partial&&!changed.records.length);
+});
+
+test("verification and delivery limits on decisions are explicit, and conflicts with the current entry take priority",async t=>{
+  const {record,list,book,full}=lab(t);
+  let supersedes:string|undefined;
+  for(const statement of ["花溪","兰溪","水口","南岭"]){
+    await record({statement,status:"confirmed",supersedes,topic:statement==="南岭"?"会议":undefined});
+    supersedes=(await list())[0].id;
+  }
+  const first=await book.select(full,"花溪当时是怎么定的");
+  assert(first.partial&&first.records.length===3);
+  await record({statement:"柏林",status:"confirmed",topic:"会议"});
+  const result=await book.select(full,"花溪当时是怎么定的");
+  assert.equal(result.records.filter(r=>r.item.conflict).length,2);
+  assert(result.records.some(r=>r.item.excerpt==="花溪"));
+  for(let i=0;i<10;i++) {
+    await record({statement:"站点"+i,status:"confirmed",supersedes});
+    supersedes=(await list())[0].id;
+  }
+  const many=await book.select(full,"花溪");
+  assert(many.partial&&!many.records.length);
+});
