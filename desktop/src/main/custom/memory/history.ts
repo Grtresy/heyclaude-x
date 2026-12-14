@@ -4,7 +4,7 @@ import type {ChatItem,SavedSession,SessionMeta,UserItem} from "../../../shared/t
 import type {HistoryLink,HistoryEntry} from "../../../shared/knowledge";
 import {uuid} from "../chat-workspaces";
 import {Ledger} from "./ledger";
-import {exactKeys} from "./lexical";
+import {bigrams,exactKeys,normalize} from "./lexical";
 import {plain,relevance} from "./knowledge";
 import {sha,stamp} from "./paths";
 import type {Supplement} from "./turn";
@@ -249,10 +249,25 @@ export class PrivateHistory {
   }
   async select(s:HistoryScope,question:string,signal?:AbortSignal) {
     const {out,partial,revision}=await this.selected(s,signal);
-    const best=out.map(x=>({...x,score:relevance(question,x.row.text)}))
+    const ranked=out.map(x=>({...x,score:relevance(question,x.row.text)}))
       .filter(x=>x.score>0)
-      .sort((a,b)=>Number(a.row.role!=="user")-Number(b.row.role!=="user") || b.score-a.score || b.row.at-a.row.at)
-      .slice(0,2);
+      .sort((a,b)=>Number(a.row.role!=="user")-Number(b.row.role!=="user") || b.score-a.score || b.row.at-a.row.at);
+    const best=ranked.slice(0,1),first=best[0];
+    if(first&&ranked.length>1) {
+      const others=ranked.slice(1).filter(r=>r.row.role!==first.row.role||r.row.text!==first.row.text);
+      // Surface both accounts. The model must not infer adoption from recency.
+      const keys=exactKeys(question);
+      const terms=keys.length?keys:[...bigrams(question),...normalize(question).match(/[a-z0-9_-]{3,}/g)??[]];
+      const subject=normalize(first.row.text);
+      const shared=terms.filter(term=>subject.includes(term));
+      const newer=first.row.role==="user"&&others.filter(r=>{
+        if(r.row.role!=="user"||r.link.key!==first.link.key||r.row.at<=first.row.at)return false;
+        const text=normalize(r.row.text);
+        return /更正|修正|纠正|改为|改住|取消|撤回|不再|作废|改成|改订|\b(?:correction|instead|cancelled|canceled|replaced|updated)\b/.test(text)&&
+          shared.some(term=>keys.length?exactKeys(text).includes(term):text.includes(term));
+      }).sort((a,b)=>b.row.at-a.row.at)[0];
+      if(newer||others[0])best.push(newer||others[0]);
+    }
     const records:Supplement[]=[];
     for(const {row,link} of best) {
       const portion=excerpt(row.text,question);
@@ -261,6 +276,6 @@ export class PrivateHistory {
         local:{kind:row.role,history:link,observedAt:row.at,digest:row.digest,limited:portion.limited},
       });
     }
-    return {records,partial:partial||records.length<best.length,verify:()=>this.readRevision(s.project)===revision&&best.every(i=>i.current())};
+    return {records,changed:partial,partial:partial||records.length<ranked.length,verify:()=>this.readRevision(s.project)===revision&&best.every(i=>i.current())};
   }
 }

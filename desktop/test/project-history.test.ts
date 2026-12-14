@@ -131,3 +131,15 @@ test("a window boundary cannot make H-010 win over the complete H-01 key",async 
   assert(!picked.records[0]?.item.excerpt.includes("已表决通过"));
   assert((await bank.select(s,"H-010")).records[0]?.item.excerpt.includes("H-010 已表决通过"));
 });
+
+test("a nearby correction cannot cross an exact identifier or silently duplicate an old answer",async t=>{
+  const {s,bank,data,include,save}=lab(t);
+  const same="XM-041 住宿甲饭店";
+  data.items=[same,same,"XM-041 住宿另有交通安排","更正，XM-0410 住宿改为乙民宿"].flatMap((v,i)=>makeTurn(v,i+1));
+  save();
+  await include();
+  const result=await bank.select(s,"XM-041 住宿");
+  assert.equal(result.partial,true);
+  assert.equal(result.changed,false);
+  assert.deepEqual(result.records.map(r=>r.item.excerpt).sort(),[same,"XM-041 住宿另有交通安排"].sort());
+});

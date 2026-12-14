@@ -260,3 +260,32 @@ test("when a visible old decision has no readable successor a file hit cannot im
   assert.equal(JSON.parse(result.text).coverage,"partial");
   job.end();
 });
+
+test("approved corrections survive a full history budget and every delivery surface marks the gap",async t=>{
+  const {index,book,bank,meta,scope,memory}=lab(t);
+  await index.scan();
+  book.saveSettings(book.revision,{enabled:true,history:true,preferences:{},background:false,extract:false});
+  const id=randomUUID(),key=randomUUID(),project=scope.id;
+  const prior="第三站晚上住宿安排仍是甲饭店。",corrected="更正，第三站取消原订，改住乙民宿。";
+  const rows=[prior,prior,"第三站晚上住宿暂选甲饭店。",corrected];
+  mkdirSync(bank.dir,{recursive:true});
+  writeFileSync(path.join(bank.dir,id+".json"),JSON.stringify({meta:{...meta,id,conversationKey:key},
+    items:rows.flatMap((text,i)=>[
+      {id:randomUUID(),kind:"user",text,at:2*i+1,memorySource:true,delivery:"delivered"},
+      {id:randomUUID(),kind:"turn",subtype:"success",at:2*i+2}])}));
+  await bank.include({owner:"A",identity:meta.memoryIdentity!,project},id,key,async()=>true);
+  const text="第三站晚上住宿";
+  const job=memory.begin({id:randomUUID(),meta,read:true,text,valid:()=>true})!;
+  const ctx=(await job.prepare())!.contextV1;
+  assert.deepEqual(ctx.items.map(i=>i.excerpt),["第三站晚上住宿暂选甲饭店。",corrected]);
+  assert.equal(ctx.coverage,"partial");
+  assert(!ctx.changed);
+  job.received();
+  const args={query:text};
+  const reply=await job.call(job.grant!,"find","project_search",args,new AbortController().signal);
+  assert(!reply.isError);
+  assert.equal(JSON.parse(reply.text).coverage,"partial");
+  job.reported(reply,args);
+  assert.equal(job.receipt("received").coverage,"partial");
+  job.end();
+});

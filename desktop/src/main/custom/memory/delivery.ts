@@ -134,7 +134,7 @@ export class EvidenceJob {
     this.verify();
     this.verifyHistory=history?.verify;
     this.verify();
-    if(history?.partial||decisions?.changed) {
+    if(history?.changed||decisions?.changed) {
       this.extras.changed=true;
       this.extras.prior=undefined;
       this.replace=true;
