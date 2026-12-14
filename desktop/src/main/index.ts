@@ -15,7 +15,8 @@ import { ChatWorkspaces, managedRoots, uuid, assertExternalSource, type ChatLaun
 import { importModel } from "./custom/memory/model-files";
 import { mobileItem,mobileMeta,mobileAux } from "./custom/memory/mobile";
 import { PrivateHistory, type HistoryScope } from "./custom/memory/history";
-import type { HistoryLink } from "../shared/knowledge";
+import { ReviewDesk } from "./custom/memory/review";
+import type { ReviewAction,HistoryLink } from "../shared/knowledge";
 import { ConversationEvidence } from "./custom/memory/delivery";
 import { Knowledge } from "./custom/memory/knowledge";
 import type { DecisionRequest, MemoryOptions } from "../shared/knowledge";
@@ -317,6 +318,26 @@ const sessionConnections = new WeakMap<LiveSession, { id: string; kind: Connecti
 let openingInteractive = false;
 
 const emit = (e: MainEvent) => win?.webContents.send("heyclaude:event", e);
+let reviewTimer:NodeJS.Timeout|undefined;
+let screenLocked=false;
+const reviews=new ReviewDesk({
+  context:project=>{
+    const owner=selectedId;
+    checkOrigin(owner);
+    if(!owner||quitting||!win)throw new Error("请回到当前连接整理");
+    const catalog=projectService().catalog;
+    return {bank:historyBank(owner),book:knowledgeService(),scope:{...historyScope(owner,project),project},
+      epoch:catalog.get(project).epoch,grant:catalog.access(project,owner)?.id,
+      busy:key=>[...live].some(s=>s.meta.conversationKey===key&&(s.hasPendingWork||s.turnRunning))};
+  },
+  idle:()=>{
+    try {
+      return !!win&&!screenLocked&&!quitting&&!powerMonitor.isOnBatteryPower()&&
+        powerMonitor.getSystemIdleState(60)==="idle"&&![...live].some(s=>s.turnRunning||s.hasPendingWork);
+    }catch{return false;}
+  },
+  changed:projectId=>{if(!quitting)emit({type:"project_changed",projectId});},
+});
 const pushView = () => emit({ type: "view", view });
 
 function sessionsFor(owner: string, connections?: Connection[]): SessionMeta[] {
@@ -425,6 +446,7 @@ function createWindow() {
     handleChatLink(url);
     return { action: "deny" };
   });
+  win.webContents.on("before-input-event",()=>reviews.interruptIdle());
   win.webContents.on("will-navigate", (e, url) => {
     if (url !== win?.webContents.getURL()) { e.preventDefault(); handleChatLink(url); }
   });
@@ -438,7 +460,7 @@ function createWindow() {
   // Issue #20: drafts reach the disk before the window goes away or is hidden.
   win.on("hide", () => flushDrafts());
   win.on("close", () => flushDrafts());
-  win.on("closed", () => { if (plugins && (testing || process.platform !== "darwin")) app.quit(); win = null; takeStateWarnings(); flushDrafts(); });
+  win.on("closed", () => { if (plugins && (testing || process.platform !== "darwin")) app.quit(); win = null; reviews.clear(); takeStateWarnings(); flushDrafts(); });
   // Issue #72 D: a renderer that crashed (or was killed) comes back on the start page, so a conversation that brings
   // it down is not reopened by automatic resume at every launch. Reloaded at most once per 30 seconds.
   win.webContents.on("render-process-gone", (_event, details) => {
@@ -1598,6 +1620,7 @@ function applySettings(patch: SettingsPatch) {
     const next = settings.connections?.find(c => c.id === old.id);
     if (!next || connectionIdentity(old) !== connectionIdentity(next) || old.authMode !== next.authMode || old.apiBaseUrl !== next.apiBaseUrl || serverPlace(old) !== serverPlace(next)) {
       schedulers.get(old.id)?.destinationChanged();
+      if(old.id===selectedId)reviews.clear();
       projects?.catalog.revoke(undefined,old.id);
       for(const session of inSpace(old.id))session.invalidateMemory();
       try { historyBank(old.id).forget({all:true}); }
@@ -1622,6 +1645,7 @@ function applySettings(patch: SettingsPatch) {
     || [edited?.apiKey, edited?.token, patch.apiKey, patch.token].some(v => typeof v === "string"));
   if (cancelForSettings) cancelAutoResume();
   const changed = selectedId !== (settings.selectedConnectionId ?? "");
+  if(changed)reviews.clear();
   const leaving=changed?inSpace():[];
   selectedId = settings.selectedConnectionId ?? "";
   if(leaving.length||patch.maxRunning!==undefined)runQueue.batch(()=>{
@@ -1845,20 +1869,29 @@ if (primaryInstance) app.whenReady().then(async () => {
     checkOrigin(owner);
     const bank=historyBank(owner),scope=historyScope(owner,project);
     const {enabled,history,revision}=knowledgeService().settings(project);
-    if(include===false)bank.forget({session:id});
+    if(include===false){
+      bank.forget({session:id});
+      if(project)reviews.clear(project);
+    }
     else {
       if(include!==true || !enabled || !history)throw new Error("请先在设置中允许引用历史");
-      await bank.include(scope,id,key,async(users,answers,title)=>{
+      const included=await bank.include(scope,id,key,async(users,answers,title)=>{
         const reply=await dialog.showMessageBox(win!,{
           type:"question",message:"允许引用「"+title+"」中已完成的消息？",
           detail:["本次纳入 "+users+" 条提问、"+answers+" 条最终回复，最多最近 200 条。新消息需要重新纳入。",
             "相关原文将可发送给 "+connectionById(owner).name+" 和模型提供方。",
-            project?"仅用于当前项目获准的对话。":"仅用于同一连接的普通 Chat。"].join("\n"),
+            project?"仅用于当前项目获准的对话。":"仅用于同一连接的普通 Chat。",
+            project&&knowledgeService().settings().extract?"可在本机提炼用户原话供审核，不会自动确认。":""].filter(Boolean).join("\n"),
           buttons:["取消","纳入历史"],cancelId:0,defaultId:0,
         });
         checkOrigin(owner);
         return reply.response===1 && scope.identity===historyScope(owner,project).identity && knowledgeService().valid(revision);
       });
+      if(!included)return;
+      if(project){
+        try{reviews.schedule(project);}
+        catch{reviews.clear(project);}
+      }
     }
     for(const s of inSpace(owner))if(s.meta.projectId===project)s.invalidateMemory();
     emit({type:"project_changed",projectId:project??""});
@@ -1877,6 +1910,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     checkOrigin(owner);
     const session=actionSession(id);
     if(!session || session!==current || session.meta.connectionId!==owner)throw new Error("会话已切换");
+    if(session.meta.projectId)reviews.clear(session.meta.projectId);
     const written=session.disableMemory();
     try {historyBank(owner).disable(session.meta.conversationKey!);}
     catch {
@@ -1884,8 +1918,41 @@ if (primaryInstance) app.whenReady().then(async () => {
       throw new Error("会话已关闭记忆。历史登记保存失败，请检查磁盘。");
     } finally {pushSessions();}
   });
-  handle("saveMemorySettings",(revision:number,options:MemoryOptions,project?:string,use?:boolean)=>
-    knowledgeService().saveSettings(revision,options,project,use));
+  handle("saveMemorySettings",(revision:number,options:MemoryOptions,project?:string,use?:boolean)=>{
+    const prev=knowledgeService().settings();
+    knowledgeService().saveSettings(revision,options,project,use);
+    if(!options.enabled||!options.history||!options.extract||prev.background&&!options.background)reviews.clear();
+  });
+  const checkReview=(owner:string,project:string)=>{
+    if(!owner||!project)throw new Error("请先选择项目和连接");
+    checkOrigin(owner);
+    projectService().catalog.get(project);
+  };
+  handle("projectReview",async(owner:string,project:string,command?:"run"|"stop"|"clear")=>{
+    checkReview(owner,project);
+    if(command==="run")await reviews.run(project);
+    else if(command==="stop")reviews.stop(project);
+    else if(command==="clear")reviews.clear(project);
+    else if(command!==undefined)throw new Error("不支持的整理操作");
+    checkReview(owner,project);
+    return reviews.view(project);
+  });
+  handle("reviewCandidate",async(owner:string,project:string,action:ReviewAction)=>{
+    checkReview(owner,project);
+    await reviews.review(project,action,async(statement,topic)=>{
+      const name=projectService().catalog.get(project).name;
+      const answer=await dialog.showMessageBox(win!,{
+        type:"question",message:"保存为「"+name+"」的项目提议？",
+        detail:["以下文字可用于获准使用整个项目的连接。不会共享原对话，也不会替代决定。",
+          topic?"主题　"+topic:"",statement].filter(Boolean).join("\n\n"),
+        buttons:["取消","保存提议"],defaultId:0,cancelId:0,
+      });
+      checkReview(owner,project);
+      return answer.response===1;
+    });
+    checkReview(owner,project);
+    return reviews.view(project);
+  });
   handle("projectDecisions",(id:string)=>knowledgeService().list(id));
   handle("updateDecision",(req:DecisionRequest)=>knowledgeService().update(req));
   handle("projects",()=>projectService().catalog.list(selectedId));
@@ -1915,6 +1982,7 @@ if (primaryInstance) app.whenReady().then(async () => {
   handle("createProject",(ticket:string,name:string,formats:Format[])=>projectService().add(ticket,name,formats));
   handle("configureProject",(id:string,patch:ProjectChange|"remove"|"rebuild")=>{
     for(const s of live)if(s.meta.projectId===id)s.invalidateMemory();
+    reviews.clear(id);
     return projectService().configure(id,patch,()=>{
       for(const owner of spaces.keys())historyBank(owner).forget({project:id});
       knowledgeService().remove(id);
@@ -1926,7 +1994,7 @@ if (primaryInstance) app.whenReady().then(async () => {
     const service=projectService();
     const key=JSON.stringify([id,owner]),ticket=Symbol();
     grantRequests.set(key,ticket);
-    const clear=()=>{for(const s of inSpace(owner))if(s.meta.projectId===id)s.invalidateMemory();};
+    const clear=()=>{reviews.clear(id);for(const s of inSpace(owner))if(s.meta.projectId===id)s.invalidateMemory();};
     if(level==="local"){clear();return service.allow(id,owner,level);}
     const p=service.catalog.get(id);
     const c=connectionById(owner);
@@ -2167,6 +2235,7 @@ if (primaryInstance) app.whenReady().then(async () => {
       live.delete(running);
     }
     const removed = running?.meta ?? local.transcripts.load(id)?.meta;
+    if(removed?.projectId&&local.id===selectedId)reviews.clear(removed.projectId);
     try {historyBank(local.id).forget({session:id});}
     catch {reportStateWarning("history-"+local.id,"历史记忆清单无法更新，原会话删除后不能再读取。");}
     local.transcripts.delete(id);
@@ -2497,6 +2566,12 @@ if (primaryInstance) app.whenReady().then(async () => {
   appReady = true;
   createWindow();
   schedulers.forEach(s => s.startTimer(testing ? 2_000 : 20_000));
+  reviewTimer=setInterval(()=>{if(reviews.waiting)void reviews.idle().catch(()=>reviews.interruptIdle());},testing?500:15_000);
+  reviewTimer.unref();
+  powerMonitor.on("lock-screen",()=>{screenLocked=true;reviews.interruptIdle();});
+  powerMonitor.on("unlock-screen",()=>{screenLocked=false;});
+  powerMonitor.on("on-battery",()=>reviews.interruptIdle());
+  powerMonitor.on("suspend",()=>reviews.clear());
   powerMonitor.on("resume", () => {
     projects?.startAll(true);
     recoverConnections();
@@ -2540,6 +2615,8 @@ app.on("before-quit", (event) => {
   if (quitting) return;
   event.preventDefault();
   quitting = true;
+  clearInterval(reviewTimer);
+  reviews.clear();
   projects?.stop();
   plugins?.close();
   uiPreviews.closeAll();

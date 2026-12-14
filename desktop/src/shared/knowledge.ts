@@ -58,7 +58,7 @@ export interface HistoryApi {
 }
 
 export type CandidateReason="correction"|"explicit"|"decision"|"constraint"|"reason"|"fact";
-export type Candidate={id:string;text:string;at:number;reason:CandidateReason;check?:boolean};
+export type Candidate={id:string;key:string;text:string;at:number;reason:CandidateReason;check?:boolean};
 export type ReviewState="empty"|"waiting"|"running"|"ready"|"stopped"|"expired"|"limit"|"error";
 export type ReviewView={
   state:ReviewState;

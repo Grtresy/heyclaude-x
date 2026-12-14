@@ -3,6 +3,7 @@ import type { HistoryView,DecisionInput,DecisionView,Decisions,DecisionOperation
 import type { Citation,Project } from "../../../shared/projects";
 import { SettingsToggle } from "../SettingsToggle";
 import { useProjectRead } from "./useProjectRead";
+import { Review } from "./Review";
 import { Icon } from "../Icon";
 
 const api=window.heyclaude;
@@ -55,6 +56,13 @@ export function MemoryPreferences({project}:{project?:string}) {
       <SettingsToggle label="引用对话历史" testId="use-history" checked={s.history} disabled={busy||!s.enabled}
         onChange={history=>void change({history})}
         hint="只引用手动纳入的对话。关闭后停止调用，已选择的范围会保留。"/>
+      <h3>项目整理实验</h3>
+      <SettingsToggle label="提炼候选原话" testId="use-extract" checked={s.extract} disabled={busy||!s.enabled||!s.history}
+        onChange={extract=>void change({extract,...(!extract?{background:false}:{})})}
+        hint="只处理手动纳入的项目历史。在「项目 → 历史」发起本机整理。可能选中已撤回的说法，需逐条复核。不会自动保存或确认。"/>
+      <SettingsToggle label="空闲时自动整理" testId="use-background" checked={s.background} disabled={busy||!s.enabled||!s.history||!s.extract}
+        onChange={background=>void change({background})}
+        hint="只在新纳入后、电脑接电且空闲时运行。每批最多 3 秒，不调用远程模型。候选在退出时清空。"/>
       <h3>普通 Chat 历史</h3>
       <PrivateHistoryList key={String(s.revision)}/>
       <p>项目对话在「项目 → 历史」中单独管理。新连接只能查看自己的记录。</p>
@@ -161,7 +169,7 @@ export function ProjectDecisions({p,draft,edit,view,act,busy,tick,focus}:{
   </>;
 }
 
-export function PrivateHistoryList({project}:{project?:string}) {
+export function PrivateHistoryList({project,tick=0,canReview=false}:{project?:string;tick?:number;canReview?:boolean}) {
   const [data,set]=useState<HistoryView>();
   const [message,fail]=useState("");
   const [busy,pending]=useState(false);
@@ -170,7 +178,7 @@ export function PrivateHistoryList({project}:{project?:string}) {
     let good=true;
     void api.memoryHistory(project).then(r=>{if(good)set(r);}).catch(e=>{if(good)fail(reason(e));});
     return ()=>{good=false;};
-  },[project,generation]);
+  },[project,generation,tick]);
   async function apply(id:string,key:string,include:boolean) {
     if(!data||busy)return;
     pending(true);fail("");
@@ -187,6 +195,7 @@ export function PrivateHistoryList({project}:{project?:string}) {
       <p>{enabled?"仅同一连接，纳入时只选择已完成的提问和最终回复。新消息需重新纳入。":"引用已关闭，可在「设置 → 记忆」允许引用对话历史。"}
         {project&&"自动引用还需授权当前连接使用整个项目。"}</p>
       <p>每个连接限 12 个对话，每个最多最近 200 条。超过 2 MiB 的会话、分叉或无记忆会话不参与。</p>
+      {enabled&&canReview&&project&&data.owner&&<Review key={project+":"+data.owner} project={project} data={data} tick={tick+generation}/>}
       {!data.entries.length&&<p>暂无可纳入的对话。</p>}
       {data.entries.map(r=><div className="memory-history-row" key={r.key}>
         <div><strong>{r.title}</strong><p>{new Date(r.updatedAt).toLocaleString("zh-CN")} · {r.included?"已纳入 "+r.included+" 条":"未纳入"}</p></div>

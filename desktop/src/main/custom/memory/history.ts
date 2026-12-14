@@ -156,7 +156,7 @@ export class PrivateHistory {
     const rows=all.slice(-maxRows);
     if(!rows.length)throw new Error("没有可用的桌面已完成消息，请检查会话状态和记忆设置");
     const users=rows.filter(r=>r.role==="user").length;
-    if(!await confirm(users,rows.length-users,meta.title))return;
+    if(!await confirm(users,rows.length-users,meta.title))return false;
     if(!this.ledger.matches(revision)||!current())throw unavailable();
     const affected=this.ledger.current.included.filter(a=>a.key===key||a.session===id).map(a=>a.project);
     this.ledger.change(d=>{
@@ -164,6 +164,7 @@ export class PrivateHistory {
       if(d.included.length>=maxSessions)throw new Error("每个连接最多纳入 12 个对话，请先移出旧记录");
       d.included.push({session:id,key,project:s.project,identity:s.identity,points:rows.map(({text,...p})=>p)});
     },true,[...affected,s.project]);
+    return true;
   }
   readRevision(project?:string){return this.ledger.readRevision(project);}
   get revision(){return this.ledger.current.revision;}

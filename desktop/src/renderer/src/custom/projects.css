@@ -185,3 +185,14 @@ button.evidence-mark:hover { color:var(--surface); background:var(--accent); }
 .evidence-row > span:first-child { color:var(--accent); text-align:center; }
 .history-quote { width:min(610px,90vw); }
 .history-quote pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.65; overflow:auto; max-height:55vh; }
+
+.review-panel { background:var(--panel); padding:14px 16px; border-radius:14px; margin:2px 0; overflow-wrap:anywhere; }
+.review-panel > header { display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between; margin-bottom:6px; }
+.review-panel h3 { margin:0; }
+.review-panel h3 span,.review-panel .review-notice { color:var(--accent); }
+.review-panel article { border-top:1px solid var(--line); padding:14px 0 8px; margin-top:10px; }
+.review-panel blockquote { white-space:pre-wrap; font-size:14px; line-height:1.7; margin:7px 0; }
+.review-panel .review-meta { font-size:12px; }
+.review-panel .review-meta b { color:var(--ink); font-weight:500; }
+.review-panel .decision-form { margin-top:12px; gap:9px; }
+.review-panel [role=alert] { color:var(--warn); }

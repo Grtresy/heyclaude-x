@@ -76,6 +76,7 @@ export class ReviewDesk {
     const c=this.context(project);
     if(c.allowed&&c.background)this.replace(project,empty(fingerprint(c),"waiting",true));
   }
+  get waiting(){return [...this.batches.values()].some(b=>b.state==="waiting");}
   async idle() {
     if(this.active||!this.services.idle())return;
     for(const [p,b] of this.batches)if(b.state==="waiting"){
@@ -148,7 +149,7 @@ export class ReviewDesk {
           const {text,at}=rows[match.index],tag=reviewKey(c,text);
           if(c.book.reviewed(project,tag,text))continue;
           if((pending.get(tag)?.item.at??-1)>at)continue;
-          pending.set(tag,{tag,item:{id:randomUUID(),text,at,reason:match.reason,check:match.check}});
+          pending.set(tag,{tag,item:{id:randomUUID(),key:group.key,text,at,reason:match.reason,check:match.check}});
         }
         await pause();
       }

@@ -243,7 +243,7 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
     </nav>
     {!owner && <p>添加服务器后可从项目新建会话。本机搜索无需登录。</p>}
     {(error||notice||coverage?.error) && <div role="alert" className="library-error">{error||notice||coverage?.error}</div>}
-    {tab==="history" ? <PrivateHistoryList project={p.id}/> : tab==="decisions" ? <ProjectDecisions p={p} draft={draft} edit={edit} act={act} busy={busy} tick={tick} focus={initial?.decision}
+    {tab==="history" ? <PrivateHistoryList key={p.id+":"+owner?.id} project={p.id} canReview={canRead} tick={tick}/> : tab==="decisions" ? <ProjectDecisions p={p} draft={draft} edit={edit} act={act} busy={busy} tick={tick} focus={initial?.decision}
       view={c=>{setNotice("");setTab("sources");setFocus(c);}}/> : tab==="settings" ? <div className="project-settings">
       <h3>本地目录</h3><p className="library-path">{p.root}</p>
       <div className="library-buttons">{formats.map(k=><label key={k}><input type="checkbox" checked={p.formats.includes(k)} disabled={busy||!canRead||p.formats.length===1&&p.formats.includes(k)}
