@@ -74,7 +74,7 @@ export class ToolAttribution {
   private calls = new Map<string, Call>();
   private waiting = new Map<string, { resolve(call: Call): void; reject(error: Error): void }>();
   private claimed = new Set<string>();
-  private claiming = new Set<string>();
+  private claiming = new Map<string,symbol>();
   private conflicts = new Set<string>();
 
   observe(id: string, name: string, parentId?: string) {
@@ -84,7 +84,7 @@ export class ToolAttribution {
       this.waiting.get(id)?.reject(new Error("Conflicting SDK tool attribution; tool was not run."));
       return;
     }
-    if (this.claimed.has(id) || this.conflicts.has(id)) return;
+    if (previous || this.claimed.has(id) || this.conflicts.has(id)) return;
     const call = { name, parentId };
     this.calls.set(id, call);
     this.waiting.get(id)?.resolve(call);
@@ -96,16 +96,16 @@ export class ToolAttribution {
     const id = (extra as { _meta?: Record<string, unknown> } | undefined)?._meta?.["claudecode/toolUseId"];
     if (typeof id !== "string" || !id || this.claimed.has(id) || this.claiming.has(id) || this.waiting.has(id)) throw new Error("Missing or duplicate SDK tool attribution; tool was not run.");
     // Even an already observed call yields at await. Reserve the ID before lookup.
-    const claiming = this.claiming;
-    claiming.add(id);
+    const reservation = Symbol();
+    this.claiming.set(id,reservation);
     try {
       const call = await this.lookup(id, `mcp__local__${name}`, timeoutMs);
-      if (claiming !== this.claiming) throw new Error("Turn ended; tool was not run.");
+      if (this.claiming.get(id)!==reservation) throw new Error("Turn ended; tool was not run.");
       if (this.conflicts.has(id)) throw new Error("Conflicting SDK tool attribution; tool was not run.");
       this.claimed.add(id);
       return { id, ...(call.parentId ? { parentId: call.parentId } : {}) };
     } finally {
-      claiming.delete(id);
+      if (this.claiming.get(id)===reservation) this.claiming.delete(id);
     }
   }
 
@@ -118,7 +118,7 @@ export class ToolAttribution {
         waiting.set(id, { resolve, reject });
         timer = setTimeout(() => reject(new Error("SDK tool attribution timed out; tool was not run.")), timeoutMs);
       });
-      if (waiting !== this.waiting) throw new Error("Turn ended; tool was not run.");
+      if (this.calls.get(id)!==call) throw new Error("Turn ended; tool was not run.");
       if (this.conflicts.has(id)) throw new Error("Conflicting SDK tool attribution; tool was not run.");
       if (call.name !== name) throw new Error("SDK tool attribution mismatch; tool was not run.");
       return call;
@@ -128,12 +128,14 @@ export class ToolAttribution {
     }
   }
 
-  clear() {
+  clear(keepBackground?: (parentId:string)=>boolean) {
     for (const pending of this.waiting.values()) pending.reject(new Error("Turn ended; tool was not run."));
     this.waiting = new Map();
-    this.claiming = new Set();
-    this.calls.clear();
-    this.claimed.clear();
+    for (const [id,call] of this.calls) {
+      if (!call.parentId || !keepBackground?.(call.parentId) || this.conflicts.has(id)) this.calls.delete(id);
+    }
+    for (const id of this.claiming.keys()) if (!this.calls.has(id)) this.claiming.delete(id);
+    // Tool results carry only an ID. Do not reuse a forwarded ID within this session, even after cancellation.
     this.conflicts.clear();
   }
 }
@@ -236,13 +238,13 @@ export class AgentMessages {
     }
   }
 
-  finish(reason: string) {
+  finish(reason: string, keepBackground?: (parentId:string)=>boolean) {
     for (const id of this.serverTools.keys()) this.emit({ type: "server_tool_result", id, text: reason, isError: true });
     this.serverTools.clear();
     this.assistantText.clear();
     this.plans.clear();
     this.writing.clear();
     this.streamed = false;
-    this.attribution.clear();
+    this.attribution.clear(keepBackground);
   }
 }

@@ -187,3 +187,33 @@ test("clearing a pending join cannot remove a new join or approve an old observe
   attribution.observe("b", "mcp__local__project_search");
   assert.deepEqual(await attribution.claim("project_search", extra("b")), {id:"b"});
 });
+
+test("foreground completion preserves only already attributed running background workers", async()=>{
+  for(const observedFirst of [true,false]){
+    const messages=new AgentMessages(()=>{});
+    const ids=["active","stopped","main"];
+    const observe=()=>ids.forEach(id=>messages.attribution.observe(id,"mcp__local__read_file",id==="main"?undefined:id));
+    if(observedFirst)observe();
+    const requests=ids.map(id=>messages.attribution.claim("read_file",extra(id)));
+    if(!observedFirst)observe();
+    messages.finish("本轮已结束",parent=>parent==="active");
+    const result=await Promise.allSettled(requests);
+    assert.deepEqual(result.map(r=>r.status),["fulfilled","rejected","rejected"]);
+    assert.deepEqual(await requests[0],{id:"active",parentId:"active"});
+    messages.attribution.observe("interrupted","mcp__local__read_file","active");
+    const last=messages.attribution.claim("read_file",extra("interrupted"));
+    messages.finish("已中断");
+    await assert.rejects(last,/Turn ended/);
+  }
+});
+
+test("an ID already claimed for a forwarded tool cannot accept the preceding turn's late result",async()=>{
+  const messages=new AgentMessages(()=>{});
+  const id="first-read";
+  messages.attribution.observe(id,"mcp__local__project_search");
+  assert.deepEqual(await messages.attribution.claim("project_search",extra(id)),{id});
+  messages.finish("已中断");
+  messages.finish("本轮已结束");
+  messages.attribution.observe(id,"mcp__local__project_search");
+  await assert.rejects(messages.attribution.claim("project_search",extra(id)),/duplicate/);
+});

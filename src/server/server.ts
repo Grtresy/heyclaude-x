@@ -916,7 +916,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
         // A background worker's requests and calls go on after the main turn's result.
         permissions.denyAll("The turn ended before this permission request was answered.", "turn_ended", backgroundCall);
         for (const entry of [...pending.values()]) if (!backgroundCall(entry.parentId)) entry.cancel("turn_ended", "The turn ended before the tool completed.");
-        messages.finish("本轮已结束");
+        messages.finish("本轮已结束",wasInterrupted?undefined:backgroundCall);
         // Issue #22: an API failure ends the turn with subtype "success" and is_error; other failures have their own
         // subtype and `errors` (texts that are never forwarded or logged).
         const failed = !wasInterrupted && (m.subtype === "success" ? m.is_error === true
@@ -924,11 +924,12 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
         const reported = (m as { api_error_status?: unknown }).api_error_status;
         const apiStatus = typeof reported === "number" && Number.isInteger(reported) && reported >= 100 && reported <= 599 ? reported : undefined;
         const failure = failed ? turnFailureCode(turnError, apiStatus) : undefined;
+        const subtype = wasInterrupted ? "interrupted" : failure && m.subtype==="success" ? "error_during_execution" : m.subtype;
         turnError = undefined;
-        eventLog.write("turn_end", { session: logPrefix, subtype: m.subtype, turns: m.num_turns, ...(failure ? { reason: failure, status: apiStatus } : {}) });
+        eventLog.write("turn_end", { session: logPrefix, subtype, turns: m.num_turns, ...(failure ? { reason: failure, status: apiStatus } : {}) });
         usage.add(m.modelUsage, m.usage);
         cost.add(m.total_cost_usd);
-        usageLog.write({ session: logPrefix, model: actualModel, subtype: m.subtype, ...(failure ? { reason: failure, status: apiStatus } : {}),
+        usageLog.write({ session: logPrefix, model: actualModel, subtype, ...(failure ? { reason: failure, status: apiStatus } : {}),
           interrupted: wasInterrupted, turns: m.num_turns, durationMs: m.duration_ms, apiDurationMs: m.duration_api_ms,
           usage: resultUsage.add(m.modelUsage, m.usage, m.total_cost_usd), totalCostUsd: m.total_cost_usd,
           ...(AUTH_MODE === "claude-login" && latestUsage ? { quota: latestUsage } : {}) });
@@ -943,7 +944,7 @@ function createSession(hello: Extract<ClientMsg, { type: "hello" }>, record: Ses
           // Not said for the first turn after a resume: its cost is unknown and its tokens are the main loop's only.
           const sideQuestions = turnUsage?.mainOnly ? 0 : sideQuestionsSinceTurn;
           sideQuestionsSinceTurn = 0;
-          emit({ type: "turn_end", subtype: m.subtype, costUsd: m.total_cost_usd, turns: m.num_turns, ...(turnCost !== undefined ? { turnCostUsd: turnCost } : {}),
+          emit({ type: "turn_end", subtype, costUsd: m.total_cost_usd, turns: m.num_turns, ...(turnCost !== undefined ? { turnCostUsd: turnCost } : {}),
             ...(turnUsage ? { usage: turnUsage } : {}), ...(credentialExpiresAt ? { credentialExpiresAt } : {}), ...(sideQuestions ? { sideQuestions } : {}) });
         }
         refreshContext(true);

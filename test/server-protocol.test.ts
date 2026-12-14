@@ -231,6 +231,8 @@ test("rate limits and overload are reported as such", { timeout: 180_000 }, asyn
       await client.wait(() => client.messages.some((m) => m.type === "ready"), "ready");
       send(client.socket, { type: "user_message", text: "hello" });
       await client.wait(() => client.messages.some((m) => m.type === "turn_end") && client.messages.some((m) => m.type === "error"), model, 150_000);
+      const end=client.messages.find(m=>m.type==="turn_end");
+      assert(end?.type==="turn_end"&&end.subtype!=="success","a provider error must not complete a scheduled turn");
       const frame = client.messages.find((m): m is ErrorFrame => m.type === "error");
       assert.equal(frame?.code, code, `${model} after ${Date.now() - started} ms: ${JSON.stringify(client.messages)}`);
       assert.ok(!JSON.stringify(frame).includes(marker));

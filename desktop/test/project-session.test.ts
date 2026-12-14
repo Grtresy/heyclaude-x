@@ -947,3 +947,19 @@ test("a changed destination denies side questions and new queued drafts before e
   assert.equal(a.socket.sent.length,frames);
   a.done();
 });
+
+test("a legacy success following an interruption or followed by a provider error is not an answer",async t=>{
+  const {make}=await setup(t);
+  for(const reason of ["stop","error"]){
+    const a=make();
+    a.send();await settle(()=>!!last(a.socket));a.received();
+    a.socket.receive({type:"text_delta",text:"未完成"});
+    if(reason==="stop")a.s.interrupt();
+    a.done();
+    if(reason==="error")a.socket.receive({type:"error",code:"rate_limited",message:"test"});
+    const end=a.s.items.findLast(i=>i.kind==="turn");
+    assert(end&&end.subtype!=="success",reason);
+    assert.deepEqual(historyRows(a.s.items),[]);
+    await a.s.close();
+  }
+});

@@ -2330,6 +2330,7 @@ export class LiveSession {
         await this.onToolCall(m.id, m.name, m.input, m.parentId, m.autoModeVerdict);
         break;
       case "turn_end": {
+        const outcome=this.interrupted&&m.subtype==="success"?"interrupted":m.subtype;
         this.memoryChannel.finish();
         this.dropCaptures();
         this.interruptUnconfirmed = false;
@@ -2354,11 +2355,11 @@ export class LiveSession {
         const endedAt = this.now();
         // Plugins: keep-warm refreshes are side questions too, reported on their own (keepWarms) instead of as `/btw`.
         const sideCounts = this.keepWarmState?.settleTurn(sideQuestions ?? 0, endedAt) ?? (sideQuestions ? { sideQuestions } : {});
-        this.push({ kind: "turn", id: randomUUID(), at: endedAt, ...this.turnSnapshot, subtype: m.subtype, costUsd: turnCost, ...(costUnknown ? { costUnknown: true } : {}), turns: m.turns,
+        this.push({ kind: "turn", id: randomUUID(), at: endedAt, ...this.turnSnapshot, subtype: outcome, costUsd: turnCost, ...(costUnknown ? { costUnknown: true } : {}), turns: m.turns,
           durationMs: this.turnStartedAt === undefined ? undefined : Math.max(0, endedAt - this.turnStartedAt),
           ...(usage ? { usage } : {}), ...sideCounts });
         this.turnSnapshot = undefined;
-        const todos = todosAfterTurn(this.todos, this.todosUpdated, m.subtype);
+        const todos = todosAfterTurn(this.todos, this.todosUpdated, outcome);
         this.todosUpdated = false;
         if (todos !== this.todos) { this.todos = todos; this.emitAux(); }
         // A divider still running when the turn ended never finished.
@@ -2381,10 +2382,10 @@ export class LiveSession {
         }
         if (this.status === "reconnecting") this.detachedStatus = "ready";
         else this.setStatus("ready");
-        this.awaitingSuggestion = this.status === "ready" && !this.interrupted && m.subtype === "success";
+        this.awaitingSuggestion = this.status === "ready" && !this.interrupted && outcome === "success";
         this.save(true);
-        if (this.status === "reconnecting") this.replayTurnEnd = m.subtype;
-        else { this.emit.turnEnd?.(m.subtype); this.finishTurn(); }
+        if (this.status === "reconnecting") this.replayTurnEnd = outcome;
+        else { this.emit.turnEnd?.(outcome); this.finishTurn(); }
         this.flush();
         break;
       }
@@ -2434,10 +2435,20 @@ export class LiveSession {
         if (item?.status === "running") this.update(item, { status: m.isError ? "error" : "done", result: clip(m.text, MAX_UI_RESULT) });
         break;
       }
-      case "error":
+      case "error": {
+        // Older servers sometimes followed a successful turn_end immediately with the provider failure.
+        const last=this.items.at(-1);
+        if(last?.kind==="turn"&&last.subtype==="success"&&
+            (m.code==="auth_failed"||m.code==="rate_limited"||m.code==="overloaded"||m.code==="turn_failed")){
+          last.subtype="error_during_execution";
+          this.push(last);
+          this.awaitingSuggestion=false;
+          if(this.replayTurnEnd==="success")this.replayTurnEnd=last.subtype;
+        }
         // Issue #22: by code (auth failed, rate limited, overloaded, other); a frame without one shows the server's text.
         this.push({ kind: "error", id: randomUUID(), message: errorFrameText(m) });
         break;
+      }
       case "transcript_warning":
         this.push({ kind: "error", id: randomUUID(), message: transcriptWarningText(String(m.errorCode)) });
         break;
