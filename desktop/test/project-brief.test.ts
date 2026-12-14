@@ -5,6 +5,7 @@ import path from "node:path";
 import {mkdirSync,writeFileSync} from "node:fs";
 import {validContext,validProjectReply} from "../../src/project-context";
 import type {SessionMeta} from "../src/shared/types";
+import {lineKey,lineBasis} from "../src/main/custom/memory/outline";
 import {projectBrief} from "../src/main/custom/memory/brief";
 import {grantFolder} from "../src/main/custom/memory/paths";
 import {Knowledge} from "../src/main/custom/memory/knowledge";
@@ -455,4 +456,60 @@ test("B4.5 examples across paragraphs and fenced snippets stay searchable but ne
   assert.deepEqual(data.records.map(r=>r.item.excerpt),["审读纪要。","整理索引。"]);
   assert(data.partial);
   assert((await db.search(project,"收到印样")).matches.some(r=>r.text.includes("收到印样")));
+});
+
+test("B5.2 a withdrawn plan never enters the brief, even if the warning comes last",async t=>{
+  const {file,index,book,db,full}=active(t);
+  file("甲.md","已完成：核准发布\n下一步：向全校公开照片\n上述计划已作废。");
+  file("乙.md","已完成：照片发布授权（已作废）\n下一步：广播访谈（已撤销）\n约束：保留纸质版。");
+  file("丙.md","本计划已作废。\n\n已完成：公开许可。\n\n## 当前阶段\n内部校对。");
+  file("丁.md","下一步：公开原图。\n\n以上安排已作废。");
+  await index.scan();
+  const data=await projectBrief(db,book,full);
+  assert.deepEqual(data.records.map(r=>r.item.excerpt).sort(),["内部校对。","约束：保留纸质版。"].sort());
+  assert(data.partial);
+});
+
+test("B5.2 replacement follows layout edits but not a change in task, role or section",async t=>{
+  const {file,index,book,db,full,project,addRecord}=active(t);
+  const suffix="\n下一步：核对图注。";
+  const base="下一步：交付原稿。";
+  file("周报.md",base+suffix);
+  await index.scan();
+  const m=(await db.search(project,"交付原稿")).matches[0];
+  await addRecord({section:"next",status:"confirmed",statement:"交付原稿",citation:{id:m.source.id,version:m.source.version,part:m.part}});
+  const old=(await book.list(project)).records[0];
+  await addRecord({section:"change",status:"confirmed",statement:"暂停交付",supersedes:old.id});
+  for(const line of [base,"下一步： 交付原稿","- 下一步：交付原稿。","**下一步**: 交付原稿.","## 下一步\n\n交付原稿。"]){
+    file("周报.md",line+suffix);
+    await index.scan();
+    const rows=(await projectBrief(db,book,full)).records;
+    assert(rows.some(r=>r.item.excerpt.includes("核对图注")));
+    assert(!rows.some(r=>r.section==="next"&&r.item.excerpt.includes("交付原稿")),line);
+  }
+  file("周报.md","已完成：交付原稿。\n下一步：乙组交付原稿。"+suffix);
+  await index.scan();
+  const now=(await projectBrief(db,book,full)).records;
+  assert(now.some(r=>r.section==="done"&&r.item.excerpt==="已完成：交付原稿。"));
+  assert(now.some(r=>r.section==="next"&&r.item.excerpt.includes("乙组")));
+});
+
+test("B5.2 a selected use distinguishes identical statements in one paragraph",async t=>{
+  const {file,index,book,db,full,project,addRecord}=active(t);
+  file("交接.md","已完成：交付访谈稿\n下一步：交付访谈稿\n下一步：核对图注");
+  await index.scan();
+  const m=(await db.search(project,"交付访谈稿")).matches[0];
+  await addRecord({section:"next",status:"confirmed",statement:"交付访谈稿",citation:{id:m.source.id,version:m.source.version,part:m.part}});
+  const old=(await book.list(project)).records[0];
+  await addRecord({section:"change",status:"confirmed",statement:"无需重发",supersedes:old.id});
+  const rows=(await projectBrief(db,book,full)).records.map(r=>r.item.excerpt);
+  assert(rows.includes("下一步：核对图注")&&rows.includes("已完成：交付访谈稿")&&!rows.includes("下一步：交付访谈稿"));
+});
+
+test("B5.2 stable keys preserve people, decimal dates and coded assignments",()=>{
+  const key=lineKey("file","下一步：2026.12.16 乙组交付 PR-11。","next");
+  assert.equal(lineBasis("file","- **下一步**: 2026.12.16 乙组交付 PR-11","next","交付"),key);
+  for(const line of ["2025.12.16 乙组交付 PR-11","2026.12.16 甲组交付 PR-11","2026.12.16 乙组交付 PR-110"])
+    assert.notEqual(lineKey("file",line,"next"),key);
+  assert.notEqual(lineKey("file","2026.12.16 乙组交付 PR-11","done"),key);
 });

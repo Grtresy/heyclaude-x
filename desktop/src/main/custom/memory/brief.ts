@@ -5,7 +5,7 @@ import { projectLabel } from "../../../../../src/project-label";
 import { plain, type Knowledge, type BriefRecord, type BriefScope } from "./knowledge";
 import type { Projects } from "./service";
 import { sha } from "./paths";
-import { lineKey } from "./outline";
+import { legacyLineKey,lineKey } from "./outline";
 import { normalize } from "./lexical";
 
 // Compare a complete task, including its identifiers, dates and qualifiers. Never use fuzzy similarity.
@@ -29,8 +29,8 @@ export async function projectBrief(db:Store,book:Knowledge,scope:BriefScope,rece
   for(const hit of files.matches) {
     const {source,text,section}=hit;
     if(recent&&section!=="change")continue;
-    const key=lineKey(source.id,text);
-    if(known.hidden.has(key)||book.suppressed(project,key)||known.uncertain.has(source.id+":"+section)) {
+    const keys=[lineKey(source.id,text,section),legacyLineKey(source.id,text)];
+    if(keys.some(key=>known.hidden.has(key)||book.suppressed(project,key))||known.uncertain.has(source.id+":"+section)) {
       partial=true;
       continue;
     }

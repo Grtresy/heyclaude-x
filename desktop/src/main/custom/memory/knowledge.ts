@@ -206,7 +206,7 @@ export class Knowledge {
     const {source,passages}=await this.db.read(project,citation,1,folder);
     const p=passages[0];
     if(!p || p.part!==c.part || source.version!==c.version || source.id!==c.id || unsafeText(p.text))throw changed();
-    const lineHash=data?lineBasis(c.id,p.text,data.section??"decision",data.statement):undefined;
+    const lineHash=data?lineBasis(c.id,p.text,data.section??"decision",data.statement,p.heading):undefined;
     return {citation,name:source.name,locator:p.locator,quoteHash:sha(p.text),...(lineHash?{lineHash}:{})};
   }
   private async check(project:string,support:Support,folder?:string) {

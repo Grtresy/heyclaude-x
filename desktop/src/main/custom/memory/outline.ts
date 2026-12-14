@@ -29,19 +29,37 @@ function sentence(s:string):BriefSection|undefined {
   if(/^(?:下一步|接下来)(?:[，,]|要|将|是|需要|先)|^next(?: step)?(?:,| is\b)/.test(s))return "next";
   if(/^(?:目前|仍有|还有)?(?:待确认|尚待|待解决)|^pending\b/.test(s))return "open";
 }
-export const lineKey=(source:string,line:string)=>sha(JSON.stringify([source,normalize(line.trim())]));
-const clean=(s:string)=>normalize(s.trim()).replace(/^(?:#{1,6}\s+|[-*+]\s+|\d+[.)、]\s*)/,"").replace(/\*\*/g,"").trim();
-/** Key just the attested line, never the other facts sharing its Markdown paragraph. */
-export function lineBasis(id:string,body:string,section:BriefSection,statement:string) {
-  const lines=body.split(/\r?\n/).filter(line=>line.trim());
-  const value=(s:string)=>clean(s).replace(/[。.]$/,"").trim();
-  const exact=lines.filter(line=>value(line)===value(statement)||value(line).replace(/^[^:]{1,24}:\s*/,"")===value(statement));
-  const candidates=exact.length?exact:lines.filter(line=>fields.get(clean(line).split(":")[0])===section);
-  const line=candidates.length===1?candidates[0]:lines.length===1?lines[0]:undefined;
-  return line?lineKey(id,line):undefined;
+const clean=(s:string)=>normalize(s.trim()).replace(/^(?:#{1,6}\s+|[-*+]\s+|\d+(?:\.\s+|[)、]\s*))/,"").replace(/\*\*/g,"").trim();
+const headingOf=(heading?:string)=>fields.get(clean(heading?.split(" / ").at(-1)??"").replace(/:$/,""));
+function field(s:string):{section:BriefSection;value:string}|undefined {
+  const pair=/^([^:]{1,24}?)\s*:\s*(\S.*)$/.exec(s);
+  const section=pair&&fields.get(pair[1]);
+  if(section)return {section,value:pair[2]};
+  const task=/^\[([ x])\]\s+(\S.*)$/.exec(s);
+  if(task)return {section:task[1]==="x"?"done":"next",value:task[2]};
+}
+export const legacyLineKey=(source:string,line:string)=>sha(JSON.stringify([source,normalize(line.trim())]));
+function canonical(line:string) {
+  const s=clean(line),label=field(s);
+  const value=(label?.value??s).replace(/[。.]$/,"").replace(/\s+/g," ").trim();
+  return {section:label?.section,value};
+}
+export const lineKey=(source:string,line:string,section:BriefSection)=>sha(JSON.stringify([source,section,canonical(line).value]));
+/** Key just the attested fact. A completion and a next step can have identical wording. */
+export function lineBasis(id:string,body:string,section:BriefSection,statement:string,heading?:string) {
+  const lines=body.split(/\r?\n/).filter(line=>line.trim()).map(line=>{
+    const mark=canonical(line);
+    return {line,value:mark.value,section:mark.section??headingOf(heading)??sentence(clean(line))};
+  });
+  const value=canonical(statement).value;
+  const exact=lines.filter(row=>row.value===value);
+  const sameUse=(exact.length?exact:lines).filter(row=>row.section===section);
+  const found=sameUse.length===1?sameUse[0]:exact.length===1?exact[0]:lines.length===1?lines[0]:undefined;
+  return found?lineKey(id,found.line,found.section??section):undefined;
 }
 
 const retired=/(?:作废|废止|已撤(?:销|回)|旧(?:稿|计划|方案|版本)|历史(?:记录|计划|版本)|模板|示例|以下仅供参考)|\b(?:archive[d]?|obsolete|withdrawn|superseded|example|template|deprecated|old plan)\b/i;
+const withdrawn=/(?:作废|废止|已撤(?:销|回)|已失效)|\b(?:obsolete|withdrawn|superseded|voided)\b/i;
 const uncertain=/(?:[?？]|是否|尚未|仍未|并未|还未|没有|未能|未获|不能|无法|没完成|未完成|尚待|待确认|待核实|尚无|拟于|预计|如果|假如|假设|可能|原定|曾经|计划中|才能|之后再|完成率|完成.{0,10}[%％]|\b(?:if|unless|not|never|maybe|might|could|would|pending|unconfirmed|incomplete)\b)/i;
 const doubtful=(section:BriefSection,s:string)=>["done","decision","stage","next"].includes(section)&&
   (uncertain.test(s)||/撤回|撤销|取消|更正|待定|尚需|有待/.test(s)||
@@ -53,15 +71,13 @@ function entries(match:Passage,skip:()=>void) {
   if(retired.test(match.heading??"")){skip();return [];}
   const body=match.text.trim().split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
   if(body.some(line=>contextNote.test(line)&&retired.test(line))) {skip();return [];}
-  const heading=fields.get(clean(match.heading?.split(" / ").at(-1)??"").replace(/:$/,""));
+  const heading=headingOf(match.heading);
   for(const line of body) {
     if(line.length>300){if(heading||/[:：]/.test(line.slice(0,32)))skip();continue;}
     const s=clean(line);
     if(!s||/^#{1,6}\s/.test(line)&&fields.has(s))continue;
-    const pair=/^([^:]{1,24}?)\s*:\s*(\S.+|\S)$/.exec(s);
-    const task=/^\[([ x])\]\s+\S/.exec(s);
-    const section=(pair&&fields.get(pair[1]))??(task?(task[1]==="x"?"done":"next"):heading??sentence(s));
-    if(section&&(doubtful(section,s)||contextNote.test(line)&&retired.test(line))) {skip();continue;}
+    const section=field(s)?.section??heading??sentence(s);
+    if(section&&(withdrawn.test(s)||doubtful(section,s))) {skip();continue;}
     if(section)rows.push({section,text:line});
   }
   return rows;
@@ -76,6 +92,7 @@ export class OutlineHints {
   partial=false;
   private fence="";
   private example=false;
+  private sectionStart=0;
   constructor(readonly version:string) {}
   // Called in document order, including on restart. A code example or warning may span several parts.
   add(part:Passage) {
@@ -87,8 +104,16 @@ export class OutlineHints {
         if(!this.fence)this.fence=marker[1];
         else if(marker[1].startsWith(this.fence)&&!marker[2].trim())this.fence="";
       } else if(!this.fence) {
-        if(/^#{1,6}\s/.test(line))this.example=false;
+        if(/^#{1,6}\s/.test(line)){this.example=false;this.sectionStart=part.part;}
         if(contextNote.test(line.trim())&&retired.test(line))this.example=true;
+        // A standalone withdrawal can qualify the surrounding plan, even when it follows the plan.
+        if(withdrawn.test(line)&&!field(clean(line))) {
+          this.example=true;
+          if(!/^(?:以下|下面|下文)/.test(line.trim())) {
+            for(const [key,positions] of this.bySection)
+              this.bySection.set(key,positions.filter(n=>n<this.sectionStart));
+          }
+        }
       }
     }
     if(code||this.example){this.partial=true;return;}
