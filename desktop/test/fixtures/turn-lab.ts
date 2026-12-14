@@ -11,10 +11,10 @@ export function turnLab(t:TestContext) {
   t.after(()=>index.close());
   const db:ConstructorParameters<typeof ProjectTurn>[0]={
     authorize:a=>{if(!catalog.valid(a))throw new Error("revoked");},
-    list:async(_,offset,limit)=>index.list(offset,limit),
-    search:async(_,q,limit)=>retrieve(index,q,limit),
-    read:async(_,c,limit)=>index.read(c.id,c.version,c.part,limit),
-    validate:(_,refs)=>index.validate(refs),
+    list:async(_,offset,limit,f)=>index.list(offset,limit,f),
+    search:async(_,q,limit,folder)=>retrieve(index,q,limit,{folder}),
+    read:async(_,c,limit,f)=>index.read(c.id,c.version,c.part,limit,f),
+    validate:(_,refs,f)=>index.validate(refs,f),
   };
   const full=catalog.allow(scope.id,"A","full")!;
   const begin=(opt:Partial<SourceTurn>={})=>new ProjectTurn(db,{owner:"A",authorized:full,conversation:"c",message:"m",valid:()=>true,...opt});

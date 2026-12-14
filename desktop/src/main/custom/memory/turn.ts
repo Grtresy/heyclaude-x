@@ -71,6 +71,7 @@ export class ProjectTurn {
   private deadline=Date.now()+MAX_TIME;
   private extras?:Extras;
   constructor(private db:Reader,readonly turn:SourceTurn) {}
+  private get folder(){return this.turn.authorized.folder?.rel;}
   private get p(){return this.turn.authorized.projectId;}
   get usage(){return {calls:this.calls,bytes:this.total};}
   get canRead(){return this.turn.authorized.level==="full";}
@@ -93,7 +94,7 @@ export class ProjectTurn {
   private async verify(items:LocalEvidence[]) {
     this.check();
     const refs=items.flatMap(i=>i.citation?[i.citation]:[]);
-    if(refs.length)await this.db.validate(this.p,refs);
+    if(refs.length)await this.db.validate(this.p,refs,this.folder);
     this.check();
   }
   async revalidate(){await this.verify([...this.refs.values()]);}
@@ -115,7 +116,7 @@ export class ProjectTurn {
     if(this.extras)throw stop();
     this.extras=extras;
     this.check();
-    const data=await this.db.search(this.p,question.slice(0,512),16);
+    const data=await this.db.search(this.p,question.slice(0,512),16,this.folder);
     this.check();
     const result:ProjectContext={items:[],coverage:status(data.coverage),
       ...(extras.preferences?{preferences:extras.preferences}:{}),...(extras.changed?{changed:true}:{})};
@@ -186,7 +187,7 @@ export class ProjectTurn {
       return true;
     };
     if(tool==="project_list_sources") {
-      const page=await this.db.list(this.p,start,100);
+      const page=await this.db.list(this.p,start,100,this.folder);
       this.check();
       body.coverage=status(page.coverage);
       stamp=JSON.stringify([page.coverage.lastScan,page.total,page.coverage.pending]);
@@ -203,7 +204,7 @@ export class ProjectTurn {
       }
       if(start+i<page.total)next=start+i;
     } else if(tool==="project_search") {
-      const data=await this.db.search(this.p,fields.query!,80);
+      const data=await this.db.search(this.p,fields.query!,80,this.folder);
       this.check();
       body.coverage=status(data.coverage);
       body.method=data.method;
@@ -218,7 +219,7 @@ export class ProjectTurn {
     } else {
       const source=this.refs.get(fields.ref!)?.citation;
       if(!source)return error();
-      const reading=await this.db.read(this.p,{...source,part:start},32).catch(()=>undefined);
+      const reading=await this.db.read(this.p,{...source,part:start},32,this.folder).catch(()=>undefined);
       this.check();
       if(!reading || source.id!==reading.source.id || source.version!==reading.source.version)
         return error("source_changed","来源已改变或不可读，请重新检索。");

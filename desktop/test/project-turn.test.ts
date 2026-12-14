@@ -112,3 +112,32 @@ test("endpoint, source and user revocation during preflight invalidate the entir
   await assert.rejects(a.prepare("提议"));
   assert.equal(a.refs.size,0);
 });
+
+import path from "node:path";
+import { mkdirSync,renameSync } from "node:fs";
+import { grantFolder } from "../src/main/custom/memory/paths";
+
+test("a single shared index enforces per-connection directory identity on retrieval, list, validation and read",async t=>{
+  const {file,begin,index,scope,catalog,root}=turnLab(t);
+  const dir=path.join(root,"队伍");
+  file("队伍/纪要.md","H-01 乙城方案");
+  file("队伍甲/纪要.md","H-01 其他安排");
+  await index.scan();
+  const folder=grantFolder(scope,dir);
+  const a=catalog.allow(scope.id,"A","full",folder)!;
+  const b=catalog.allow(scope.id,"B","full",grantFolder(scope,dir+"甲"))!;
+  assert(!catalog.valid({...a,folder:undefined}));
+  assert(!catalog.valid({...a,level:"excerpts"}));
+  const A=begin({authorized:a}),B=begin({authorized:b,owner:"B"});
+  const left=await A.prepare("H-01"),right=await B.prepare("H-01");
+  assert.deepEqual(left.items.map(i=>i.excerpt),["H-01 乙城方案"]);
+  assert.deepEqual(right.items.map(i=>i.excerpt),["H-01 其他安排"]);
+  assert.equal(JSON.parse((await A.call(A.grant,"1","project_list_sources",{})).text).items.length,1);
+  const other=B.refs.get(right.items[0].ref)!.citation!;
+  await assert.rejects(index.validate([other],folder.rel));
+  assert.throws(()=>index.read(other.id,other.version,0,1,folder.rel));
+  renameSync(dir,dir+"-old");
+  mkdirSync(dir);
+  assert(!A.valid && B.valid);
+  assert.throws(()=>catalog.allow(scope.id,"A","full",folder));
+});

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { utilityProcess, type UtilityProcess } from "electron";
 import type { AccessLevel, Citation, Format } from "../../../shared/projects";
 import { ProjectCatalog, type Authorization } from "./catalog";
-import { type Safety, type Scope } from "./paths";
+import { type Safety, type Scope, type Folder } from "./paths";
 import type { Method, Operations, Request, Response } from "./rpc";
 
 export type ProjectChange={semantic?:boolean;enabled?:boolean;formats?:Format[];exclude?:string;include?:string};
@@ -149,16 +149,16 @@ export class Projects {
     }
     if(patch!=="remove" && this.catalog.get(id,true).enabled) await this.ensure(this.catalog.get(id));
   }
-  allow(id:string,owner:string,level:AccessLevel) {
-    this.catalog.allow(id,owner,level);
+  allow(id:string,owner:string,level:AccessLevel,folder?:Folder) {
+    this.catalog.allow(id,owner,level,folder);
     this.changed(id);
   }
   /** Desktop-only local search. Outbound requests must go through a separate checked grant. */
   refresh(id:string) {return this.request(id,"refresh",{retry:true});}
-  list(id:string,offset?:number,limit?:number) {return this.request(id,"list",{offset,limit});}
-  search(id:string,q:string,limit?:number) {return this.request(id,"search",{q,limit});}
-  read(id:string,c:Citation,limit?:number) {return this.request(id,"read",{id:c.id,version:c.version,start:c.part,limit});}
-  validate(id:string,refs:Pick<Citation,"id"|"version">[]) {return this.request(id,"validate",{refs});}
+  list(id:string,offset?:number,limit?:number,folder?:string) {return this.request(id,"list",{offset,limit,folder});}
+  search(id:string,q:string,limit?:number,folder?:string) {return this.request(id,"search",{q,limit,folder});}
+  read(id:string,c:Citation,limit?:number,folder?:string) {return this.request(id,"read",{id:c.id,version:c.version,start:c.part,limit,folder});}
+  validate(id:string,refs:Pick<Citation,"id"|"version">[],folder?:string) {return this.request(id,"validate",{refs,folder});}
   authorize(a:Authorization) {if(!this.catalog.valid(a)) throw unavailable();}
   stop() {
     this.closed=true;

@@ -14,7 +14,7 @@ import { draftScope } from "../shared/types";
 import { ChatWorkspaces, managedRoots, uuid, assertExternalSource, type ChatLaunch } from "./custom/chat-workspaces";
 import { importModel } from "./custom/memory/model-files";
 import { Projects, type ProjectChange } from "./custom/memory/service";
-import { allowed, sourceKind, verifyRoot } from "./custom/memory/paths";
+import { allowed, grantFolder, sourceKind, verifyRoot } from "./custom/memory/paths";
 import type { AccessLevel, Citation, Format } from "../shared/projects";
 import { saveCopy } from "./custom/save-copy";
 import type { FirstMessage, ChatTarget, DraftOptions, ChatDraft, ConversationScope, FilesTarget } from "../shared/types";
@@ -1749,23 +1749,33 @@ if (primaryInstance) app.whenReady().then(async () => {
   });
   handle("createProject",(ticket:string,name:string,formats:Format[])=>projectService().add(ticket,name,formats));
   handle("configureProject",(id:string,patch:ProjectChange|"remove"|"rebuild")=>projectService().configure(id,patch));
-  handle("allowProject",async (id:string,owner:string,level:AccessLevel)=>{
+  const grantRequests=new Map<string,symbol>();
+  handle("allowProject",async (id:string,owner:string,level:AccessLevel,pickFolder=false)=>{
     checkOrigin(owner);
     const service=projectService();
+    const key=JSON.stringify([id,owner]),ticket=Symbol();
+    grantRequests.set(key,ticket);
     if(level==="local") return service.allow(id,owner,level);
     const p=service.catalog.get(id);
     const c=connectionById(owner);
     const destination=connectionScope(c);
+    let folder;
+    if(pickFolder) {
+      const picked=await dialog.showOpenDialog(win!,{title:"选择给此连接的项目子文件夹",defaultPath:p.root,properties:["openDirectory"]});
+      if(picked.canceled || !picked.filePaths[0] || grantRequests.get(key)!==ticket)return;
+      folder=grantFolder(p,picked.filePaths[0]);
+    }
     const answer=await dialog.showMessageBox(win!,{type:"question",
       message:"允许「"+c.name+"」使用「"+p.name+"」的资料？",
       detail:[c.kind==="direct"?c.serverUrl:c.host,c.apiBaseUrl,
+        folder?"只包括子目录 "+folder.rel+" 及其有依据的决定。":"整个项目的获准资料及共享决定。",
         level==="full"?"发送相关摘录，并允许模型按需分页读取获准的正文。":"仅发送相关摘录，不允许按需读取全文。",
         "资料将到达服务器和模型提供方。关闭应用或 24 小时后失效。撤销无法收回已经发出的内容。"].filter(Boolean).join("\n"),
       buttons:["取消","允许"],defaultId:0,cancelId:0});
     if(answer.response!==1) return;
     checkOrigin(owner);
-    if(destination!==connectionScope(connectionById(owner)) || p.epoch!==service.catalog.get(id).epoch) throw new Error("授权范围已变化");
-    service.allow(id,owner,level);
+    if(grantRequests.get(key)!==ticket || destination!==connectionScope(connectionById(owner)) || p.epoch!==service.catalog.get(id).epoch) throw new Error("授权范围已变化");
+    service.allow(id,owner,level,folder);
   });
   handle("refreshProject",(id:string)=>projectService().refresh(id));
   handle("projectSources",(id:string,offset?:number,limit?:number)=>projectService().list(id,offset,limit));

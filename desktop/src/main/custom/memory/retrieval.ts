@@ -3,7 +3,7 @@ import { exactKeys, normalize } from "./lexical";
 import { bounded, type ProjectIndex } from "./project-index";
 
 export type Method="lexical"|"vector"|"fusion"|"hybrid";
-export type SearchOptions={method?:Method;signal?:AbortSignal;timeout?:number};
+export type SearchOptions={folder?:string;method?:Method;signal?:AbortSignal;timeout?:number};
 // Ordinary activity vocabulary, never a person, a place, or an assignment from a project.
 const topics=[
   "住宿 过夜 下榻 留宿 入住 住哪 旅馆 宾馆 酒店 民宿 lodging overnight accommodation",
@@ -53,37 +53,37 @@ export function fuse(lists:Match[][]) {
   });
   return [...byId.values()].sort((a,b)=>b.score-a.score).map(v=>v.hit);
 }
-export async function retrieve(db:ProjectIndex,q:string,limit=10,{method="hybrid",signal,timeout=600}:SearchOptions={}):Promise<SearchResult> {
+export async function retrieve(db:ProjectIndex,q:string,limit=10,{folder,method="hybrid",signal,timeout=600}:SearchOptions={}):Promise<SearchResult> {
   if(typeof q!=="string"||q.length>512)throw new Error("查询限 512 字");
   signal?.throwIfAborted();
   const query=q.trim(), amount=bounded(limit,10,80,1), n=Math.max(20,amount);
   const exact=exactKeys(query).length>0;
   const short=[...query].length<=2;
   if(!query || exact || short || method==="lexical") {
-    const result=db.lookup(query,amount);
+    const result=db.lookup(query,amount,folder);
     return {...result,method:exact?"编号精确匹配":"词法"};
   }
-  const hasVectors=!!db.coverage().semantic?.done;
+  const hasVectors=!!db.coverage(folder).semantic?.done;
   let vector:Match[]=[],late=false;
   if(hasVectors) {
     const budget=new AbortController();
     let timer:NodeJS.Timeout|undefined;
     const stop=signal?AbortSignal.any([signal,budget.signal]):budget.signal;
     try{
-      vector=await Promise.race([db.semantic(query,n,stop),new Promise<never>((_,reject)=>{
+      vector=await Promise.race([db.semantic(query,n,stop,folder),new Promise<never>((_,reject)=>{
         timer=setTimeout(()=>{budget.abort();reject(new Error("timeout"));},timeout);
       })]);
     } catch {late=true;}
     finally {clearTimeout(timer);}
   }
   signal?.throwIfAborted();
-  if(method==="vector")return {matches:vector.slice(0,amount),coverage:db.coverage(),method:vector.length?"语义":"语义不可用"};
-  const base=db.lookup(query,n);
+  if(method==="vector")return {matches:vector.slice(0,amount),coverage:db.coverage(folder),method:vector.length?"语义":"语义不可用"};
+  const base=db.lookup(query,n,folder);
   const groups=method==="hybrid"?concepts(query):[];
   const lists=[base.matches];
-  if(groups.length)lists.push(db.lookup(groups.flat().join(" ").slice(0,512),n).matches);
+  if(groups.length)lists.push(db.lookup(groups.flat().join(" ").slice(0,512),n,folder).matches);
   if(vector.length)lists.push(vector);
   const matches=diverse(fuse(lists),amount);
   const label=vector.length ? "词法 + 本地语义" : late ? "语义超时或不可用 · 词法" : "词法";
-  return {matches,coverage:db.coverage(),method:label+(groups.length?" + 关联词":"")};
+  return {matches,coverage:db.coverage(folder),method:label+(groups.length?" + 关联词":"")};
 }

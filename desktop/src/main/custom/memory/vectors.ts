@@ -63,13 +63,16 @@ export class Vectors {
       if(this.task===controller){this.task=undefined;this.notify();}
     });
   }
-  async nearest(query:string,limit:number,signal?:AbortSignal) {
+  async nearest(query:string,limit:number,signal?:AbortSignal,folder?:string) {
     if(!this.encode || this.state==="failed" || !this.progress().done)return [];
     const q=await this.encode(query,true,signal);
     signal?.throwIfAborted();
     const best:{key:number;score:number}[]=[];
     // Per-project table only. Bound candidate memory and fetch full source text just for the top hits.
-    for(const {chunk,value} of this.db.prepare("SELECT chunk,value FROM vectors").iterate()) {
+    const rows=folder ?
+      this.db.prepare("SELECT v.chunk,v.value FROM vectors v JOIN parts p ON p.id=v.chunk JOIN sources s ON s.id=p.source WHERE instr(s.rel,?)=1").iterate(folder+"/") :
+      this.db.prepare("SELECT chunk,value FROM vectors").iterate();
+    for(const {chunk,value} of rows) {
       if(!(value instanceof Uint8Array) || value.byteLength!==dimension*4) continue;
       const bytes=value.byteOffset%4 ? value.slice() : value;
       const score=cosine(q,new Float32Array(bytes.buffer,bytes.byteOffset,dimension));

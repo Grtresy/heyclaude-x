@@ -76,3 +76,22 @@ test("a slow model cannot block lexical lookup or revive cancelled queries",asyn
   c.abort();
   await assert.rejects(pending);
 });
+
+test("directory filtering happens before lexical, short word and semantic candidate truncation",async t=>{
+  const {scope,catalog,file}=projectLab(t);
+  for(let i=1;i<=85;i++)file("A%_x/"+i+".md","H-01 住宿方案");
+  file("A%_/行程.md","H-01 住宿方案是次日归队");
+  const db=new ProjectIndex(scope,catalog.home,undefined,undefined,async(s,q)=>vector(q||s.length<10?0:1));
+  t.after(()=>db.close());
+  await db.scan();
+  await db.encoded();
+  const folder="A%_";
+  assert.equal(db.list(0,10,folder).total,1);
+  for(const method of ["lexical","vector","fusion","hybrid"] as const) {
+    for(const query of ["H-01","住","住宿方案"]) {
+      const r=await retrieve(db,query,5,{method,folder});
+      assert.equal(r.coverage.total,1);
+      assert.deepEqual(r.matches.map(m=>m.source.name),["A%_/行程.md"]);
+    }
+  }
+});

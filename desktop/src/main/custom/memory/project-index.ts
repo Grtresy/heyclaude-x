@@ -150,21 +150,21 @@ export class ProjectIndex {
     try { checkFile(this.scope,r.rel,r.stamp); return true; }
     catch { this.invalidateRow(r); this.notify(); return false; }
   }
-  coverage():Coverage {
+  coverage(folder?:string):Coverage {
     const c:Coverage={semantic:this.vectors.progress(),total:0,complete:0,partial:0,skipped:0,failed:0,pending:0,
       ignored:this.ignored,clipped:this.clipped,scanning:!!this.task,lastScan:this.lastScan,error:this.error};
-    for(const row of this.db.prepare("SELECT state, count(*) AS n FROM sources GROUP BY state").all()) {
+    for(const row of this.db.prepare("SELECT state, count(*) AS n FROM sources WHERE instr(rel,?)=1 GROUP BY state").all(folder?folder+"/":"")) {
       const state=row.state as Source["state"];
       c[state==="ready"?"complete":state]=Number(row.n);
       c.total+=Number(row.n);
     }
     return c;
   }
-  list(offset=0,limit=50):SourcePage {
+  list(offset=0,limit=50,folder?:string):SourcePage {
     if(this.closed || !this.scope.enabled) throw new Error("项目没有启用");
-    const coverage=this.coverage();
-    const rows=this.ready ? this.db.prepare("SELECT * FROM sources ORDER BY rel LIMIT ? OFFSET ?")
-      .all(bounded(limit,50,100,1),bounded(offset,0,100_000)) as unknown as Row[] : [];
+    const coverage=this.coverage(folder);
+    const rows=this.ready ? this.db.prepare("SELECT * FROM sources WHERE instr(rel,?)=1 ORDER BY rel LIMIT ? OFFSET ?")
+      .all(folder?folder+"/":"",bounded(limit,50,100,1),bounded(offset,0,100_000)) as unknown as Row[] : [];
     return { sources:rows.map(source),total:this.ready?coverage.total:0,coverage };
   }
 
@@ -260,37 +260,37 @@ export class ProjectIndex {
       if(this.task===job){this.task=undefined; if(!this.closed) this.notify();}
     }
   }
-  private requireSource(id:string,version:string) {
+  private requireSource(id:string,version:string,folder?:string) {
     this.assertUsable();
     const row=this.row(id);
-    if(!row || row.version!==version || !this.current(row)) throw new Error("来源已改变、被撤销或不可读取");
+    if(!row || folder && !row.rel.startsWith(folder+"/") || row.version!==version || !this.current(row)) throw new Error("来源已改变、被撤销或不可读取");
     return row;
   }
-  async validate(citations:readonly Pick<Citation,"id"|"version">[]) {
+  async validate(citations:readonly Pick<Citation,"id"|"version">[],folder?:string) {
     this.assertUsable();
     const generation=this.generation;
     const refs=[...new Map(citations.map(c=>[c.id+":"+c.version,c])).values()];
     for (const c of refs) {
-      const r=this.requireSource(c.id,c.version);
+      const r=this.requireSource(c.id,c.version,folder);
       const bytes=await readSource(this.scope,r);
       if(this.closed || this.generation!==generation || sha(bytes)!==r.digest) throw new Error("来源已改变");
     }
     // The first file could have moved while the last hash was being checked.
     this.assertUsable();
-    for (const c of refs) this.requireSource(c.id,c.version);
+    for (const c of refs) this.requireSource(c.id,c.version,folder);
   }
-  read(id:string,version:string,start=0,limit=16):Reading {
-    const r=this.requireSource(id,version);
+  read(id:string,version:string,start=0,limit=16,folder?:string):Reading {
+    const r=this.requireSource(id,version,folder);
     const rows=this.db.prepare("SELECT * FROM parts WHERE source=? AND part>=? ORDER BY part LIMIT ?")
       .all(r.id,bounded(start,0,Math.max(0,r.count-1)),bounded(limit,16,64,1)) as unknown as Hit[];
     const next=start+rows.length;
     return {source:source(r),passages:rows.map(passage),next:next<r.count ? next : undefined};
   }
   encoded(){return this.vectors.settled();}
-  async semantic(q:string,limit=20,signal?:AbortSignal):Promise<Match[]> {
+  async semantic(q:string,limit=20,signal?:AbortSignal,folder?:string):Promise<Match[]> {
     this.assertUsable();
     const generation=this.generation;
-    const rows=await this.vectors.nearest(q,bounded(limit,20,80,1),signal);
+    const rows=await this.vectors.nearest(q,bounded(limit,20,80,1),signal,folder);
     signal?.throwIfAborted();
     this.assertUsable();
     if(generation!==this.generation)throw new Error("来源已改变");
@@ -298,22 +298,23 @@ export class ProjectIndex {
     const matches:Match[]=[];
     for(const key of rows) {
       const row=read.get(key) as unknown as Hit|undefined;
-      if(row && this.current(row) && exactAllowed(q,row.rel+"\n"+(row.heading??"")+"\n"+row.body))
+      if(row && (!folder || row.rel.startsWith(folder+"/")) && this.current(row) && exactAllowed(q,row.rel+"\n"+(row.heading??"")+"\n"+row.body))
         matches.push({...passage(row),source:source(row)});
     }
     return matches;
   }
-  lookup(q:string,limit=10):SearchResult {
+  lookup(q:string,limit=10,folder?:string):SearchResult {
     this.assertUsable();
     if(typeof q!=="string" || q.length>512) throw new Error("查询限 512 字");
     limit=bounded(limit,10,80,1);
     const query=expression(q);
+    const prefix=folder?folder+"/":"";
     const fields="SELECT s.*,p.part,p.locator,p.heading,p.body FROM parts p JOIN sources s ON s.id=p.source ";
-    const hits=(query ? this.db.prepare(fields+"JOIN ft ON ft.rowid=p.id WHERE ft MATCH ? ORDER BY bm25(ft,2,1,12,3),s.rel,p.part LIMIT ?")
-      .all(query,Math.max(48,limit*2)) : []) as unknown as Hit[];
+    const hits=(query ? this.db.prepare(fields+"JOIN ft ON ft.rowid=p.id WHERE ft MATCH ? AND instr(s.rel,?)=1 ORDER BY bm25(ft,2,1,12,3),s.rel,p.part LIMIT ?")
+      .all(query,prefix,Math.max(48,limit*2)) : []) as unknown as Hit[];
     const needle=normalize(q.trim());
-    if(needle && needle.length<=2) hits.push(...this.db.prepare(fields+"WHERE instr(lower(p.body),?)>0 OR instr(lower(s.rel),?)>0 ORDER BY s.rel,p.part LIMIT ?")
-      .all(needle,needle,limit) as unknown as Hit[]);
+    if(needle && needle.length<=2) hits.push(...this.db.prepare(fields+"WHERE instr(s.rel,?)=1 AND (instr(lower(p.body),?)>0 OR instr(lower(s.rel),?)>0) ORDER BY s.rel,p.part LIMIT ?")
+      .all(prefix,needle,needle,limit) as unknown as Hit[]);
     const seen=new Set<string>();
     const live=new Map<string,boolean>();
     const matches:Match[]=[];
@@ -337,6 +338,6 @@ export class ProjectIndex {
       matches.push({...hit,source:source(row)});
       if(matches.length===limit) break;
     }
-    return {matches,coverage:this.coverage(),method:"词法"};
+    return {matches,coverage:this.coverage(folder),method:"词法"};
   }
 }

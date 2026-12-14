@@ -139,6 +139,8 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
   const live=useRef(false);
   useEffect(()=>{live.current=true;return ()=>{live.current=false;};},[]);
   const [tab,setTab]=useState(initial?.tab??"sources");
+  const [subset,setSubset]=useState(!!p.accessFolder);
+  useEffect(()=>setSubset(!!p.accessFolder),[p.id,p.accessFolder,owner?.id]);
   const [offset,setOffset]=useState(0);
   const [query,setQuery]=useState("");
   const [listing,setListing]=useState<SourcePage>();
@@ -231,11 +233,14 @@ function ProjectDetails({installed,p,library,start,act,busy,removed,owner,canQuo
       <p>{installed?"文件和问题在本机编码，可能增加内存和索引时间。":"从左下角「本地语义模型」导入 E5 后可启用。"}
         默认关闭。变更会重建此项目的索引并重置发送许可。语义匹配仍可能漏掉证据，请核对原文。</p>
       {owner && <><h3>当前连接 · {owner.name}</h3>
+        <p>已生效范围　{p.access==="local"?"未允许发送":p.accessFolder?"仅 "+p.accessFolder:"全部已纳入的资料"}</p>
+        <label><input type="checkbox" data-testid="folder-grant" checked={subset} disabled={!canRead||busy} onChange={e=>setSubset(e.target.checked)}/>
+          下次授权时只选择一个子文件夹</label>
         <div className="access-level">{(["local","excerpts","full"] as AccessLevel[]).map(level=><button key={level} aria-pressed={level===p.access}
           disabled={busy || (!canRead && level!=="local")} data-testid={"access-"+level}
-          onClick={()=>void act(()=>api.allowProject(p.id,owner.id,level))}>{accessLabel[level]}</button>)}</div>
+          onClick={()=>void act(()=>api.allowProject(p.id,owner.id,level,subset))}>{accessLabel[level]}</button>)}</div>
         <p>授权只对本次应用运行有效，最长 24 小时。摘录用于自动参考。按需阅读还允许模型搜索并分段查看获准正文，可能增加输入和推理费用。实际发送取决于服务器能力和会话开关。</p>
-        <p>选择「仅本机」立即停止后续自动读取。已发送内容可能仍在远端会话中。修改范围会重置发送授权。</p></>}
+        <p>限定子文件夹会跳过独立声明和对话历史。手动引用会随消息发送。选择「仅本机」立即停止后续自动读取。已发送内容可能仍在远端会话中。修改范围会重置发送授权。</p></>}
       <h3>已排除的位置</h3>
       {!p.excluded.length && <p>尚无手动排除项。</p>}
       {p.excluded.map(name=><div key={name} className="source-row"><span>{name}</span>

@@ -50,6 +50,14 @@ export function projectRoot(raw:string, safety:Safety, others:readonly Scope[] =
 export function verifyRoot(scope:Scope) {
   if (realpathSync.native(scope.root) !== scope.root || realDirectory(scope.root) !== scope.identity) throw new Error("项目目录已移动或身份改变");
 }
+export type Folder = {rel:string;identity:string};
+export function grantFolder(scope:Scope,dir:string):Folder {
+  verifyRoot(scope);
+  const rel=path.relative(scope.root,dir).split(path.sep).join("/");
+  if(!allowed(scope,rel) || path.join(scope.root,rel)!==dir || realpathSync.native(dir)!==dir || credentialPathReason(dir))
+    throw new Error("请在已纳入的项目内选择可用的子文件夹");
+  return {rel,identity:realDirectory(dir)};
+}
 export type Entry = { rel:string; size:number; stamp:string; kind:string; skip?:string };
 export const sourceKind = (rel:string) => path.posix.extname(rel).slice(1).toLowerCase().replace(/^markdown$/,"md");
 const tracked = new Set<string>([...formats,"xlsx","pptx","doc","xls","ppt","rtf","csv","odt","pages","numbers"]);

@@ -4,7 +4,7 @@ import path from "node:path";
 import { formats, type Format, type AccessLevel, type Project } from "../../../shared/projects";
 import { writePrivateAtomic } from "../../state-files";
 import { uuid } from "../chat-workspaces";
-import { legalRelative, projectRoot, sha, verifyRoot, type Safety, type Scope } from "./paths";
+import { grantFolder, type Folder, legalRelative, projectRoot, sha, verifyRoot, type Safety, type Scope } from "./paths";
 
 const privateName = "project-memory";
 export const databaseHome = (userData:string) => path.join(userData,privateName);
@@ -42,6 +42,7 @@ export interface Authorization {
   projectId:string;
   owner:string;
   destination:string;
+  folder?:Folder;
   level:Exclude<AccessLevel,"local">;
   epoch:string;
   id:string;
@@ -104,8 +105,8 @@ export class ProjectCatalog {
     return this.all.map(({id,root,name,formats,enabled,excluded,semantic})=>{
       let unavailable=false;
       try { verifyRoot(this.get(id,true)); } catch { unavailable=true; }
-      const access = !unavailable && owner ? this.access(id,owner)?.level ?? "local" : "local";
-      return {id,name,root,formats,enabled,excluded,access,unavailable,semantic};
+      const grant = !unavailable && owner ? this.access(id,owner) : undefined;
+      return {id,name,root,formats,enabled,excluded,access:grant?.level??"local",accessFolder:grant?.folder?.rel,unavailable,semantic};
     });
   }
   inspect(root:string) { return projectRoot(root,this.safety,this.data.projects); }
@@ -144,25 +145,36 @@ export class ProjectCatalog {
     this.revoke(id);
     this.publish(this.data.projects.filter(p=>p.id!==id),true);
   }
-  allow(id:string,owner:string,level:AccessLevel) {
+  allow(id:string,owner:string,level:AccessLevel,folder?:Folder) {
     this.revoke(id,owner);
     if (level==="local") return;
     if (!owner || !["excerpts","full"].includes(level)) throw new Error("无效授权");
     const p=this.get(id);
-    const next:Authorization={projectId:id,owner,level,destination:sha(this.endpoint(owner)),epoch:p.epoch,
+    if(folder && !this.sameFolder(p,folder))throw new Error("授权子目录已变化");
+    const next:Authorization={folder:folder&&{...folder},projectId:id,owner,level,destination:sha(this.endpoint(owner)),epoch:p.epoch,
       id:randomUUID(),expires:Date.now()+24*3600_000};
     this.grants.set(this.key(id,owner),next);
-    return {...next};
+    return structuredClone(next);
+  }
+  private sameFolder(scope:Scope,folder:Folder){
+    const current=grantFolder(scope,path.join(scope.root,folder.rel));
+    return current.rel===folder.rel && current.identity===folder.identity;
   }
   access(id:string,owner:string) {
     const grant=this.grants.get(this.key(id,owner));
     if (!grant) return;
     try {
-      if (this.get(id).epoch===grant.epoch && grant.destination===sha(this.endpoint(owner)) && grant.expires>Date.now()) return {...grant};
+      const scope=this.get(id);
+      if (scope.epoch===grant.epoch && grant.destination===sha(this.endpoint(owner)) && grant.expires>Date.now()
+        && (!grant.folder || this.sameFolder(scope,grant.folder))) return structuredClone(grant);
     } catch { /* connection removed or root is unavailable */ }
     this.revoke(id,owner);
   }
-  valid(a:Authorization) { return this.access(a.projectId,a.owner)?.id===a.id; }
+  valid(a:Authorization) {
+    const live=this.access(a.projectId,a.owner);
+    return !!live && live.id===a.id && live.epoch===a.epoch && live.destination===a.destination &&
+      live.level===a.level && live.expires===a.expires && live.folder?.rel===a.folder?.rel && live.folder?.identity===a.folder?.identity;
+  }
   revoke(id?:string,owner?:string) {
     for (const [key,g] of this.grants) if ((!id || g.projectId===id) && (!owner || g.owner===owner)) this.grants.delete(key);
   }

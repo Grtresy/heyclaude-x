@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { makeDocx,makePdf,wordParagraph } from "../../test/fixtures/documents";
 import { desktopLab } from "./fixtures/desktop-lab";
@@ -59,7 +59,13 @@ try {
   await assert.rejects(page.evaluate(([id,c])=>window.heyclaude.projectRead(id,c),[project,{...changed.source,part:0}] as const));
   await confirm(async()=> (await search("新增路标")).matches[0]?.source.name==="modified.txt","rename missed");
   console.log("PASS external 100 KiB edit in "+elapsed+" ms, rename and old reference rejected");
+  const folder=path.join(dir,"会议");
+  mkdirSync(folder);
+  await lab.app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},folder);
+  await page.evaluate(id=>window.heyclaude.allowProject(id,"local","excerpts",true),project);
+  assert.equal((await page.evaluate(()=>window.heyclaude.projects()))[0].accessFolder,"会议");
   await page.evaluate(id=>window.heyclaude.allowProject(id,"local","full"),project);
+  assert.equal((await page.evaluate(()=>window.heyclaude.projects()))[0].accessFolder,undefined);
   assert.equal((await page.evaluate(()=>window.heyclaude.projects()))[0].access,"full");
   await page.evaluate(id=>window.heyclaude.configureProject(id,{exclude:"modified.txt"}),project);
   await confirm(async()=>{const c=(await get()).coverage;return !c.scanning && c.complete===3;},"exclusion failed");
