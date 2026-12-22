@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <!-- macOS 应用图标原稿：1024 画布、824 内容区、圆角 185（Apple 图标网格）。导出 16–1024 各尺寸生成 .icns；
+       16/32 px 请改用 hcx-mark-small.svg 的笔画（不剪缺口）。 -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cf6d45"/><stop offset="1" stop-color="#a1472a"/></linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <mask id="weave" maskUnits="userSpaceOnUse" x="0" y="0" width="48" height="48">
+      <rect width="48" height="48" fill="#fff"/>
+      <path d="M11.5 10Q29 18 36.5 37.5" stroke="#000" stroke-width="12.5" stroke-dasharray="0 13 14 100"/>
+    </mask>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#gloss)"/>
+  <rect x="101" y="101" width="822" height="822" rx="184" stroke="#000" stroke-opacity=".12" stroke-width="2"/>
+  <svg x="252" y="252" width="520" height="520" viewBox="0 0 48 48">
+    <path d="M38 11.5Q30 29 10.5 36.5" stroke="#fbf3ea" stroke-width="6.2" stroke-linecap="round" mask="url(#weave)"/>
+    <path d="M11.5 10Q29 18 36.5 37.5" stroke="#fbf3ea" stroke-width="6.2" stroke-linecap="round"/>
+  </svg>
+</svg>

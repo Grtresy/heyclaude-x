@@ -1,28 +1,46 @@
 #!/bin/bash
-# Rebuild the app icon from the full-bleed artwork (packaging/icon-art.png, 1024x1024, no rounded corners):
-#   packaging/icon.icns     the packaged app's icon (scripts/package-app.mjs)
-#   packaging/icon-dev.png  the Dock icon of `npm run dev` (src/main/index.ts)
-# Shape: Apple's macOS icon grid, an 824x824 rounded square (radius 185) centred on a 1024 canvas with a soft drop
-# shadow. Needs ImageMagick 7 (`magick`) besides the system's iconutil. Run it only when the artwork changes; the
-# outputs are committed, so packaging does not need ImageMagick.
+# Rebuild the macOS assets with Xcode and Playwright Chromium (or set HCX_CHROMIUM).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-art=packaging/icon-art.png
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+node scripts/render-icon.mjs "$tmp"
+xcrun actool "$tmp/Icons.xcassets" --compile "$tmp" --platform macosx --target-device mac \
+  --minimum-deployment-target 26.0 --app-icon Icon --include-all-app-icons \
+  --output-partial-info-plist "$tmp/icon.plist" --output-format human-readable-text
+test -s "$tmp/Assets.car"
+iconutil -c icns -o "$tmp/hcx.icns" "$tmp/icon.iconset"
+cp "$tmp/Assets.car" packaging/
+cp "$tmp/hcx.icns" packaging/icon.icns
+cp "$tmp/icon.iconset/icon_512x512@2x.png" packaging/icon-art.png
+cp "$tmp/icon.iconset/icon_512x512.png" packaging/icon-dev.png
 
-magick -size 824x824 xc:none -fill white -draw "roundrectangle 0,0 823,823 185,185" "$tmp/mask.png"
-magick "$art" -resize 824x824 -alpha set "$tmp/mask.png" -compose DstIn -composite "$tmp/body.png"
-magick -size 1024x1024 xc:none \
-  \( "$tmp/body.png" -background black -shadow 30x10+0+0 \) -gravity center -geometry +0+10 -compose Over -composite \
-  "$tmp/body.png" -gravity center -geometry +0+0 -composite -depth 8 -strip "$tmp/icon-1024.png"
-
-set_dir="$tmp/icon.iconset"
-mkdir "$set_dir"
-for size in 16 32 128 256 512; do
-  magick "$tmp/icon-1024.png" -resize "${size}x${size}" -strip "$set_dir/icon_${size}x${size}.png"
-  magick "$tmp/icon-1024.png" -resize "$((size * 2))x$((size * 2))" -strip "$set_dir/icon_${size}x${size}@2x.png"
-done
-/usr/bin/iconutil -c icns -o packaging/icon.icns "$set_dir"
-cp "$set_dir/icon_512x512.png" packaging/icon-dev.png
-ls -l packaging/icon.icns packaging/icon-dev.png
+# Windows retains its existing artwork unless explicitly rebuilding both platforms.
+if [[ "${1:-}" == "--with-windows" ]]; then
+  set_dir="$tmp/icon.iconset"
+# ICO directory followed by PNG frames (a zero width byte denotes 256 pixels).
+node --input-type=module - "$set_dir" "$tmp/icon.ico" <<'JS'
+import { readFileSync, writeFileSync } from "node:fs";
+const [, , dir, output] = process.argv;
+const sizes = [16, 32, 64, 128, 256];
+const header = Buffer.alloc(6 + 16 * sizes.length);
+header.writeUInt16LE(1, 2);
+header.writeUInt16LE(sizes.length, 4);
+let offset = header.length;
+const frames = sizes.map((size, i) => {
+  const name = size === 64 ? "32x32@2x" : `${size}x${size}`;
+  const png = readFileSync(`${dir}/icon_${name}.png`);
+  const entry = 6 + 16 * i;
+  header[entry] = header[entry + 1] = size % 256;
+  header.writeUInt16LE(1, entry + 4);
+  header.writeUInt16LE(32, entry + 6);
+  header.writeUInt32LE(png.length, entry + 8);
+  header.writeUInt32LE(offset, entry + 12);
+  offset += png.length;
+  return png;
+});
+writeFileSync(output, Buffer.concat([header, ...frames]));
+JS
+  cp "$tmp/icon.ico" packaging/
+fi

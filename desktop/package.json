@@ -1,6 +1,6 @@
 {
-  "name": "heyclaude-desktop",
-  "version": "0.1.0",
+  "name": "heyclaude-x",
+  "version": "0.2.4",
   "private": true,
   "description": "heyClaude desktop client",
   "type": "module",
@@ -14,12 +14,14 @@
     "package": "node scripts/package-app.mjs",
     "package:trial": "node scripts/package-app.mjs --trial",
     "test": "tsx --import ./test/fixtures/host-path.mjs --test test/*.test.ts",
+    "test:memory-eval": "node --import tsx --import ./test/fixtures/host-path.mjs --test --test-concurrency=1 test/qwen-memory/*.test.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@huggingface/tokenizers": "0.2.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
+    "@yarnpkg/parsers": "3.1.0",
     "diff": "^9.0.0",
     "highlight.js": "^11.12.0",
     "node-pty": "1.1.0",
@@ -30,7 +32,8 @@
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "ws": "^8.23.0"
+    "ws": "^8.23.0",
+    "yauzl": "^3.4.0"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",
@@ -39,6 +42,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
+    "@types/yauzl": "^2.10.3",
     "@vitejs/plugin-react": "^6.3.0",
     "electron": "^45.3.2",
     "electron-vite": "^6.0.0",
@@ -57,7 +61,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CosmoFrontProject/heyclaude-desktop.git",
+    "url": "git+https://github.com/Grtresy/heyclaude-x.git",
     "directory": "desktop"
   }
 }

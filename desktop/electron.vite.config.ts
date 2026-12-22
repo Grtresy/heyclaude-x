@@ -8,6 +8,7 @@ import { updateBuildFromEnv } from "./scripts/update-build-env.mjs";
 const buildManagedServer = {
   name: "managed-server-resource",
   closeBundle() {
+    if(process.platform==="darwin")execFileSync(process.execPath,[fileURLToPath(new URL("./scripts/build-clone.mjs",import.meta.url))],{stdio:"inherit"});
     execFileSync(process.execPath, [fileURLToPath(new URL("../scripts/build-server.mjs", import.meta.url)),
       fileURLToPath(new URL("./out/server", import.meta.url))], { stdio: "inherit" });
   },
@@ -33,6 +34,7 @@ export default defineConfig({
     build: { rollupOptions: { input: {
       index:fileURLToPath(new URL("./src/main/index.ts",import.meta.url)),
       "encoder-worker":fileURLToPath(new URL("./src/main/custom/memory/encoder-worker.ts",import.meta.url)),
+      "session-search-worker":fileURLToPath(new URL("./src/main/session-search-worker.ts",import.meta.url)),
       "memory-worker":fileURLToPath(new URL("./src/main/custom/memory/worker.ts",import.meta.url)),
     }, external: ["ws", "node-pty", "onnxruntime-node"] } } },
   preload: { build: { rollupOptions: { input: {

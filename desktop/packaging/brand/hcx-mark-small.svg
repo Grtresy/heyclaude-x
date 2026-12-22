@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <!-- HCX 标识「交汇」小尺寸版：20px 及以下（菜单栏、16/32 px 图标），不剪缺口、线条加粗。 -->
+  <path d="M38 11.5Q30 29 10.5 36.5" stroke="#b35231" stroke-width="7" stroke-linecap="round"/>
+  <path d="M11.5 10Q29 18 36.5 37.5" stroke="#b35231" stroke-width="7" stroke-linecap="round"/>
+</svg>
