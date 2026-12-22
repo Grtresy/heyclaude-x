@@ -48,6 +48,10 @@ const SHAPES: Record<ServerMsg["type"], Record<string, Check>> = {
   permission_request: { id: str, toolUseId: str, tool: str, input: obj, parentId: opt(str), plan: opt(str), title: opt(str), description: opt(str),
     reason: opt(str), suggestions: opt(Array.isArray), skippable: opt(bool), classifierApprovable: opt(bool) },
   text_delta: { text: str },
+  instruction_worker: {id:str,task:str},
+  instruction_ack: {id:str,revision:str},
+  memory_proof: {messageId:str,digest:str,lookup:opt(str)},
+  memory_action: {id:str,messageId:str,input:obj},
   tool_call: { id: str, name: str, input: obj, parentId: opt(str) },
   server_tool: { id: str, name: str, input: obj, parentId: opt(str) },
   background_agent: { id: str, state: oneOf("running", "completed", "failed", "stopped"), description: opt(str) },
@@ -66,7 +70,7 @@ const SHAPES: Record<ServerMsg["type"], Record<string, Check>> = {
   commands: { commands: (v: unknown) => Array.isArray(v) },
   prompt_suggestion: { text: str },
   next_step: { id: str, recap: str },
-  session_title: { title: str },
+  session_title: { title: str, titleFor: opt(str) },
   side_answer: { id: str, delta: opt(str), text: opt(str), done: opt(bool), error: opt(str), status: opt(num) },
   error: { message: str, code: opt(str), fatal: opt(bool), upgrade: opt(oneOf("client", "server")), protocol: opt(num), minProtocol: opt(num),
     limit: opt(num), reason: opt(str), status: opt(num), errorCode: opt(str) },
@@ -87,6 +91,8 @@ export function parseServerMsg(raw: string): ParsedServerMsg {
   if (!shape) return { ok: false, problem: "unknown_type", ...(type && /^[a-z_]{1,40}$/.test(type) ? { type } : {}) };
   if (message.seq !== undefined && !(Number.isSafeInteger(message.seq) && (message.seq as number) >= 0)) return { ok: false, problem: "bad_shape", type };
   for (const [field, check] of Object.entries(shape)) if (!check(message[field])) return { ok: false, problem: "bad_shape", type };
+  if(type==="memory_action"&&(!USER_MESSAGE_ID.test(String(message.messageId))||!message.id||String(message.id).length>160||
+    message.seq!==undefined||message.parentId!==undefined||JSON.stringify(message.input).length>4096))return {ok:false,problem:"bad_shape",type};
   if(type==="tool_call" && (isProjectTool(message.name) || "projectReadGrant" in message || "messageId" in message)) {
     if(!isProjectTool(message.name)||!grantValid(message.projectReadGrant)||typeof message.messageId!=="string"||
        !USER_MESSAGE_ID.test(message.messageId)||typeof message.id!=="string"||!message.id||message.id.length>160||
@@ -138,7 +144,7 @@ export function errorFrameText(frame: ErrorFrame): string {
     case "auth_failed": return `这一轮没有完成：模型服务拒绝了认证${status}，可能是 API key 无效或过期、登录失效或没有权限。\n请检查设置里的 API key，或服务器上的 Claude 登录。`;
     case "rate_limited": return `这一轮没有完成：模型服务限速${status}，请求或用量超过了限额。\n稍等一会儿再点“继续”。`;
     case "overloaded": return `这一轮没有完成：模型服务暂时过载${status}。\n通常过一会儿就好，稍后点“继续”。`;
-    case "turn_failed": return `这一轮没有完成：模型服务或 Claude Code 报告了错误${status}。\n可以点“继续”重试；反复出现时请查看服务器上的 ~/.heyclaude/logs/server-events.log。`;
+    case "turn_failed": return `这一轮没有完成：模型服务或 Claude Code 报告了错误${status}。\n可以点“继续”重试。`;
     case "images_refused": return "图片的类型、大小或数量超出限制，这条消息整条没有发出。";
     case "agent_failed": return "服务器上的 Claude Code 意外退出，这个会话已结束。";
     case "server_error": return serverErrorText(frame.errorCode);

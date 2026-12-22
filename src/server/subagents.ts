@@ -12,6 +12,9 @@ export const SERVER_TOOLS = ["Agent", "WebSearch", "TodoWrite"];
 export const INTERACTION_TOOLS = ["AskUserQuestion", "ExitPlanMode"];
 export const READ_ONLY_MCP_TOOLS = READ_ONLY_TOOL_NAMES.map((name) => `mcp__local__${name}`);
 export const AGENT_TYPE = "local-task";
+// Match the SDK Agent tool's input schema, which is narrower than the main session's model options.
+const agentModels = new Set(["sonnet", "opus", "haiku", "fable"]);
+const agentEfforts = new Set(["low", "medium", "high", "xhigh", "max"]);
 /**
  * Claude Code's built-in tool a delegated worker calls to hand its final report back to the main agent. It only returns
  * text inside the CLI (no file, shell or network access), so a worker may use it; without it the worker's result never
@@ -36,12 +39,14 @@ export function localAgent(prompt: string): Record<string, AgentDefinition> {
 // SDK permission requests and the client's final hard-rule gate also cover delegated work.
 // background: the client accepts a background worker's calls between turns (ClientCapabilities.backgroundAgents); the
 // model's run_in_background is kept then, otherwise every worker runs in the foreground.
-export const agentGuard = (background: boolean, sessionMessaging = false, localUi = false, projectRead = false): HookCallback => async (event) => {
+export const agentGuard = (background: boolean, sessionMessaging = false, localUi = false, projectRead = false,
+  workerInstructions?: (id:string, task:string)=>Promise<string>): HookCallback => async (event) => {
   if (event.hook_event_name !== "PreToolUse") return {};
   const deny = (reason: string) => ({ hookSpecificOutput: {
     hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: reason,
   } });
   const name=event.tool_name.startsWith("mcp__local__")?event.tool_name.slice("mcp__local__".length):undefined;
+  if(name==="memory_action")return event.agent_id?deny("Main agent only"):{};
   if (isProjectTool(name)) {
     return projectRead && !event.agent_id && validReadParams(name,event.tool_input) ? {} : deny("Only the main agent can request authorized project sources.");
   }
@@ -61,8 +66,18 @@ export const agentGuard = (background: boolean, sessionMessaging = false, localU
   if (!input || typeof input.description !== "string" || typeof input.prompt !== "string") return deny("Agent needs a description and prompt.");
   if (input.isolation != null) return deny("Server worktrees and remote environments are unavailable. Use local-task without isolation.");
   if (input.subagent_type != null && input.subagent_type !== AGENT_TYPE) return deny(`Only the ${AGENT_TYPE} agent is available.`);
+  const { model, effort } = input;
+  if (model !== undefined && (typeof model !== "string" || !agentModels.has(model))) return deny("Unsupported Agent model.");
+  if (effort !== undefined && (typeof effort !== "string" || !agentEfforts.has(effort))) return deny("Unsupported Agent effort.");
+  let guidance = "";
+  if (workerInstructions) {
+    try { guidance = await workerInstructions(event.tool_use_id, input.prompt); }
+    catch { return deny("Worker instructions unavailable. Retry after reconnecting."); }
+  }
   return { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: {
-    description: input.description, prompt: input.prompt, subagent_type: AGENT_TYPE, run_in_background: background && input.run_in_background === true,
+    description: input.description, prompt: input.prompt + guidance, subagent_type: AGENT_TYPE, run_in_background: background && input.run_in_background === true,
+    ...(model !== undefined ? { model } : {}),
+    ...(effort !== undefined ? { effort } : {}),
   } } };
 };
 export const guardAgentTools = agentGuard(false);
@@ -90,7 +105,7 @@ export class ToolAttribution {
     this.waiting.get(id)?.resolve(call);
   }
 
-  async claim(name: ToolName | ProjectTool, extra: unknown, timeoutMs = 5000): Promise<{ id: string; parentId?: string }> {
+  async claim(name: ToolName | ProjectTool | "memory_action", extra: unknown, timeoutMs = 5000): Promise<{ id: string; parentId?: string }> {
     // SDK tool() types extra as unknown. The bundled CLI writes this metadata itself, after any
     // caller metadata; the MCP server passes params._meta through as extra._meta.
     const id = (extra as { _meta?: Record<string, unknown> } | undefined)?._meta?.["claudecode/toolUseId"];

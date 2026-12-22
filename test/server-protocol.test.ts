@@ -264,3 +264,12 @@ test("a server can require a newer client protocol and says which side to upgrad
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
+
+test("turn and server error bodies never include server paths", () => {
+  for (const code of ["turn_failed", "server_error"] as const) {
+    for (const errorCode of [undefined, "ENOSPC", "EACCES", "EIO"]) {
+      const message = errorFrameText({ type: "error", code, errorCode, message: "ignored" });
+      assert.doesNotMatch(message, /\.heyclaude|server-events\.log/);
+    }
+  }
+});

@@ -29,7 +29,7 @@ export interface PermissionRequest {
 }
 
 /** Tools that run on the user's computer (forwarded to the client). */
-export const SESSION_PEER_TOOLS = ["list_sessions", "send_to_session", "start_session"] as const;
+export const SESSION_PEER_TOOLS = ["list_sessions", "read_session", "send_to_session", "start_session"] as const;
 export type SessionPeerTool = typeof SESSION_PEER_TOOLS[number];
 export const isSessionPeerTool = (name: string): name is SessionPeerTool => SESSION_PEER_TOOLS.some(tool => tool === name);
 
@@ -50,7 +50,7 @@ export type ToolName = SessionPeerTool | LocalUiTool | "read_file" | "write_file
   | "notebook_edit" | "enter_worktree" | "exit_worktree" | "lsp";
 
 /** Safe local reads; web_fetch also reads, but its open-world access still needs the client gate. */
-export const READ_ONLY_TOOL_NAMES: readonly ToolName[] = ["list_sessions", "read_file", "glob", "grep", "task_output", "list_scheduled_tasks", "lsp",
+export const READ_ONLY_TOOL_NAMES: readonly ToolName[] = ["list_sessions", "read_session", "read_file", "glob", "grep", "task_output", "list_scheduled_tasks", "lsp",
   ...LOCAL_UI_READ_ONLY_TOOLS];
 export const READ_ONLY_TOOLS: ReadonlySet<ToolName> = new Set(READ_ONLY_TOOL_NAMES);
 
@@ -76,6 +76,11 @@ export type UserImageBlock = Extract<ToolResultContentBlock, { type: "image" }>;
 
 /** Keep complete results cached locally; downgrade only the wire copy for an older server. */
 export function toolResultForServer(result: ToolResult, supportsContent: boolean): ToolResult {
+  // Client command metrics belong to the local transcript only, including on replay.
+  if ("commandResult" in result) {
+    const { commandResult: _, ...wire } = result;
+    result = wire;
+  }
   if (supportsContent || !result.content) return result;
   const image = result.content.some((block) => block.type === "image");
   return { text: result.text + (image ? "\nImage content was not sent: this server did not declare image-result support. Upgrade the server to view the image." : ""),
@@ -175,13 +180,19 @@ export interface PlanUsage {
 export interface SubscriptionUsage { plan?: PlanUsage; rate?: RateNotice }
 /** Optional desktop features. A surface alone conveys no data or read grant. */
 interface AssistantCapabilities {
+  instructionsV1?: boolean;
+  instructionIndexV1?: boolean;
   assistantSurfaceV1?: boolean;
   contextV1?: boolean;
   projectReadV1?: boolean;
   projectBriefV1?: boolean;
+  /** Project Chat and Code, layered on projectBriefV1. Does not grant on-demand reads. */
+  personalV1?: boolean; memoryActionV1?: boolean;
+  memoryV2?: boolean;
 }
 export interface ClientCapabilities extends AssistantCapabilities {
   sessionMessaging?: boolean;
+  sessionRead?: boolean;
   /** Understands server `cancel` messages; without it the server never sends one. */
   cancel?: boolean;
   /** Understands `transcript_warning`; without it the server never sends one. */
@@ -204,6 +215,7 @@ export interface ClientCapabilities extends AssistantCapabilities {
   commands?: boolean;
   /** Understands `session_title` (the short title Claude Code generates for the conversation). */
   sessionTitle?: boolean;
+  isolatedTitleV1?: boolean;
   nextStep?: boolean;
   promptSuggestions?: boolean;
   /**
@@ -235,6 +247,7 @@ export interface ClientCapabilities extends AssistantCapabilities {
   localUiAutoVerify?: boolean;
 }
 export interface ServerCapabilities extends AssistantCapabilities {
+  sessionRead?: boolean;
   toolResultContent?: boolean;
   /** Delegated workers may run in the background (see ClientCapabilities.backgroundAgents). */
   backgroundAgents?: boolean;
@@ -273,6 +286,7 @@ export interface ServerCapabilities extends AssistantCapabilities {
   commands?: boolean;
   /** Sends `session_title` when Claude Code has written a title for the conversation (and when it changes). */
   sessionTitle?: boolean;
+  isolatedTitleV1?: boolean;
   nextStep?: boolean;
   promptSuggestions?: boolean;
   /** `turn_end` may carry `usage` (this turn's tokens) and `credentialExpiresAt`. */
@@ -300,6 +314,7 @@ export interface ServerCapabilities extends AssistantCapabilities {
 
 /** Which client flag a server message needs; messages not listed go to every client. */
 export const CLIENT_CAPABILITY: Partial<Record<ServerMsg["type"], keyof ClientCapabilities>> = {
+  instruction_worker: "instructionsV1", instruction_ack: "instructionsV1",
   next_step: "nextStep", prompt_suggestion: "promptSuggestions",
   cancel: "cancel", transcript_warning: "transcriptWarnings", user_message_status: "userMessageStatus",
   subscription_usage: "subscriptionUsage", context_usage: "contextUsage", compaction: "compaction", tool_progress: "toolProgress", thinking_delta: "thinking", model_state: "modelState", commands: "commands", session_title: "sessionTitle",
@@ -320,6 +335,21 @@ export function cleanSessionTitle(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const title = value.replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
   return title ? [...title].slice(0, 80).join("") : undefined;
+}
+/** Only for model-generated titles. User names and peer labels keep their literal text. */
+export function cleanAiTitle(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  let title = value.trim();
+  const label = /^(?:(?:会话|會話|对话|對話|聊天)?(?:标题|標題)|(?:(?:session|chat|conversation|thread)\s+)?title)\s*[:：]\s*/i;
+  const quotes = /^(".*"|'.*'|“.*”|‘.*’|「.*」|『.*』|`.*`)$/su;
+  // A label can be inside or outside the quotes. Never split an arbitrary "Topic: detail".
+  for (let i = 0; i < 4; i++) {
+    const before = title;
+    title = title.replace(label, "").replace(/[。！？，；：.,!?;:]+$/u, "").trim();
+    if (quotes.test(title)) title = title.slice(1, -1).trim();
+    if (title === before) break;
+  }
+  return cleanSessionTitle(title);
 }
 /** One entry of Claude Code's built-in model list (`supportedModels()`). A gateway may not serve every entry. */
 export interface ModelChoice { id: string; name: string; description?: string; resolved?: string; efforts?: EffortLevel[] }
@@ -450,9 +480,9 @@ export function serverErrorText(errorCode?: string) {
   const code = typeof errorCode === "string" && NODE_ERROR_CODE.test(errorCode) ? errorCode : undefined;
   if (code && STORAGE_ERROR_CODES.has(code)) {
     const cause = code === "ENOSPC" ? "服务器磁盘已满" : code === "EDQUOT" ? "服务器磁盘配额已用完" : "服务器的数据目录不可写";
-    return `${cause}（${code}），服务器没能保存会话状态，这个会话已结束。\n清理服务器磁盘或检查 ~/.heyclaude 的权限后，再重新打开会话。`;
+    return `${cause}（${code}），服务器没能保存会话状态，这个会话已结束。\n清理服务器磁盘或检查服务器数据目录的权限后，再重新打开会话。`;
   }
-  return `服务器处理这个会话时出错${code ? `（${code}）` : ""}，这个会话已结束。\n请重新打开会话；反复出现时请查看服务器上的 ~/.heyclaude/logs/server-events.log。`;
+  return `服务器处理这个会话时出错${code ? `（${code}）` : ""}，这个会话已结束。\n请重新打开会话。`;
 }
 
 /** The server refuses a new session because it already runs as many as its memory allows (issue #16). */
@@ -510,13 +540,14 @@ export type ClientMsg =
   // ready.capabilities.userMessageIds is true; older servers ignore it.
   // content (issue #21): images the user pasted or dropped, only for a server whose ready.capabilities.userImages is
   // true; older servers ignore it. The text stays in `text`.
-  | { type: "user_message"; text: string; events?: ClientEvent[]; plan?: boolean; id?: string; content?: UserImageBlock[];
-      contextV1?: import("./project-context.js").ProjectContext; projectReadGrant?: string }
-  | ({ type: "tool_result"; id: string } & ToolResult)
+  | { type: "user_message"; text: string; titleInput?: string; events?: ClientEvent[]; plan?: boolean; id?: string; content?: UserImageBlock[];
+      instructions?: import("./project-instructions.js").InstructionPacket;
+      contextV1?: import("./project-context.js").ProjectContext; projectReadGrant?: string; memoryAction?:true }
+  | ({ type: "tool_result"; id: string; instructions?: import("./project-instructions.js").InstructionPacket } & ToolResult)
   | { type: "set_mode"; mode: PermissionMode }
   // unanswered (issue #17): AskUserQuestion questions, by question text, the user skipped or answered in the chat
   // instead. Only for a request with `skippable: true`; such a question needs no entry in updatedInput.answers.
-  | { type: "permission_response"; id: string; decision: "allow" | "deny"; message?: string; remember?: boolean; updatedInput?: Record<string, unknown>;
+  | { type: "permission_response"; id: string; instructions?:import("./project-instructions.js").InstructionPacket; decision: "allow" | "deny"; message?: string; remember?: boolean; updatedInput?: Record<string, unknown>;
       unanswered?: Record<string, Unanswered> }
   | { type: "interrupt" }
   // Issue #18, only for a server whose ready.capabilities say so. compact: manual compaction (`/compact`), ignored while
@@ -540,6 +571,10 @@ export type ServerMsg = (
       interruptedTurn?: boolean }
   | { type: "resync"; sessionId: string; transcriptKept: boolean; reason: string }
   | { type: "transcript_info"; sessionId: string; available: boolean; expiresAt?: number }
+  | {type:"instruction_worker"; id:string; task:string}
+  | {type:"instruction_ack"; id:string; revision:string}
+  | {type:"memory_proof";messageId:string;digest:string;lookup?:string}
+  | {type:"memory_action";id:string;messageId:string;input:Record<string,unknown>}
   | PermissionRequest
   | { type: "text_delta"; text: string }
   | { type: "tool_call"; id: string; name: ToolName; input: Record<string, unknown>; parentId?: string; autoModeVerdict?: unknown }
@@ -582,7 +617,7 @@ export type ServerMsg = (
   // built-in model list. error: the last set_model was refused; the model did not change.
   | { type: "model_state"; model: string; effort: EffortLevel | null; models?: ModelChoice[]; error?: "model_rejected" | "effort_rejected" }
   | { type: "commands"; commands: SlashCommandInfo[] }
-  | { type: "session_title"; title: string }
+  | { type: "session_title"; title: string; titleFor?: string }
   | { type: "prompt_suggestion"; text: string }
   | ({ type: "next_step"; id: string } & NextStep)
   // The answer to `side_question` id: one message with `done: true`, carrying the whole answer in `text` or a fixed

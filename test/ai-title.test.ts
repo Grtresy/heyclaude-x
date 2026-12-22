@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { latestAiTitle } from "../src/server/ai-title.js";
-import { cleanSessionTitle } from "../src/protocol.js";
+import { parseIsolatedTitle } from "../src/server/isolated-title.js";
+import { cleanAiTitle, cleanSessionTitle } from "../src/protocol.js";
 
 const line = (o: unknown) => JSON.stringify(o) + "\n";
 
@@ -33,4 +34,30 @@ test("titles either side shows are one line of at most 80 characters", () => {
   assert.equal(cleanSessionTitle("   "), undefined);
   assert.equal(cleanSessionTitle(42), undefined);
   assert.equal(cleanSessionTitle("字".repeat(100)), "字".repeat(80));
+});
+
+test("generated titles remove only known labels and outer punctuation in either language", () => {
+  for (const [raw, expected] of [
+    ["会话标题：审查项目记忆页面易用性", "审查项目记忆页面易用性"],
+    ["「對話標題：調整側欄！」", "調整側欄"],
+    ["标题: “优化项目搜索”。", "优化项目搜索"],
+    ["Session TITLE： 'Fix login timeout'.", "Fix login timeout"],
+    ["Title: React: Cache invalidation", "React: Cache invalidation"],
+    ["React：性能优化与缓存", "React：性能优化与缓存"],
+    ["Fix C++ and .NET 8.0", "Fix C++ and .NET 8.0"],
+    ["Title case in English", "Title case in English"],
+  ]) {
+    assert.equal(cleanAiTitle(raw), expected);
+    assert.equal(parseIsolatedTitle(raw), expected);
+    assert.equal(parseIsolatedTitle(JSON.stringify({title:raw})), expected);
+  }
+  assert.equal(parseIsolatedTitle('```json\n{\n"title": "Chat title: Fix login timeout"\n}\n```'), "Fix login timeout");
+  assert.equal(cleanSessionTitle("标题：我的名字"), "标题：我的名字");
+});
+
+test("unusable isolated responses keep the provisional title", () => {
+  for (const raw of ["", "标题：", "Title: ''", "null", "{}", '{"title":42}', '{"title":"x","other":1}',
+    '{"title":"unfinished"', '["title"]', "Here is a title: Fix login", "以下是建议的标题：修复登录",
+    "Title: <think>reasoning</think>", "first\nsecond", '{"title":"one\\ntwo"}', "a\u202eb",
+    "字".repeat(33), "x".repeat(81)]) assert.equal(parseIsolatedTitle(raw), undefined, raw);
 });

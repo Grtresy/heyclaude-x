@@ -1,0 +1,38 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import {tmpdir} from "node:os";
+import {randomUUID} from "node:crypto";
+import {importContext,inspectContext,projectDir,verifySnapshot} from "../scripts/import-native-context.js";
+import {TranscriptStore} from "../src/server/session-state.js";
+
+test("A native archive imports as an independent session with verified attachments and no old application state",t=>{
+  const base=fs.realpathSync.native(fs.mkdtempSync(path.join(tmpdir(),"native-import-")));
+  t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
+  const a=path.join(base,"old"),b=path.join(base,"new"),id=randomUUID(),folder=projectDir(a,id);
+  fs.mkdirSync(path.join(folder,id,"subagents"),{recursive:true});
+  fs.mkdirSync(b);
+  const file=path.join(folder,id+".jsonl");
+  fs.writeFileSync(file,JSON.stringify({type:"user",message:{content:"fixture"}}));
+  fs.writeFileSync(path.join(folder,id,"subagents","item.jsonl"),"{}");
+  fs.writeFileSync(path.join(folder,id,"test.png"),Buffer.from([0,1,2]));
+  const p=inspectContext(folder,id);
+  const result=importContext(a,b,p,{root:"/sample",shell:"/bin/sh",platform:"darwin"});
+  assert.notEqual(result.record.sessionId,id);
+  const store=new TranscriptStore(b);
+  assert(store.available(result.record));
+  assert.equal(store.nativeId(result.record),id);
+  assert.deepEqual(inspectContext(projectDir(b,result.record.sessionId),id),p);
+  assert.equal(p.files,3);
+  fs.appendFileSync(file,"\n{}");
+  assert.deepEqual(verifySnapshot(folder,p),{preserved:true,added:1,dialogue:0});
+  fs.appendFileSync(file,"\n"+JSON.stringify({type:"user"}));
+  assert.deepEqual(verifySnapshot(folder,p),{preserved:true,added:2,dialogue:1});
+  fs.writeFileSync(file,fs.readFileSync(file,"utf8").replace("fixture","changed"));
+  assert(!verifySnapshot(folder,p).preserved);
+  assert.throws(()=>importContext(a,b,p,{root:"/sample",platform:"darwin",shell:"/bin/sh"}));
+  fs.symlinkSync(file,path.join(folder,id,"external.txt"));
+  assert.throws(()=>inspectContext(folder,id));
+  assert.throws(()=>projectDir(a,"../other"));
+});

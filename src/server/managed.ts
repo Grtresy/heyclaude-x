@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { readOAuthToken } from "./oauth-token.js";
+import { officialTokenDirectory, readOAuthToken } from "./oauth-token.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync } from "node:fs";
 import net from "node:net";
@@ -133,6 +133,10 @@ export function authorized(header: string | undefined, token: string) {
 export function sessionEnvironment(env: NodeJS.ProcessEnv, home: string, apiKey: string, baseUrl: string | undefined): NodeJS.ProcessEnv {
   const login = authMode(env) === "claude-login";
   if (login && !env.CLAUDE_CONFIG_DIR) throw new Error("CLAUDE_CONFIG_DIR is required for Claude login");
+  const shared = login && env.HEYCLAUDE_SHARED_AUTH_PARENT;
+  const source = shared ? officialTokenDirectory(fs, shared) : env.CLAUDE_CONFIG_DIR;
+  const token = login && source ? readOAuthToken(fs, source) : undefined;
+  if (shared && !token) throw Error("请先在官方 heyClaude 登录 Claude，再重新连接");
   // This pinned CLI separates its secure store from its transcript/settings directory.
   // No credential copy or link is created in a session HOME; logout affects every new query.
   return {
@@ -146,7 +150,7 @@ export function sessionEnvironment(env: NodeJS.ProcessEnv, home: string, apiKey:
     CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
     CLAUDE_SECURESTORAGE_CONFIG_DIR: login ? env.CLAUDE_CONFIG_DIR : path.join(home, ".claude"),
     ANTHROPIC_API_KEY: login ? undefined : apiKey,
-    ANTHROPIC_AUTH_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: login ? readOAuthToken(fs, env.CLAUDE_CONFIG_DIR!) : undefined,
+    ANTHROPIC_AUTH_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: token,
     ANTHROPIC_BASE_URL: baseUrl,
     CLAUDE_AGENT_SDK_CLIENT_APP: `heyclaude/${SERVER_VERSION}`,
     CLAUDE_CODE_ENABLE_TASKS: "false",

@@ -36,7 +36,7 @@ test("capability gating: side_answer only for a client that declared sideQuestio
 
 test("refusal texts: each code says the main conversation is fine or what to do; unknown codes read like a failure", () => {
   for (const error of SIDE_QUESTION_ERRORS) assert.ok(sideQuestionErrorText({ error }).length > 8, error);
-  assert.match(sideQuestionErrorText({ error: "busy" }), /上一个旁路问题还在回答/);
+  assert.match(sideQuestionErrorText({ error: "busy" }), /上一个顺便问的问题还在回答/);
   assert.match(sideQuestionErrorText({ error: "no_answer" }), /想去调用工具.*什么也没有执行/);
   assert.match(sideQuestionErrorText({ error: "rate_limited", status: 429 }), /限速（HTTP 429）/);
   assert.equal(sideQuestionErrorText({ error: "something_new" }), sideQuestionErrorText({ error: "failed" }));

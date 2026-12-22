@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
 import { send, type ServerMsg } from "../src/protocol.js";
+import {versionOf} from "../src/project-instructions.js";
 import { Workspace } from "../src/client/tools.js";
 
 // Real SDK subprocesses, but all model requests terminate at the loopback mock.
@@ -38,9 +39,16 @@ test("SDK delegates with only local tools, attributes results, and interrupts ch
   try {
     await writeFile(path.join(root, "fixture.txt"), "fixture content");
     const mock = await start(["desktop/test/mock-api.mjs"], { MOCK_PORT: "0" }, /mock api on (\d+)/);
-    const requests: Array<{ child: boolean; names: string[]; results: Array<{ id: string; text: string; images: any[] }> }> = [];
+    const packet = (text:string)=>{
+      const rules = [{directory:".",sources:["AGENTS.md"],text}];
+      const index={files:["planning/AGENTS.md"],state:"ready" as const,truncated:0};
+      return {rules,index,incomplete:false,revision:versionOf(rules,false,index)};
+    };
+    let childReceived=false, mainReceived=false;
+    const requests: Array<{ child: boolean; model: string; effort?: string; names: string[]; results: Array<{ id: string; text: string; images: any[] }> }> = [];
     const searchDefinitions = new Map<string, any>();
     let systemInstructions = "";
+    let workerInstructions = "";
     proxy = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (chunk) => chunks.push(chunk));
@@ -48,7 +56,6 @@ test("SDK delegates with only local tools, attributes results, and interrupts ch
         const body = Buffer.concat(chunks);
         if (req.url?.startsWith("/v1/messages") && !req.url.includes("count_tokens")) {
           const parsed = JSON.parse(body.toString());
-          systemInstructions = JSON.stringify(parsed.system);
           for (const definition of parsed.tools ?? []) {
             if (["mcp__local__grep", "mcp__local__glob", "mcp__local__edit_file", "mcp__local__bash", "mcp__local__monitor"].includes(definition.name)) searchDefinitions.set(definition.name, definition);
           }
@@ -59,7 +66,14 @@ test("SDK delegates with only local tools, attributes results, and interrupts ch
             .map((b: any) => ({ id: b.tool_use_id, text: typeof b.content === "string" ? b.content :
               (b.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n"),
               images: Array.isArray(b.content) ? b.content.filter((c: any) => c.type === "image") : [] }));
-          requests.push({ child: userText.includes("HEYCLAUDE_MOCK_AGENT_TASK"), names: (parsed.tools ?? []).map((t: any) => t.name), results });
+          // SDK 0.3.322 may insert a deferred-tool placeholder in the wire schema.
+          const names = (parsed.tools ?? []).map((t: any) => t.name).filter((name: string) => name !== "DeferredToolPlaceholder");
+          const child = userText.includes("HEYCLAUDE_MOCK_AGENT_TASK");
+          if (child && userText.includes("planning/AGENTS.md") && userText.includes("CHILD_SCOPE_GUIDE")) childReceived=true;
+          if (!child && userText.includes("planning/AGENTS.md") && userText.includes("MAIN_SCOPE_GUIDE")) mainReceived=true;
+          if (child) workerInstructions = JSON.stringify(parsed.system);
+          else systemInstructions = JSON.stringify(parsed.system);
+          requests.push({ model: parsed.model, effort: parsed.output_config?.effort, child, names, results });
         }
         const upstream = http.request({ hostname: "127.0.0.1", port: Number(mock[1]), path: req.url, method: req.method,
           headers: { ...req.headers, host: `127.0.0.1:${mock[1]}` } }, (reply) => {
@@ -88,6 +102,10 @@ test("SDK delegates with only local tools, attributes results, and interrupts ch
     socket.on("message", (raw) => {
       const message = JSON.parse(raw.toString()) as ServerMsg;
       messages.push(message);
+      if (message.type === "instruction_worker") {
+        send(socket!,{type:"tool_result",id:message.id,text:"",instructions:packet("CHILD_SCOPE_GUIDE")});
+        return;
+      }
       if (message.type !== "tool_call") return;
       if (interruptNext) {
         interruptedTool = message;
@@ -100,7 +118,7 @@ test("SDK delegates with only local tools, attributes results, and interrupts ch
     });
     await once(socket, "open");
     send(socket, { type: "hello", token: "test-placeholder", apiKey: "test-placeholder", model: "claude-sonnet-4-6",
-      workspace: { root, platform: process.platform, shell: "/bin/sh" } });
+      capabilities:{instructionsV1:true,instructionIndexV1:true}, workspace: { root, platform: process.platform, shell: "/bin/sh" } });
     const waitFor = async (predicate: () => boolean) => {
       for (let i = 0; i < 2000 && !predicate(); i++) {
         const error = messages.find((m) => m.type === "error");
@@ -111,8 +129,10 @@ test("SDK delegates with only local tools, attributes results, and interrupts ch
     };
     await waitFor(() => messages.some((m) => m.type === "ready"));
     assert.equal(messages.find((m) => m.type === "ready")?.capabilities?.toolResultContent, true);
-    send(socket, { type: "user_message", text: "SCENARIO_AGENT" });
+    send(socket, { type: "user_message", text: "SCENARIO_AGENT", instructions:packet("MAIN_SCOPE_GUIDE") });
     await waitFor(() => messages.some((m) => m.type === "turn_end"));
+    assert.ok(mainReceived && childReceived,"both SDK requests must contain their applicable instructions");
+    assert.ok(messages.some(m=>m.type==="instruction_ack" && m.revision===packet("CHILD_SCOPE_GUIDE").revision));
     const agent = messages.find((m) => m.type === "server_tool" && m.name === "agent");
     assert.ok(agent?.type === "server_tool");
     assert.equal(agent.input.subagent_type, "local-task");
@@ -132,6 +152,11 @@ test("SDK delegates with only local tools, attributes results, and interrupts ch
       "notebook_edit", "enter_worktree", "exit_worktree", "lsp"].map((name) => `mcp__local__${name}`).concat("WebSearch").sort();
     const childRequests = requests.filter((r) => r.child);
     assert.ok(childRequests.length >= 2);
+    assert.match(systemInstructions, /you may choose its model.*Omit model to inherit/);
+    assert.match(systemInstructions, /Set effort only when .*explicitly request a specific effort level for delegated work.*Otherwise omit effort/);
+    assert.match(workerInstructions, /Do not delegate/);
+    assert.doesNotMatch(workerInstructions, /Delegate independent work|you may choose its model/);
+    for (const request of childRequests) assert.equal(request.model, "claude-sonnet-4-6");
     for (const request of childRequests) assert.deepEqual([...request.names].sort(), expected);
     for (const request of requests.filter((r) => !r.child && r.names.length)) {
       assert.deepEqual([...request.names].sort(), [...expected, "Agent", "TodoWrite", "AskUserQuestion", "ExitPlanMode"].sort());
@@ -148,6 +173,7 @@ test("SDK delegates with only local tools, attributes results, and interrupts ch
     }
     for (const name of ["bash", "monitor"]) {
       const schema = searchDefinitions.get(`mcp__local__${name}`).input_schema;
+      assert.equal(schema.properties.affectedPaths.type,"array");
       assert.equal(schema.properties.description.type, "string");
       assert.match(schema.properties.description.description, /10 words/);
       assert.deepEqual(schema.required, ["command"]);
@@ -177,8 +203,16 @@ test("SDK delegates with only local tools, attributes results, and interrupts ch
     assert.ok(interruptedAgent, "interrupt must finish the child card as cancelled");
     // A cancelled child cannot resume when a late result arrives.
     send(socket, { type: "tool_result", id: interruptedTool!.id, text: "late result" });
-    send(socket, { type: "user_message", text: "SCENARIO_AGENT" });
+    const beforeOverride = requests.length;
+    send(socket, { type: "user_message", text: "SCENARIO_AGENT_OVERRIDE" });
     await waitFor(() => endCount() === 3);
+    const delegated = requests.slice(beforeOverride).filter((r) => r.child);
+    assert.ok(delegated.length >= 2);
+    for (const request of delegated) {
+      assert.match(request.model, /^claude-opus-/);
+      assert.equal(request.effort, "low");
+      assert.deepEqual([...request.names].sort(), expected);
+    }
     assert.equal(messages.filter((m) => m.type === "tool_call").length, 3);
     assert.equal(messages.filter((m) => m.type === "turn_end").at(-1)?.subtype, "success");
     assert.ok(!messages.some((m) => m.type === "error"), "intentional interruption must not report an SDK failure");

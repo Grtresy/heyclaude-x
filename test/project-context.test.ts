@@ -60,6 +60,17 @@ test("optional negotiation, downgrade and explicit cancellation are independent 
   assert(assistantInstructions(assistantContract(all,"code")).includes("Code"));
 });
 
+test("project Chat handles changes independently of memory grants, basis hints require the read capability",()=>{
+  for(const enabled of [false,true]){
+    const contract=assistantContract({...all,projectBriefV1:true,memoryV2:enabled},"chat");
+    const system=assistantInstructions(contract);
+    assert.match(system,/新建议本身不改变已确认/);
+    assert.match(system,/未见采纳记录不能断定未采纳/);
+    assert.equal(system.includes("原文有省略"),enabled);
+    assert(!assistantInstructions(contract,true).includes("原文有省略"));
+  }
+});
+
 test("evidence reminders apply only to the main context-aware surface and add no instructions to data",()=>{
   for(const surface of ["chat","code"] as const){
     const contract=assistantContract(all,surface);
@@ -68,6 +79,11 @@ test("evidence reminders apply only to the main context-aware surface and add no
       assert(system.toLowerCase().includes(term.toLowerCase()),term);
     }
     assert(!assistantInstructions(contract,true).includes("asOf"));
+    assert.equal(system.includes("Never print a simulated tool call"),surface==="chat");
+    assert.equal(system.includes("cannot prove today's status"),surface==="chat");
+    assert.equal(system.includes("answer only what was asked"),surface==="chat");
+    assert.equal(system.includes("Keep each date"),surface==="chat");
+    assert(!assistantInstructions(contract,true).includes("that invocation"));
     assert(!assistantInstructions(assistantContract({...all,contextV1:false},surface)).includes("snapshot"));
     assert(!assistantInstructions(assistantContract({...all,projectReadV1:false},surface)).includes("project_search"));
   }
@@ -81,6 +97,35 @@ test("evidence reminders apply only to the main context-aware surface and add no
   assert.match(decoded.externalScope,/核验当日.*未知/);
   assert.match(withReferences("Where?",ctx),/Current state unknown/);
   assert(!withReferences(m.text,{items:[]}).includes("externalScope"));
+});
+
+test("project answers bind reported events to their actual time and refrain from silently narrowing names",()=>{
+  for(const memoryV2 of [true,false]){
+    const cap={...all,projectBriefV1:true,memoryV2};
+    const system=assistantInstructions(assistantContract(cap,"chat"));
+    for(const rule of ["转述时间","原有称呼","执行凭据","逐字复制","没有问到"]){
+      assert(system.includes(rule),rule);
+      assert(assistantInstructions(assistantContract(cap,"code")).includes(rule));
+      assert(!assistantInstructions(assistantContract(cap,"chat"),true).includes(rule));
+    }
+  }
+});
+
+test("project evidence checks apply equally to both Chat generations and leave the question intact",()=>{
+  for(const memoryV2 of [true,false]){
+    const cap={...all,memoryV2};
+    const instructions=assistantInstructions(assistantContract(cap,"chat"));
+    for(const term of ["无记录不能写成未发生","核对首句","记录日期","每个要点","对应关系和结论","only the requested facts"]){
+      assert(instructions.includes(term),term);
+      assert(!assistantInstructions(assistantContract(cap,"chat"),true).includes(term));
+      assert(!assistantInstructions(assistantContract(cap,"code")).includes(term));
+    }
+    assert(!assistantInstructions(assistantContract({...cap,contextV1:false},"chat")).includes("对应关系和结论"));
+  }
+  const question="把两个版本的区别写清楚。";
+  const c={items:[{ref:"R5",kind:"user" as const,excerpt:"还缺到货单。"}]};
+  assert.equal(withReferences(question,c),question+"\n\n<desktop_reference>\n"+
+    JSON.stringify({...c,canRead:false})+"\n</desktop_reference>");
 });
 
 test("a project capability lives only between command start and revoke. Child hooks reject project requests",async()=>{
@@ -127,15 +172,15 @@ test("the SDK receives bounded source data only",()=>{
   }
 });
 
-test("project handoff requires a negotiated Chat. The brief and read grant are separate",()=>{
+test("project handoff requires negotiated project capabilities. The brief and read grant are separate",()=>{
   const cap={...all,projectBriefV1:true};
   const chat=assistantContract(cap,"chat"),code=assistantContract(cap,"code");
-  assert(chat.ready.projectBriefV1&&!code.ready.projectBriefV1);
+  assert(chat.ready.projectBriefV1&&code.ready.projectBriefV1);
   const item={ref:"R1",kind:"decision",section:"stage",excerpt:"校对",status:"confirmed",recordedOn:"2026-12-15"} as const;
   const contextV1={items:[],overview:{items:[item],partial:false}};
   const message={...m,contextV1,projectReadGrant:undefined};
   assert(acceptsContext(chat,message,false));
-  assert(!acceptsContext(chosen,message,false)&&!acceptsContext(code,message,false));
+  assert(!acceptsContext(chosen,message,false)&&acceptsContext(code,message,false));
   assert(!acceptsContext(chat,{...message,contextV1:{...contextV1,overviewRead:true}},false));
   assert(acceptsContext(chat,{...m,contextV1:{...contextV1,overviewRead:true}},false));
   assert(!assistantInstructions(chosen).includes("project_overview"));

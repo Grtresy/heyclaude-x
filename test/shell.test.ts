@@ -36,6 +36,7 @@ function budget(text: string, error = false) {
 test("bash has no stdin, so cat completes without waiting for timeout", async (t) => {
   const root = setup(t), start = performance.now();
   const result = await runCommand("cat", root, 3000);
+  assert.deepEqual(result.commandResult, { exitCode: 0, outputLines: 0, truncated: false });
   assert.equal(result.isError, undefined);
   assert.match(result.text, /\[exit 0\]$/);
   assert.ok(performance.now() - start < 2000);
@@ -80,6 +81,7 @@ test("failed output keeps its first cause and final error after 5000 lines", asy
   // A shell writer, not Node: on Linux a Node child writes stdout to the spawn socket asynchronously, so its
   // console.error can overtake queued console.log lines and FINAL_ERROR really is printed mid-stream (seen on CI).
   const result = await runCommand(`echo FIRST_CAUSE; i=1; while [ $i -le 5000 ]; do printf 'line %s%50s\\n' "$i" ''; i=$((i+1)); done; echo FINAL_ERROR >&2; exit 7`, root);
+  assert.deepEqual(result.commandResult, { exitCode: 7, outputLines: 5002, truncated: true });
   assert.equal(result.isError, true);
   budget(result.text, true);
   assert.match(result.text, /^\[Output truncated:/);
@@ -90,6 +92,7 @@ test("failed output keeps its first cause and final error after 5000 lines", asy
 test("successful output keeps the end and respects byte budget for Chinese text", async (t) => {
   const root = setup(t);
   const result = await runCommand(node('for(let i=1;i<=3000;i++)console.log(i+" 中".repeat(100)); console.log("FINAL_SUCCESS")'), root);
+  assert.deepEqual(result.commandResult, { exitCode: 0, outputLines: 3001, truncated: true });
   assert.equal(result.isError, undefined);
   budget(result.text);
   assert.match(result.text, /^\[Output truncated:/);

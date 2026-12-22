@@ -23,7 +23,10 @@ import { credentialSearchRules } from "./credential-paths.js";
 import { grep, glob, type SearchOptions } from "./search.js";
 import { monitorBufferingWarning } from "./monitor-buffering.js";
 
-export interface ToolOutcome extends ToolResult {}
+export interface ToolOutcome extends ToolResult {
+  /** Local display only. No numeric exit code for interruption, signal or launch failure. */
+  commandResult?: { exitCode: number | null; outputLines: number; truncated: boolean };
+}
 
 export const DESKTOP_ONLY_TOOLS: ReadonlySet<ToolName> = new Set([
   ...SESSION_PEER_TOOLS, "schedule_task", "list_scheduled_tasks", "update_scheduled_task", "delete_scheduled_task", "notify_user",
@@ -43,7 +46,13 @@ const continuationHint = (name: ToolName) => {
   }
 };
 
-export interface RunOptions { allowPrivateHost?: string; onOutput?: (text: string) => void; signal?: AbortSignal }
+export interface RunOptions {
+  /** Canonical file target pinned by the desktop for this call only. Never taken from tool input. */
+  nativeFileTarget?: string;
+  allowPrivateHost?: string;
+  onOutput?: (text: string) => void;
+  signal?: AbortSignal;
+}
 
 const FILE_TOOLS: ReadonlySet<ToolName> = new Set(["read_file", "write_file", "edit_file", "notebook_edit"]);
 const NOT_FOUND = new Set(["ENOENT", "ENOTDIR"]);
@@ -131,23 +140,35 @@ export class Workspace {
     return { real, inside: !(rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) };
   }
 
+  /** Desktop interactive native Auto only. Do not change resolve(), used by the browser, LSP and worktrees. */
+  nativeFileTarget(p: string): string {
+    return this.locate(p).real;
+  }
+
   /** Resolve a path and refuse anything outside the workspace (symlinks included). */
   resolve(p: string | undefined): string {
     return this.locateIn(p, false).real;
   }
 
   /**
-   * read_file, grep and glob only: as `resolve`, but a path inside one of `options.readOnlyRoots` is accepted too.
-   * Judged by the real path, so a link inside such a folder that leads out of it is refused like any outside path.
+   * Read tools also accept configured read-only roots. A pinned call must still match its real path.
    */
-  resolveForRead(p: string | undefined): string {
-    return this.locateIn(p, true).real;
+  resolveForRead(p: string | undefined, pinned?: string): string {
+    return this.locateIn(p, true, pinned).real;
   }
 
-  /** `boundary`: the folder the path was accepted in (the workspace root, or a read-only root). */
-  private locateIn(p: string | undefined, reading: boolean): { real: string; boundary: string } {
+  /** `boundary`: the allowed search root, possibly a single pinned file. */
+  private locateIn(p: string | undefined, reading: boolean, pinned?: string): { real: string; boundary: string } {
     const { real, inside } = this.locate(p);
+    if (pinned !== undefined && real !== pinned) throw new Error("File target changed after approval. Issue a new call.");
     if (inside) return { real, boundary: this.root };
+    if (pinned !== undefined) {
+      if (!reading && this.options.readOnlyRoots?.().some(root => isPathWithin(real, root))) {
+        throw new Error("Cannot write to a read-only root.");
+      }
+      // A search may only enumerate the requested external target.
+      return { real, boundary: real };
+    }
     if (reading) {
       for (const root of this.options.readOnlyRoots?.() ?? []) {
         // Only a folder that is its own real path counts; a root that changed under us opens nothing.
@@ -160,14 +181,14 @@ export class Workspace {
   }
 
   /** Run before previews/approvals as well as immediately before file-tool writes. */
-  assertWritablePath(p: string | undefined): string {
+  assertWritablePath(p: string | undefined, pinned?: string): string {
     const requested = path.resolve(this.cwd, p ?? ".");
     const refuse = (reason: string): never => {
       throw new Error(`Refusing to write ${p ?? "."}: ${reason}; Git config and hooks can execute commands. Use git commands through bash instead (subject to approval).`);
     };
     const hasGitName = (file: string) => file.split(path.sep).some((part) => part.toLowerCase() === ".git");
     if (hasGitName(requested)) refuse("the requested path is inside .git");
-    const real = this.resolve(p);
+    const real = this.locateIn(p, false, pinned).real;
     if (hasGitName(real)) refuse("the real path is inside .git");
     // Check ancestors above the workspace too: it may itself be inside a bare repository.
     for (let folder = real; ; folder = path.dirname(folder)) {
@@ -203,10 +224,10 @@ export class Workspace {
     try {
       assertLocalNetworkPolicy(name, input);
       switch (name) {
-        case "read_file": return await this.readFile(input, opts.signal);
-        case "write_file": return await this.writeFile(input);
-        case "edit_file": return await this.editFile(input);
-        case "notebook_edit": return await this.notebookEdit(input);
+        case "read_file": return await this.readFile(input, opts.signal, opts.nativeFileTarget);
+        case "write_file": return await this.writeFile(input, opts.nativeFileTarget);
+        case "edit_file": return await this.editFile(input, opts.nativeFileTarget);
+        case "notebook_edit": return await this.notebookEdit(input, opts.nativeFileTarget);
         case "enter_worktree": {
           const out = await this.worktrees.enter(input);
           if (!out.isError) this.directoryVersion++;
@@ -219,8 +240,8 @@ export class Workspace {
           return out;
         }
         case "lsp": return await this.lsp.run(input);
-        case "glob": return await this.search("glob", input, opts.signal);
-        case "grep": return await this.search("grep", input, opts.signal);
+        case "glob": return await this.search("glob", input, opts.signal, opts.nativeFileTarget);
+        case "grep": return await this.search("grep", input, opts.signal, opts.nativeFileTarget);
         case "bash": return input?.run_in_background ? this.bashBackground(input) : await this.bash(input, opts.onOutput, opts.signal);
         case "task_output": return { text: await this.bg().output(String(input?.id ?? ""), Number(input?.tail_lines) || undefined) };
         case "task_stop": return { text: this.bg().stop(String(input?.id ?? "")) };
@@ -251,8 +272,8 @@ export class Workspace {
     return text;
   }
 
-  private async readFile({ path: p, offset = 1, limit = MAX_READ_LINES, raw = false }: any, signal?: AbortSignal): Promise<ToolOutcome> {
-    const abs = this.resolveForRead(p);
+  private async readFile({ path: p, offset = 1, limit = MAX_READ_LINES, raw = false }: any, signal?: AbortSignal, pinned?: string): Promise<ToolOutcome> {
+    const abs = this.resolveForRead(p, pinned);
     const { handle, stats } = await openChecked(abs);
     try {
       if (stats.isDirectory()) {
@@ -323,10 +344,10 @@ export class Workspace {
     } finally { await handle.close(); }
   }
 
-  private async writeFile({ path: p, content }: any): Promise<ToolOutcome> {
-    const abs = this.assertWritablePath(p);
+  private async writeFile({ path: p, content }: any, pinned?: string): Promise<ToolOutcome> {
+    const abs = this.assertWritablePath(p, pinned);
     return withFileLock(abs, async () => {
-      if (this.assertWritablePath(p) !== abs) throw new Error("Path changed while waiting to write; retry the request.");
+      if (this.assertWritablePath(p, pinned) !== abs) throw new Error("Path changed while waiting to write; retry the request.");
       // Issue #72 E: overwriting needs a read of the file in this session, and no change since (by the user's editor,
       // a command, an undo). An empty file has nothing to lose.
       const current = await fs.lstat(abs).catch(() => undefined);
@@ -355,11 +376,11 @@ export class Workspace {
     else this.seen.delete(abs);
   }
 
-  private async notebookEdit(input: any): Promise<ToolOutcome> {
-    const abs = this.assertWritablePath(input.path);
+  private async notebookEdit(input: any, pinned?: string): Promise<ToolOutcome> {
+    const abs = this.assertWritablePath(input.path, pinned);
     if (!abs.toLowerCase().endsWith(".ipynb")) throw new Error("notebook_edit requires an .ipynb file.");
     return withFileLock(abs, async () => {
-      if (this.assertWritablePath(input.path) !== abs) throw new Error("Path changed while waiting to edit; retry the request.");
+      if (this.assertWritablePath(input.path, pinned) !== abs) throw new Error("Path changed while waiting to edit; retry the request.");
       const original = await readEditableFile(abs);
       const edited = editNotebook(original.content, { ...input, ...(typeof input.new_source === "string" ? { new_source: normalizeNewlines(input.new_source) } : {}) });
       try { await saveEditedFile(abs, original, edited.content); } finally { await this.remember(abs); }
@@ -367,11 +388,11 @@ export class Workspace {
     });
   }
 
-  private async editFile(input: any): Promise<ToolOutcome> {
+  private async editFile(input: any, pinned?: string): Promise<ToolOutcome> {
     const p = input?.path;
-    const abs = this.assertWritablePath(p);
+    const abs = this.assertWritablePath(p, pinned);
     return withFileLock(abs, async () => {
-      if (this.assertWritablePath(p) !== abs) throw new Error("Path changed while waiting to edit; retry the request.");
+      if (this.assertWritablePath(p, pinned) !== abs) throw new Error("Path changed while waiting to edit; retry the request.");
       const original = await readEditableFile(abs);
       const plan = planEdits(original.content, input ?? {}, this.rel(abs));
       if (!plan.ok) return { text: plan.error, isError: true };
@@ -393,10 +414,10 @@ export class Workspace {
     return { controller, done: () => { signal?.removeEventListener("abort", abort); this.foreground.delete(controller); finished(); } };
   }
 
-  private async search(op: "grep" | "glob", input: any, signal?: AbortSignal): Promise<ToolOutcome> {
+  private async search(op: "grep" | "glob", input: any, signal?: AbortSignal, pinned?: string): Promise<ToolOutcome> {
     // Check the caller-selected root once, including protected aliases. The search stays inside the folder the path
-    // was accepted in: the workspace, or a read-only root (never both in one search).
-    const { boundary } = this.locateIn(input.path, true);
+    // was accepted in: the workspace, a read-only root or the pinned external target.
+    const { boundary } = this.locateIn(input.path, true, pinned);
     const target = path.resolve(this.cwd, input.path ?? ".");
     const { controller, done } = this.startForeground(signal);
     try {

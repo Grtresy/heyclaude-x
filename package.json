@@ -1,5 +1,5 @@
 {
-  "name": "heyclaude",
+  "name": "heyclaude-x",
   "version": "1.0.0",
   "description": "Claude Code on a Linux server over SSH, with tools running on your Windows PC or Mac.",
   "scripts": {
@@ -30,6 +30,6 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CosmoFrontProject/heyclaude-desktop.git"
+    "url": "git+https://github.com/Grtresy/heyclaude-x.git"
   }
 }

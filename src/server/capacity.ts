@@ -151,6 +151,12 @@ export function averageCliBytes(allRoots: readonly (number | undefined)[], read:
   if (total > 0 && Number.isSafeInteger(total)) return Math.ceil(total / roots.length);
 }
 
+/** Recheck before forwarding an already running worker. Only credit its measured resident bytes.
+ * The server reserve is added separately by admission, even when the worker exceeds its estimate. */
+export function remainingCliBytes(estimate:number|undefined,resident:number|undefined){
+  return estimate===undefined?undefined:Math.max(0,estimate-(resident??0));
+}
+
 export function admission(running: number, hardLimit: number | undefined, fallback: number,
   readMemory: () => ServerMemory | undefined, average: () => number | undefined) {
   if (hardLimit !== undefined && running >= hardLimit) return { code: "session_limit", limit: hardLimit } as const;

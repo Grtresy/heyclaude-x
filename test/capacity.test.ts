@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { admission, averageCliBytes, serverMemory, memoryLimitBytes, sessionLimit, SESSION_MEMORY_BYTES, SERVER_RESERVE_BYTES } from "../src/server/capacity.js";
+import { remainingCliBytes, admission, averageCliBytes, serverMemory, memoryLimitBytes, sessionLimit, SESSION_MEMORY_BYTES, SERVER_RESERVE_BYTES } from "../src/server/capacity.js";
 
 const GiB = 1024 ** 3;
 const files = (entries: Record<string, string>) => (file: string) => {
@@ -110,4 +110,12 @@ test("issue #72 B: a session without a CLI process ID (starting or ending) is le
   const memory = () => ({ available: GiB, used: GiB, limit: 2 * GiB });
   assert.equal(admission(4, undefined, 2, memory, () => averageCliBytes([2, undefined, 4], data, list)), undefined,
     "memory decides, not the fallback count");
+});
+
+test("memory model recheck reserves only remaining CLI growth and always keeps the service reserve",()=>{
+  assert.equal(remainingCliBytes(400,200),200);
+  assert.equal(remainingCliBytes(400,undefined),400);
+  assert.equal(remainingCliBytes(undefined,200),undefined);
+  assert.equal(remainingCliBytes(400,500),0);
+  assert(admission(0,undefined,2,()=>({used:1,available:SERVER_RESERVE_BYTES-1,limit:SERVER_RESERVE_BYTES}),()=>remainingCliBytes(400,500)));
 });

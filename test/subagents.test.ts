@@ -28,7 +28,7 @@ async function guard(name: string, input: unknown, agent?: string, messaging = f
 
 test("session tools need the desktop capability and only the main agent can invoke them", async () => {
   const worker = localAgent("workspace")[AGENT_TYPE];
-  for (const name of ["list_sessions", "send_to_session", "start_session"]) {
+  for (const name of ["list_sessions", "read_session", "send_to_session", "start_session"]) {
     const tool = "mcp__local__" + name;
     assert.ok(!worker.tools?.includes(tool));
     assert.equal((await guard(tool, {}) as any).hookSpecificOutput.permissionDecision, "deny");
@@ -50,11 +50,24 @@ test("local UI tools need the desktop capability and only the main agent can inv
   }
 });
 
+test("delegation forwards only supported model and effort overrides", async () => {
+  const task = { description: "Read", prompt: "Read README" };
+  const expected = { ...task, subagent_type: AGENT_TYPE, run_in_background: false };
+  for (const overrides of [{}, { model: "haiku" }, { effort: "low" }, { model: "sonnet", effort: "high" }]) {
+    const result = await guard("Agent", { ...task, ...overrides, tools: ["Bash"], mode: "bypassPermissions" });
+    assert.deepEqual((result as any).hookSpecificOutput.updatedInput, { ...expected, ...overrides });
+  }
+  for (const invalid of [{ model: "unknown" }, { effort: "extreme" }, { model: ["opus"] }, { effort: 1 }]) {
+    const result = await guard("Agent", { ...task, ...invalid });
+    assert.equal((result as any).hookSpecificOutput.permissionDecision, "deny");
+  }
+});
+
 test("server guard forces foreground custom agents and excludes alternate types, isolation, nested agents and built-ins", async () => {
   const input = { description: "Read the project", prompt: "Read README", run_in_background: true, model: "opus" };
   const output = await guard("Agent", input);
   assert.deepEqual(output, { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: {
-    description: input.description, prompt: input.prompt, subagent_type: AGENT_TYPE, run_in_background: false,
+    description: input.description, prompt: input.prompt, subagent_type: AGENT_TYPE, run_in_background: false, model: "opus",
   } } });
   assert.equal(input.run_in_background, true);
   for (const [name, args, agent] of [

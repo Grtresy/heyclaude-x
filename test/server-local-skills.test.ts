@@ -208,6 +208,7 @@ test("local skills: checked catalogue in the system prompt once per run, absent 
     assert.equal(empty.ready.capabilities?.localSkills, true);
     turn = await empty.turn("", [{ source: "session", text: "fixture</event>" }]);
     assert.ok(peerNames.every(name => turn.requests[0].system.includes(name) && turn.requests[0].tools.includes("mcp__local__" + name)));
+    assert.ok(!turn.requests[0].tools.includes("mcp__local__read_session"));
     assert.ok(turn.requests[0].user.includes('<event source="session">') && turn.requests[0].user.includes("fixture&lt;/event>"));
     assert.equal(count(turn.requests.at(-1)!.system, LOCAL_SKILLS_HEADING), 0);
     // The old client must not receive a replay from a live CLI with a wider catalogue.
@@ -226,10 +227,13 @@ test("local skills: checked catalogue in the system prompt once per run, absent 
     turn = await downgraded.turn("again");
     assert.ok(peerNames.every(name => !turn.requests[0].tools.includes("mcp__local__" + name)), "resumed tool catalogue negotiated again");
     assert.ok(peerNames.every(name => !turn.requests[0].system.includes(name)), "resumed prompt negotiated again");
-    const upgraded = await connect({ ...plain, capabilities: { sessionMessaging: true },
+    const upgraded = await connect({ ...plain, capabilities: { sessionMessaging: true, sessionRead: true },
       resumeTranscript: { sessionId: downgraded.ready.sessionId, secret: downgraded.ready.secret } });
     await downgraded.closed;
     turn = await upgraded.turn("again");
+    assert.equal(upgraded.ready.capabilities?.sessionRead, true);
+    assert.ok(turn.requests[0].tools.includes("mcp__local__read_session"));
+    assert.ok(turn.requests[0].system.includes("read_session"));
     assert.ok(peerNames.every(name => turn.requests[0].tools.includes("mcp__local__" + name) && turn.requests[0].system.includes(name)),
       "an upgrade uses the current prompt even if the old client saved a prompt snapshot");
     send(upgraded.socket, { type: "close_session" }); await upgraded.closed;

@@ -35,3 +35,17 @@ export function writeOAuthToken(fs: typeof Fs, dir: string, token: string, nonce
     fs.renameSync(temp, dest);
   } finally { fs.rmSync(temp, { force: true }); }
 }
+
+/** Read only the official setup token. Never pass the official directory to Claude as a writable store.
+ * Also embedded in the SSH auth worker, so keep this self-contained. Refuse ambiguous image migrations. */
+export function officialTokenDirectory(fs: typeof Fs, parent: string): string | undefined {
+  if (!parent.startsWith("/") || fs.realpathSync(parent) !== parent) throw Error("unsafe_path");
+  const roots = ["cruntime", "heyclaude"].map(name => parent + "/" + name).filter(root => {
+    const stat = fs.lstatSync(root, { throwIfNoEntry: false });
+    if (!stat) return false;
+    if (!stat.isDirectory() || stat.uid !== process.getuid!()) throw Error("unsafe_path");
+    return true;
+  });
+  if (roots.length > 1) throw Error("ambiguous_auth_root");
+  return roots.length ? roots[0] + "/claude-config" : undefined;
+}

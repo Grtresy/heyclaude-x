@@ -143,13 +143,15 @@ export function searchWorkerMain(
       if (chars > request.maxOutputChars || bytes > request.maxOutputBytes) outputFull = true;
       if (items.length >= request.maxResults) resultFull = true;
     };
+    // An external grep can be confined to a single file. Verify its parent without enumerating siblings.
+    const folderBoundary = stats.isFile() && request.boundary === real ? dirname(real) : request.boundary;
     const knownFolders = new Map<string, boolean>();
     const checkFolder = (folder: string): boolean => {
       let ok = knownFolders.get(folder);
       if (ok === undefined) {
         try {
           const realFolder = realpathSync.native(folder);
-          ok = realFolder === folder && lstatSync(folder).isDirectory() && inside(realFolder, request.boundary) && !protectedPath(realFolder);
+          ok = realFolder === folder && lstatSync(folder).isDirectory() && inside(realFolder, folderBoundary) && !protectedPath(realFolder);
         } catch { ok = false; }
         knownFolders.set(folder, ok);
       }

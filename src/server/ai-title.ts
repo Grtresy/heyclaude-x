@@ -2,7 +2,7 @@
 // session's native transcript, and writes a newer one as the conversation goes on. The client shows it as the title
 // the way Claude does, instead of the first message. Display data only.
 import { closeSync, fstatSync, openSync, readSync, constants } from "node:fs";
-import { cleanSessionTitle } from "../protocol.js";
+import { cleanAiTitle } from "../protocol.js";
 
 /** The tail of the transcript that is searched: the latest entry is near the end. */
 export const AI_TITLE_TAIL_BYTES = 1024 * 1024;
@@ -30,7 +30,7 @@ export function latestAiTitle(file: string, tailBytes = AI_TITLE_TAIL_BYTES): st
       try {
         const entry = JSON.parse(line) as { type?: unknown; aiTitle?: unknown };
         if (entry?.type !== "ai-title") continue;
-        const title = cleanSessionTitle(entry.aiTitle);
+        const title = cleanAiTitle(entry.aiTitle);
         if (title) return title;
       } catch { /* a line being written */ }
     }

@@ -194,15 +194,22 @@ export async function runCommand(
   live?.finish();
 
   if (run.kind === "exited" && run.exit.error) {
-    return textResult(`Failed to start the shell (${file}): ${run.exit.error.message}`, true);
+    return { ...textResult(`Failed to start the shell (${file}): ${run.exit.error.message}`, true),
+      commandResult: { exitCode: null, outputLines: 0, truncated: false } };
   }
 
   const notes = keepDraining([child.stdout, child.stderr]) ? [BACKGROUND_NOTE] : [];
   const status = statusLine(run, timeoutMs);
 
-  if (status === undefined) return textResult(successText(output.lines(), notes) + "\n[exit 0]");
-
-  return textResult(failureText(output.lines(), notes, status), true);
+  const printed = output.lines();
+  const formatted = status === undefined ? successText(printed, notes) : failureText(printed, notes, status);
+  const text = formatted.text + (status === undefined ? "\n[exit 0]" : "");
+  const result = textResult(text, status !== undefined);
+  return { ...result, commandResult: {
+    exitCode: run.kind === "exited" ? run.exit.code : null,
+    outputLines: printed.total,
+    truncated: formatted.truncated || result.text !== text,
+  } };
 }
 
 /** Reuse final-result cleanup, retaining only recent bounded lines for the local UI. */
@@ -466,7 +473,7 @@ const PART_OF_LINE_NOTE = `[Output truncated: part of a long line is left out. $
  * not fit as it is: to SUCCESS_LINE when that shows as many lines as FAILURE_LINE does (one long JSON response, a
  * window taken with cut -c), else to FAILURE_LINE.
  */
-function successText(printed: Printed, notes: string[]): string {
+function successText(printed: Printed, notes: string[]) {
   const source = asShown(printed.tail?.lines ?? printed.head);
   const room = Math.min(MAX_CONTENT_CHARS, MAX_RESULT_CHARS - NOTE_ROOM - lengthOf(notes));
   const fit = (limit?: LineLimit) => takeTail(source.lines.map((line) => render(line, limit)), MAX_LINES, MAX_BYTES - NOTE_ROOM - byteLengthOf(notes), room);
@@ -487,9 +494,10 @@ function successText(printed: Printed, notes: string[]): string {
     top.push(PART_OF_LINE_NOTE);
   }
 
+  const truncated = top.length > 0;
   top.push(...foldNote(sum(source.folded, source.lines.length - shown.length)), ...notes);
 
-  return assemble(top, shown.join("\n") || "(no output)");
+  return { text: assemble(top, shown.join("\n") || "(no output)"), truncated };
 }
 
 /**
@@ -497,7 +505,7 @@ function successText(printed: Printed, notes: string[]): string {
  * keeps only the two ends of a longer error, and a failure's first error is often the cause of the rest, so long
  * output keeps its beginning as well as its end.
  */
-function failureText(printed: Printed, notes: string[], status: string): string {
+function failureText(printed: Printed, notes: string[], status: string) {
   const head = asShown(printed.head);
 
   if (!printed.tail) {
@@ -509,7 +517,7 @@ function failureText(printed: Printed, notes: string[], status: string): string 
       const cut = head.lines.some((line, i) => isCut(line) || render(line) !== lines[i]);
       const withNotes = [...(cut ? [PART_OF_LINE_NOTE] : []), ...top];
       const room = MAX_ERROR_RESULT_CHARS - lengthOf(withNotes) - status.length - 2;
-      if (!takeHead(lines, MAX_LINES, MAX_BYTES, room).truncated) return assemble(withNotes, lines.join("\n"), status);
+      if (!takeHead(lines, MAX_LINES, MAX_BYTES, room).truncated) return { text: assemble(withNotes, lines.join("\n"), status), truncated: cut };
     }
   }
 
@@ -536,13 +544,13 @@ function failureText(printed: Printed, notes: string[], status: string): string 
       || head.lines.slice(0, first.length).some((line) => render(line) !== render(line, FAILURE_LINE))
       || rest.lines.some((line) => render(line) !== render(line, FAILURE_LINE));
 
-    return assemble([...(cut ? [PART_OF_LINE_NOTE] : []), ...folds, ...notes], [...first, ...last].join("\n"), status);
+    return { text: assemble([...(cut ? [PART_OF_LINE_NOTE] : []), ...folds, ...notes], [...first, ...last].join("\n"), status), truncated: cut };
   }
 
   const shown = `showing the first ${first.length} and the last ${last.length} of ${printed.total} lines`;
   const top = [`[Output truncated: ${shown}; ${gapNote(omitted)}. ${MORE_HINT}]`, ...folds, ...notes];
 
-  return assemble(top, [...first, `[… ${plural(omitted, "line")} left out …]`, ...last].join("\n"), status);
+  return { text: assemble(top, [...first, `[… ${plural(omitted, "line")} left out …]`, ...last].join("\n"), status), truncated: true };
 }
 
 /**

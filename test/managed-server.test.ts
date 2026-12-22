@@ -272,3 +272,32 @@ test("managed socket is private, exposes authenticated status and refuses busy r
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
+
+test("custom sessions follow only the official read-only setup token and keep their own secure store", async t => {
+  const { realpath, rename } = await import("node:fs/promises");
+  const parent = await realpath(await mkdtemp(path.join(os.tmpdir(), "hc-shared-")));
+  t.after(() => rm(parent,{recursive:true,force:true}));
+  const official = path.join(parent,"heyclaude"), custom = path.join(parent,"heyclaude-x");
+  const config = path.join(custom,"claude-config"), source = path.join(official,"claude-config");
+  await mkdir(config,{recursive:true}); await mkdir(source,{recursive:true});
+  const file = path.join(source,"heyclaude-oauth-token");
+  const env = { HEYCLAUDE_AUTH_MODE:"claude-login", CLAUDE_CONFIG_DIR:config, HEYCLAUDE_SHARED_AUTH_PARENT:parent };
+  const session = () => sessionEnvironment(env,path.join(custom,"sessions","one"),"",undefined);
+  const token = "sk-ant-" + "oat01-" + "a".repeat(32);
+  await writeFile(path.join(config,"heyclaude-oauth-token"),token+"b",{mode:0o600});
+  assert.throws(session,/官方/);
+  await writeFile(file,token,{mode:0o600});
+  const first = session();
+  assert.equal(first.CLAUDE_CODE_OAUTH_TOKEN,token);
+  assert.equal(first.CLAUDE_SECURESTORAGE_CONFIG_DIR,config);
+  assert.equal(first.HEYCLAUDE_SHARED_AUTH_PARENT,undefined);
+  await writeFile(file,token+"c");
+  assert.equal(session().CLAUDE_CODE_OAUTH_TOKEN,token+"c");
+  await rename(official,path.join(parent,"cruntime"));
+  assert.equal(session().CLAUDE_CODE_OAUTH_TOKEN,token+"c");
+  await mkdir(official);
+  assert.throws(session,/ambiguous_auth_root/);
+  await rm(official,{recursive:true});
+  await symlink(custom,official);
+  assert.throws(session,/unsafe_path/);
+});

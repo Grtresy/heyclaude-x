@@ -16,7 +16,7 @@ const ws = new Workspace(root);
 
 test("desktop scheduling, notification and session tools do not fall through to local execution", async () => {
   assert.deepEqual([...DESKTOP_ONLY_TOOLS].sort(), ["schedule_task", "list_scheduled_tasks", "update_scheduled_task",
-    "delete_scheduled_task", "notify_user", "list_sessions", "send_to_session", "start_session",
+    "delete_scheduled_task", "notify_user", "list_sessions", "read_session", "send_to_session", "start_session",
     // Local UI (preview browser, window capture): the desktop app only.
     "preview_open", "preview_screenshot", "preview_snapshot", "preview_console", "preview_input", "preview_eval", "preview_close", "window_screenshot"].sort());
   for (const name of DESKTOP_ONLY_TOOLS) {

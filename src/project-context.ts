@@ -24,9 +24,27 @@ export type BriefView=typeof BRIEF_VIEWS[number];
 export type BriefItem=EvidenceItem&{section:BriefSection|"history";recordedOn?:string;replaces?:string};
 export type ProjectOverview={items:BriefItem[];partial:boolean};
 export const MAX_OVERVIEW=3584;
+export const MEMORY_VIEWS=["topics","events","basis"] as const;
+export type MemoryView=typeof MEMORY_VIEWS[number];
+export const isMemoryView=(v:unknown):v is MemoryView=>MEMORY_VIEWS.some(s=>v===s);
+export type MemoryRow={
+  ref:string;
+  kind:"overview"|"topic"|"experience"|"event"|"recent"|"declaration"|"source";
+  title:string;
+  excerpt:string;
+  state:"requirement"|"proposal"|"observation"|"success"|"failure"|"unverified"|"superseded";
+  role?:"user"|"assistant"|"tool"|"file"|"declaration";
+  asOf?:string;
+  conflict?:boolean;
+};
+export type ProjectMemory={items:MemoryRow[];partial:boolean;preferences?:string[]};
+export const MAX_MEMORY=3584;
 export type ProjectContext={
   overview?:ProjectOverview;
   overviewRead?:true;
+  personal?:string[];
+  memoryV2?:ProjectMemory;
+  memoryV2Read?:true;
   items:EvidenceItem[];
   coverage?:"partial"|"complete"|"unavailable";
   preferences?:DisplayPreferences;
@@ -35,6 +53,10 @@ export type ProjectContext={
 export const MAX_CONTEXT=8192;
 export const MAX_EVIDENCE=2048;
 export const MAX_PROJECT_RESULT=8192;
+// Shared hint and desktop enforcement. The server never issues a read grant.
+export const PROJECT_READ_BATCH=6;
+/** Reserve space in a requested original's page for the enclosing response metadata. */
+export const MAX_MEMORY_BASIS=MAX_PROJECT_RESULT-112;
 export const refValid=(ref:unknown):ref is string=>typeof ref==="string" && /^R[1-9][0-9]{0,9}$/.test(ref);
 export const grantValid=(grant:unknown):grant is string=>typeof grant==="string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(grant);
@@ -47,6 +69,12 @@ const validDay=(s:unknown)=>{
   if(typeof s!=="string"||!/^\d{4}-\d\d-\d\d$/.test(s))return false;
   const t=Date.parse(s);
   return Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===s;
+};
+const validMemoryTime=(s:unknown)=>{
+  if(validDay(s))return true;
+  if(typeof s!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(s))return false;
+  const at=Date.parse(s);
+  return Number.isFinite(at)&&new Date(at).toISOString()===s;
 };
 const fits=(value:unknown,limit:number)=>new TextEncoder().encode(JSON.stringify(value)).byteLength<=limit;
 export function validPreferences(v:unknown):v is DisplayPreferences {
@@ -102,25 +130,56 @@ function validBriefItems(rows:unknown,view:BriefView,refs:Set<string>):rows is B
   return true;
 }
 
+function validMemoryItems(rows:unknown,refs:Set<string>,view?:MemoryView):rows is MemoryRow[] {
+  if(!Array.isArray(rows)||rows.length>14)return false;
+  const limit=view==="basis"?MAX_MEMORY_BASIS:MAX_EVIDENCE;
+  for(const row of rows) {
+    if(!object(row,["ref","kind","title","excerpt","state","role","asOf","conflict"])||
+      !refValid(row.ref)||refs.has(row.ref)||!validString(row.title,160)||!validString(row.excerpt,limit)||
+      !row.kind||!optional(row.kind,["overview","topic","experience","event","recent","declaration","source"])||
+      !row.state||!optional(row.state,["requirement","proposal","observation","success","failure","unverified","superseded"])||
+      !optional(row.role,["user","assistant","tool","file","declaration"])||
+      row.asOf!==undefined&&!validMemoryTime(row.asOf)||row.conflict!==undefined&&typeof row.conflict!=="boolean"||
+      !fits(row,limit))return false;
+    // A generated summary must never stand in for the requested original.
+    if(view==="basis"&&(row.kind!=="source"||row.role===undefined)||
+       view==="topics"&&!optional(row.kind,["overview","topic","experience"])||
+       view==="events"&&!optional(row.kind,["event","recent","declaration"]))return false;
+    refs.add(row.ref);
+  }
+  return true;
+}
+
 export function validContext(v:unknown):v is ProjectContext {
-  if(!object(v,["items","coverage","preferences","changed","overview","overviewRead"]) || !Array.isArray(v.items) || v.items.length>6 ||
+  if(!object(v,["items","coverage","preferences","personal","changed","overview","overviewRead","memoryV2","memoryV2Read"]) || !Array.isArray(v.items) || v.items.length>6 ||
     v.changed!==undefined && typeof v.changed!=="boolean" || v.overviewRead!==undefined&&v.overviewRead!==true ||
+    v.memoryV2Read!==undefined&&(v.memoryV2Read!==true||v.overviewRead!==true) ||
     !optional(v.coverage,["partial","complete","unavailable"]) ||
+    v.personal!==undefined&&(!Array.isArray(v.personal)||!v.personal.length||v.personal.length>16||
+      !v.personal.every(t=>validString(t,180))||!fits(v.personal,2048))||
     v.preferences!==undefined && !validPreferences(v.preferences)) return false;
   const refs=new Set<string>();
   if(v.overview!==undefined&&(!object(v.overview,["items","partial"])||typeof v.overview.partial!=="boolean"||
       !validBriefItems(v.overview.items,"brief",refs)||!fits(v.overview,MAX_OVERVIEW)))return false;
+  const memory=v.memoryV2;
+  if(memory!==undefined&&(!object(memory,["items","partial","preferences"])||typeof memory.partial!=="boolean"||
+      !validMemoryItems(memory.items,refs)||
+      memory.preferences!==undefined&&(!Array.isArray(memory.preferences)||memory.preferences.length>6||
+        !memory.preferences.every(p=>validString(p,160)))||!fits(memory,MAX_MEMORY)))return false;
   for(const i of v.items) {
     if(!evidence(i,refs))return false;
     refs.add(i.ref);
   }
   return !v.items.some(i=>i.previous&&refs.has(i.previous)) && fits(v,MAX_CONTEXT);
 }
-export type ReadParams={view?:BriefView;query?:string;ref?:string;type?:"md"|"txt"|"docx"|"pdf";cursor?:string;limit?:number};
+export type ReadParams={view?:BriefView|MemoryView;query?:string;ref?:string;type?:"md"|"txt"|"docx"|"pdf";cursor?:string;limit?:number};
 const validQuery=(v:unknown)=>validString(v,512)&&!/^(?:[a-zA-Z]:[\\/]|\.{0,2}[\\/]|~[\\/]|file:)/i.test(v.trim());
 export function validReadParams(tool:ProjectTool,v:unknown):v is ReadParams {
   if(tool==="project_overview") {
-    if(!object(v,["view","query"])||v.view===undefined||!optional(v.view,[...BRIEF_VIEWS]))return false;
+    if(object(v,["view","ref"])&&v.view==="basis")return refValid(v.ref);
+    if(!object(v,["view","query"]))return false;
+    if(v.view==="topics"||v.view==="events")return v.query===undefined||validQuery(v.query);
+    if(v.view===undefined||!optional(v.view,[...BRIEF_VIEWS]))return false;
     if(v.view==="history"||v.view==="decisions")return validQuery(v.query);
     return v.query===undefined;
   }
@@ -137,10 +196,12 @@ export function validReadParams(tool:ProjectTool,v:unknown):v is ReadParams {
 export function validProjectReply(tool:ProjectTool,value:unknown,view?:unknown):boolean {
   if(tool==="project_overview") {
     return object(value,["items","coverage","changed","view"]) && value.view!==undefined &&
-      (view===undefined||value.view===view)&&optional(value.view,[...BRIEF_VIEWS]) &&
+      (view===undefined||value.view===view)&&
       (value.coverage==="complete"||value.coverage==="partial")&&
       (value.changed===undefined||value.changed===true&&value.coverage==="partial") &&
-      validBriefItems(value.items,value.view as BriefView,new Set())&&fits(value,MAX_PROJECT_RESULT);
+      (isMemoryView(value.view)?validMemoryItems(value.items,new Set(),value.view):
+        optional(value.view,[...BRIEF_VIEWS])&&validBriefItems(value.items,value.view as BriefView,new Set()))&&
+      fits(value,MAX_PROJECT_RESULT);
   }
   if(!isProjectTool(tool) || !object(value,["items","coverage","next","method","limit","changed"]) ||
       !Array.isArray(value.items) || value.items.length>(tool==="project_list_sources"?20:tool==="project_search"?10:32) ||

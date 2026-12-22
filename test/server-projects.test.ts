@@ -61,6 +61,22 @@ test("protocol v2 real SDK, simulated model: negotiation, delegated reads, inter
     };
     return {frames,first,turn,s,wait,block(){hold=true;}};
   };
+  const isolated=await connect({capabilities:{...capabilities,isolatedTitleV1:true}});
+  assert(isolated.first.type==="ready" && isolated.first.capabilities?.isolatedTitleV1);
+  const seed=question();
+  seed.titleInput="第三站住哪？";
+  seed.text+=" HC_SHARE_MARKER";
+  await isolated.turn(seed);
+  const title=await isolated.wait(m=>m.type==="session_title");
+  assert(title.type==="session_title" && title.titleFor===seed.id);
+  assert.equal(title.title,"第三站住宿安排");
+  const resumedTitle=await connect({capabilities:{...capabilities,isolatedTitleV1:true},
+    resume:{sessionId:isolated.first.sessionId,secret:isolated.first.secret!,
+      lastSeq:Math.max(...isolated.frames.map(m=>m.seq??0))}});
+  assert(resumedTitle.first.type==="ready" && resumedTitle.first.resumed==="live");
+  const replayTitle=await resumedTitle.wait(m=>m.type==="session_title");
+  assert(replayTitle.type==="session_title" && replayTitle.titleFor===seed.id && replayTitle.title===title.title);
+  resumedTitle.s.terminate();
   const c=await connect();
   assert(c.first.type==="ready"&&c.first.capabilities?.projectReadV1&&!c.first.capabilities.sessionTitle);
   const {secret,sessionId}=c.first;
