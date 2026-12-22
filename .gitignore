@@ -54,3 +54,6 @@ release_ed25519
 # Optional local retrieval weights, obtained independently
 /e5-offline/
 /desktop/e5-offline/
+
+# Local project allowlist and personal checks for one-off migration scripts
+/scripts/maintenance.local.json
