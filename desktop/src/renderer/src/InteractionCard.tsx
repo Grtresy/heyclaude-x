@@ -1,14 +1,22 @@
 import { CallDuration } from "./CallDuration";
+import { StatusIcon, KindIcon, stepState } from "./activity";
 import { SessionActionsContext } from "./session-actions";
 import { createContext, useContext, useId, useState } from "react";
 import { visibleControls } from "../../shared/visible-text";
-import type { ChatItem, AskQuestion, QuestionAnswer, TodoItem, ToolItem } from "../../shared/types";
+import type { ChatItem, AskQuestion, Mode, QuestionAnswer, TodoItem, ToolItem } from "../../shared/types";
 import { Icon } from "./Icon";
 import { useRevealed } from "./find";
 import { Message } from "./Message";
 
 // The locally generated live-session ID binds a click to the card the user actually saw.
 export const ReviewSession = createContext<string | undefined>(undefined);
+/**
+ * A3: the mode the session returns to once the plan is approved (aux.planReturnMode). Provided by the approval dock;
+ * absent elsewhere (history, mobile), where the plan card says nothing about it. Display only: approving is unchanged.
+ */
+export const PlanReturn = createContext<Exclude<Mode, "plan"> | undefined>(undefined);
+/** Mode display names (theme/DESIGN.md); the same as the composer's mode menu. */
+const MODE_NAME: Record<Exclude<Mode, "plan">, string> = { ask: "每次询问", acceptEdits: "自动编辑", auto: "自动审批", bypass: "全部放行" };
 type Props = { item: ToolItem; live: boolean; onError: (e: unknown) => void };
 
 export function PermissionDetails({ item }: { item: ToolItem }) {
@@ -21,9 +29,14 @@ export function PermissionDetails({ item }: { item: ToolItem }) {
   </div>;
 }
 
-export function TodoPanel({ todos }: { todos: TodoItem[] }) {
+export function TodoPanel({ todos, progress = false }: { todos: TodoItem[]; progress?: boolean }) {
   const statuses = { pending: "待处理", in_progress: "进行中", completed: "已完成" };
+  const done = todos.filter((t) => t.status === "completed").length;
   return <section className="todo-panel" aria-label="任务清单">
+    {progress && <div className="todo-progress" role="progressbar" aria-label="计划进度" aria-valuemin={0} aria-valuemax={todos.length} aria-valuenow={done}>
+      <span className="todo-progress-text">已完成 <b>{done} / {todos.length}</b></span>
+      <span className="todo-progress-bar"><i style={{ width: `${todos.length ? done / todos.length * 100 : 0}%` }} /></span>
+    </div>}
     <ul className="todo-list">{todos.map((todo, i) => <li key={i} className={`todo-row ${todo.status}`}>
       <span className="todo-mark" role="img" aria-label={statuses[todo.status]} title={statuses[todo.status]}>
         {todo.status === "completed" && <Icon name="check" size={11} />}
@@ -40,8 +53,10 @@ export function TodoUpdate({ item, live = false, showDuration = false }: { item:
   const revealed = useRevealed(item.id);
   return <section className={`tool call-row ${item.status}`}>
     <button className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open || revealed}>
-      <span className="tool-name">{item.status === "error" ? "任务清单更新失败" : "更新了任务清单"}</span>
-      <span className="tool-brief">{done}/{todos.length}</span><CallDuration item={item} live={live} visible={showDuration || open || revealed} /><span className="row-chevron" aria-hidden="true">›</span>
+      <StatusIcon state={stepState(item, live)} /><KindIcon item={item} />
+      <span className="tool-name">{item.status === "error" ? "计划更新失败" : "更新计划"}</span>
+      <span className="tool-brief">已完成 {done} / {todos.length}</span>
+      <span className="step-meta"><CallDuration item={item} live={live} visible={showDuration || open || revealed} /></span><span className="row-chevron" aria-hidden="true">›</span>
     </button>
     {(open || revealed) && <TodoPanel todos={todos} />}
   </section>;
@@ -154,6 +169,7 @@ export function PlanCard({ item, live, onError }: Props) {
   const localId = useContext(ReviewSession);
   const [sending, setSending] = useState(false);
   const awaiting = live && item.status === "awaiting";
+  const after = useContext(PlanReturn);
 
   async function review(approved: boolean) {
     if (!awaiting || sending) return;
@@ -178,6 +194,9 @@ export function PlanCard({ item, live, onError }: Props) {
           <div className="ask-actions">
             <button data-testid="approval-plan-allow" className="primary" disabled={sending} onClick={() => review(true)}>批准并开始</button>
             <button data-testid="approval-plan-revise" className="secondary" disabled={sending} onClick={() => review(false)}>继续修改</button>
+            {after && after !== "bypass" && <span className="plan-return" data-testid="plan-return">批准后按「{MODE_NAME[after]}」继续</span>}
+            {after === "bypass" && <p className="plan-return bypass" role="note" data-testid="plan-return">
+              <Icon name="alert" size={14} />批准后按「全部放行」继续，之后不再询问</p>}
           </div>
         </> : item.result && <div className="interaction-result">{item.result}</div>}
       </div>

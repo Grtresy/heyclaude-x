@@ -22,10 +22,10 @@ test("only live references in prose are numbered, one number per identical passa
   const html=renderToStaticMarkup(createElement(AnswerEvidence,{
     receipt,owner:"a",project:"p",answer:text,open:()=>{},children:createElement(Source,{text}),
   }));
-  assert.equal(html.match(/data-testid="citation"/g)?.length,3);
+  assert.equal(html.match(/data-testid="citation-gone"/g)?.length,3);
   assert.equal(html.match(/data-testid="citation-unavailable"/g)?.length,3);
-  assert.equal(html.match(/依据 1 · 项目原文/g)?.length,2);
-  assert.match(html,/依据 2 · 已提供 2 条/);
+  assert.equal(html.match(/引用 1 · 项目原文 · 原文已不可查看/g)?.length,2);
+  assert.match(html,/引用 2 · 项目原文 · 部分内容 · 原文已不可查看/);
   assert(!html.includes("href="));
   assert.match(html,/<code>\[R15\]<\/code>/);
   assert.match(html,/<pre><code>\[R13\]/);
@@ -66,11 +66,11 @@ test("bracket padding maps only exact delivered prose references and never turns
   const html=renderToStaticMarkup(createElement(AnswerEvidence,{
     receipt,owner:"a",project:"p",answer:text,open:()=>{},children:createElement(Source,{text}),
   }));
-  assert.equal(html.match(/data-testid="citation"/g)?.length,3);
+  assert.equal(html.match(/data-testid="citation-gone"/g)?.length,3);
   assert.equal(html.match(/data-testid="citation-unavailable"/g)?.length,2);
   assert(!html.includes("href="));
   assert.match(html,/<code>\[ R13 \]<\/code>/);
-  assert(html.includes("核对并记录"));
+  assert(html.includes("记下来"));
 });
 
 test("visible receipt states distinguish an external observation and unreferenced confirmed records",()=>{
@@ -80,16 +80,16 @@ test("visible receipt states distinguish an external observation and unreference
   const observed:LocalEvidence={kind:"external",ref:"R21",digest:"x",observedAt:1,asOf:"2026-12-03",record:"snapshot"};
   const confirmed:LocalEvidence={...observed,kind:"decision",ref:"R22",record:"actual",status:"confirmed"};
   const mixed=render("已知 [R21]",[observed,confirmed]);
-  assert.match(mixed,/外部快照 · 2026-12-03/);
-  assert.match(mixed,/当前状态需另查/);
-  assert.match(mixed,/回答未引用此条/);
-  assert.match(mixed,/核对并记录/);
+  assert.match(mixed,/外部信息 · 2026-12-03/);
+  assert.match(mixed,/现在的情况可能不同/);
+  assert.match(mixed,/参考了 2 条记忆 · 回答引用了 1 条/);
+  assert.match(mixed,/记下来/);
   assert(!mixed.includes("确认采用"));
-  assert.match(render("已有 [R22]",[confirmed]),/确认采用/);
-  assert.match(render("未知",[file]),/回答没有标明可回查的依据/);
+  assert.match(render("已有 [R22]",[confirmed]),/已确认.*记下来/);
+  assert.match(render("未知",[file]),/回答没有引用/);
   const conflict=render("有两份 [R22] [R23]",[{...confirmed,conflict:true},{...confirmed,ref:"R23",conflict:true},observed]);
   assert.equal(conflict.match(/决定有冲突/g)?.length,2);
-  assert.match(conflict,/查看全部 3 条记录/);
+  assert.match(conflict,/查看全部 3 条/);
   assert(!conflict.includes("确认采用"));
 });
 

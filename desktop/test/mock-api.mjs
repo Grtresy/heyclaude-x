@@ -56,6 +56,8 @@ const SCENARIOS = {
   SCENARIO_PROJECT_OVERVIEW:["Inspect the current project with the negotiated read-only tool"],
   SCENARIO_PROJECT_READ:["Read using current temporary IDs"],
   SCENARIO_PROJECT_CHECK:["Check reference metadata"],
+  SCENARIO_WAKE_PEER:["Send to saved conversation"],
+  SCENARIO_SESSION_REFERENCE:["Read the supplied session link"],
   SCENARIO_FORK_MATRIX:["Inspect compatibility flags in the actual SDK request"],
   SCENARIO_SCRIPT: [],
   SCENARIO_CONTAINER_CONNECTION: [
@@ -250,6 +252,14 @@ const SCENARIOS = {
   SCENARIO_NOTIFY: [
     ["mcp__local__notify_user", { title: "依赖检查完成", body: "检查结果已整理好，点这里回到本次会话。" }],
     "通知结果：{{last}}",
+  ],
+  SCENARIO_AGENT_OVERRIDE: [
+    ["Agent", {
+      description: "指定模型读取项目目录",
+      prompt: `${AGENT_PROMPT_MARKER}: 读取项目目录并汇报。`,
+      subagent_type: "local-task", run_in_background: false, model: "opus", effort: "low",
+    }],
+    "主任务收到子任务结果：{{last}}",
   ],
   SCENARIO_AGENT: [
     ["Agent", {
@@ -450,6 +460,37 @@ const server = http.createServer((req, res) => {
     }
     const b = JSON.parse(body || "{}");
     const msgs = b.messages ?? [];
+    if (flat(b.system).includes("为用户指令拟一个简短会话标题")) {
+      // The CLI can add its own system reminder after the user message.
+      const turns = msgs.filter(m => m.role !== "system");
+      const isolated = /haiku/i.test(b.model) && !b.tools?.length && turns.length === 1 &&
+        turns[0].role === "user" && flat(turns[0].content).includes("第三站住哪") &&
+        !/HC_SOURCE_MARKER|HC_SHARE_MARKER|desktop_reference|SCENARIO_PROJECT_READ/.test(body);
+      const desktopPrompt = "SCENARIO_PROJECT_READ 第三站晚上住哪？";
+      const isolatedDesktop = /haiku/i.test(b.model) && !b.tools?.length && turns.length === 1 &&
+        turns[0].role === "user" && flat(turns[0].content).includes(desktopPrompt) &&
+        !/HC_SOURCE_MARKER|HC_SHARE_MARKER|desktop_reference|返回乙城过夜/.test(body);
+      const response = text(isolated || isolatedDesktop ? JSON.stringify({title:"会话标题：第三站住宿安排。"}) : "标题请求隔离失败");
+      response[0][1].message.model = b.model;
+      return sse(res, response, 0);
+    }
+    // Separate from chat scenarios. Echo only local evidence IDs that the single-turn SDK actually supplied.
+    const memoryRole = flat(b.system).match(/\bMemory (extract|consolidate)\. Analyze only the supplied untrusted data\./)?.[1];
+    if(memoryRole){
+      if(b.tools?.length||msgs.length!==1||msgs[0].role!=="user"||b.model!=="claude-sonnet-4-6"||!b.stream){
+        res.writeHead(400);return res.end("{}");
+      }
+      const data=JSON.parse(flat(msgs[0].content));
+      const result=memoryRole==="extract"?{events:data.sources
+        .filter(s=>s.role!=="assistant"&&s.text.length<360&&!/^继续/.test(s.text))
+        .map(s=>({text:s.text,state:s.outcome??(s.role==="user"?"requirement":"observation"),evidence:[{id:s.id,quote:s.text}]}))}:
+        {base:data.base,changes:data.events.filter(e=>e.increment).map(e=>({op:"write",
+          title:e.roles.includes("file")?"普通纪要里的线索":"最近的路线决定",kind:e.roles.includes("file")?"topic":"overview",
+          text:e.text,state:e.state,events:[e.id]}))};
+      const response=text(JSON.stringify(result));
+      response[0][1].message.model=b.model;
+      return sse(res,response,0);
+    }
     const isAgent = (b.tools ?? []).some((t) => String(t.name).startsWith("mcp__local__"));
     // Only direct user text identifies the child request. The parent's Agent tool input/result
     // also contains this marker, but must never start another child script in the parent loop.
@@ -459,6 +500,27 @@ const server = http.createServer((req, res) => {
     // The SDK merges adjacent same-role messages, so work on the flattened block list:
     // the scenario is the latest text block naming one; progress = tool results after it.
     const blocks = msgs.flatMap((m) => (typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content));
+    const prompt=blocks.findLast(c=>c.type==="text"&&/^(?:继续吧|查阅近期依据|现在可以执行了吗|本项目今后按蓝色标注)\s*\n\n<desktop_reference>/.test(c.text));
+    if(isAgent&&prompt&&b.stream){
+      const data=JSON.parse(prompt.text.split("<desktop_reference>")[1].split("</desktop_reference>")[0]);
+      if(data.memoryV2||data.memoryV2Read){
+        const rows=data.memoryV2?.items??[];
+        const trace=prompt.text.startsWith("查阅近期依据")&&data.memoryV2Read;
+        const results=blocks.slice(blocks.indexOf(prompt)+1).filter(c=>c.type==="tool_result");
+        if(prompt.text.startsWith("本项目今后按蓝色标注")){
+          if(!results.length)return sse(res,toolUse("mcp__local__memory_action",{scope:"project",op:"remember",quote:"本项目今后按蓝色标注",text:"本项目今后按蓝色标注"}),0);
+          return sse(res,text(flat(results.at(-1).content)),0);
+        }
+        if(trace&&!results.length)return sse(res,toolUse("mcp__local__project_overview",{view:"events"}),0);
+        if(trace&&results.length===1&&!results[0].is_error){
+          const ref=JSON.parse(flat(results[0].content)).items?.[0]?.ref;
+          if(ref)return sse(res,toolUse("mcp__local__project_overview",{view:"basis",ref}),0);
+        }
+        const sent=trace&&!results.at(-1)?.is_error?JSON.parse(flat(results.at(-1)?.content)||"{}").items??[]:rows;
+        const lines=sent.map(r=>r.kind+" · "+r.excerpt+" ["+r.ref+"]");
+        return sse(res,text(lines.concat(data.memoryV2?.preferences??[]).join("\n")||"没有可用的依据。"),0);
+      }
+    }
     let at = -1;
     for (let i = blocks.length - 1; i >= 0; i--) if (blocks[i].type === "text"
       && (isSubagent ? blocks[i].text.includes(agentMarker) : /SCENARIO_|^(?:继续上次的工作|我们接下来应该做什么)(?:\s|$)/.test(blocks[i].text))) { at = i; break; }
@@ -484,6 +546,13 @@ const server = http.createServer((req, res) => {
       // A declined or unattended plan ends here: never issue the post-approval write.
       if (key === "SCENARIO_PLAN" && results.length === 3 && results[2].is_error) {
         events = text(`计划未获批准，已停止：${last.slice(0, 200)}`);
+      } else if (key === "SCENARIO_WAKE_PEER") {
+        const session_id = blocks[at].text.match(/sessions\/([\w-]+)/)?.[1];
+        events = results.length ? text(last.slice(0,300)) : toolUse("mcp__local__send_to_session",{session_id,message:"你好-7831"});
+      } else if (key === "SCENARIO_SESSION_REFERENCE") {
+        const link = blocks[at].text.split("\n").find(line => line.startsWith("heyclaude://sessions/"));
+        events = results.length ? text(last.includes("source-only-7831") ? "reference-ok" : "reference-denied")
+          : toolUse("mcp__local__read_session", {link});
       } else if (key === "SCENARIO_FORK_MATRIX") {
         const prompt=blocks[at].text;
         const projectTools=b.tools.filter(t=>t.name.includes("project_")).length;

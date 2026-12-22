@@ -54,7 +54,7 @@ export function FileMenu({ sessionId, target, onClose, onError, onNotice }: {
         if(!available.length){onClose();onNotice("请先在侧栏添加或启用项目");return;}
         list(available);
       }).catch(onError);
-    }}>加入项目资料…</button>
+    }}>复制到项目…</button>
     <button role="menuitem" data-testid="file-menu-copy" onClick={() => run("copy", "已复制路径")}>复制路径</button></>}
   </div>;
 }

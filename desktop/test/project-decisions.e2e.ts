@@ -1,3 +1,4 @@
+import {openIndexedProject} from "./fixtures/indexed-project";
 import assert from "node:assert/strict";
 import {writeFileSync} from "node:fs";
 import path from "node:path";
@@ -22,9 +23,8 @@ try {
   await lab.shot("memory-settings");
   await page.keyboard.press("Escape");
   await t("projects").click();
-  await t("add-project").click();
-  await page.getByLabel("项目名称").fill("海外实践 · 行程筹备");
-  await t("confirm-project").click();
+  await openIndexedProject(page,"海外实践 · 行程筹备");
+  await t("sources-tab").click();
   await t("source-entry").click();
   await t("adopt-passage").nth(1).click();
   assert.match(await t("decision-text").inputValue(),/乙城/);
@@ -56,12 +56,13 @@ try {
   await t("delete-decision").click();
   await t("delete-decision").waitFor({state:"hidden"});
   assert.equal((await records()).records.length,2);
-  await text("范围和权限").click();
+  await t("settings-tab").click();
   await t("inherit-preferences").uncheck();
   await page.waitForFunction(async id=>!(await window.heyclaude.memorySettings(id)).projectPreferences,id);
   await lab.app.close();
   page=await lab.launch();
   await t("projects").click();
+  await t("longterm-tab").click();
   await t("decision-tab").click();
   await text("已确认").waitFor();
   assert.equal((await records()).records.filter(d=>d.status==="superseded").length,1);
@@ -81,14 +82,14 @@ try {
   assert(!(await page.evaluate(id=>window.heyclaude.projectSearch(id,"新内容"),id)).matches.length);
   console.log("PASS stale source and decision forgotten together, project permission reset");
   assert(!lab.events.some(e=>e.type==="user_message"));
-  await t("open-project-code").click();
+  await t("open-project").click();
   await page.getByLabel("工作文件夹",{exact:true}).click();
   await t("draft-memory").click();
   await t("project-chip").filter({hasText:"记忆已关闭"}).waitFor();
   await t("composer-input").fill("私人备忘");
   await t("new-session").click();
   await t("projects").click();
-  await t("open-project-code").click();
+  await t("open-project").click();
   await page.locator(".memory-caption").waitFor();
   await t("project-chip").filter({hasText:"记忆已关闭"}).waitFor();
   await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.value==="私人备忘");
@@ -96,7 +97,7 @@ try {
   await lab.app.close();
   page=await lab.launch();
   await t("projects").click();
-  await t("open-project-code").click();
+  await t("open-project").click();
   await page.locator(".memory-caption").waitFor();
   await t("project-chip").filter({hasText:"记忆已关闭"}).waitFor();
   await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.value==="私人备忘");

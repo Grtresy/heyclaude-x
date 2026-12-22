@@ -56,7 +56,7 @@ try {
   if ($parent -and !$parent.WaitForExit(60000)) { throw 'timeout' }
   Check-Expiry $j.expires
   $reason = 'source'
-  $exe = [IO.Path]::Combine($j.source, 'heyClaude.exe')
+  $exe = [IO.Path]::Combine($j.source, 'heyClaude X.exe')
   $file = [IO.Path]::Combine($j.source, 'resources', 'heyclaude-build.json')
   if (![IO.File]::Exists($exe)) { throw 'missing executable' }
   $info = [IO.File]::ReadAllText($file) | ConvertFrom-Json
@@ -77,7 +77,7 @@ try {
   if ($j.restart) {
     try {
       $start = New-Object System.Diagnostics.ProcessStartInfo
-      $start.FileName = [IO.Path]::Combine($j.app, 'heyClaude.exe')
+      $start.FileName = [IO.Path]::Combine($j.app, 'heyClaude X.exe')
       $start.WorkingDirectory = $j.app
       $start.UseShellExecute = $false
       [void][Diagnostics.Process]::Start($start)

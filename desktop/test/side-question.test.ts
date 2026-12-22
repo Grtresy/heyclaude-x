@@ -131,7 +131,7 @@ test("/btw alone explains itself; images are refused; a second question waits fo
     // Not a side question: an ordinary message, sent as typed.
     for (const text of ["/btwx 问题", "说一下 /btw 问题", "/compact"]) assert.equal(sendSideQuestion(f.session, text, 0), false, text);
     sendSideQuestion(f.session, "/btw 第一个", 0);
-    assert.throws(() => sendSideQuestion(f.session, "/btw 第二个", 0), /上一个旁路问题还在回答/);
+    assert.throws(() => sendSideQuestion(f.session, "/btw 第二个", 0), /上一个顺便问的问题还在回答/);
     assert.equal(questions(f.socket).length, 1);
     assert.equal(f.session.aux().side?.question, "第一个", "the first card is untouched");
   } finally { await f.cleanup(); }
@@ -221,7 +221,7 @@ test("closing the card while it is being answered cancels the question on the se
       assert.equal(card.answer, "", "half an answer is not shown under an error");
       return card.error!;
     };
-    assert.match(refusal({ error: "busy" }, ""), /上一个旁路问题还在回答/);
+    assert.match(refusal({ error: "busy" }, ""), /上一个顺便问的问题还在回答/);
     assert.match(refusal({ error: "no_answer" }, ""), /想去调用工具.*什么也没有执行.*在主对话里问/);
     assert.match(refusal({ error: "auth_failed", status: 401 }, ""), /拒绝了认证（HTTP 401）/);
     assert.match(refusal({ error: "timeout" }), /等了太久/);
@@ -262,7 +262,7 @@ test("the card's own state: a silent server ends it after the client's timeout; 
   const message = state.begin("  问题  ");
   assert.equal(message.text, "问题");
   assert.equal(state.answering, true);
-  assert.throws(() => state.begin("另一个"), /上一个旁路问题还在回答/);
+  assert.throws(() => state.begin("另一个"), /上一个顺便问的问题还在回答/);
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(state.view?.state, "error");
   assert.match(state.view!.error!, /等了太久/);

@@ -13,11 +13,17 @@ export function storedCodeStart(data:unknown):CodeStart|undefined {
   if(!isObject(data)||typeof data.workspace!=="string"||!path.isAbsolute(data.workspace)||data.workspace.includes("\0")||
     data.projectId!==undefined&&(typeof data.projectId!=="string"||!id.test(data.projectId))||
     !isObject(data.options))return;
-  const {model,mode,effort,memoryOff}=data.options;
+  const options=storedOptions(data.options);
+  if(!options)return;
+  return {workspace:data.workspace,projectId:data.projectId,options,
+    waiting:typeof data.waiting==="string"&&data.waiting.length<=200&&!data.waiting.includes(":")?data.waiting:undefined};
+}
+
+export function storedOptions(data:unknown):DraftOptions|undefined {
+  if(!isObject(data))return;
+  const {model,mode,effort,memoryOff}=data;
   if(typeof model!=="string"||model&&!MODEL_ID.test(model)||
     typeof mode!=="string"||!["auto","ask","acceptEdits","plan","bypass"].includes(mode)||
     effort!==null&&!EFFORT_LEVELS.some(e=>e===effort)||memoryOff!==undefined&&typeof memoryOff!=="boolean")return;
-  return {workspace:data.workspace,projectId:data.projectId,
-    options:{mode:mode==="bypass"?"ask":mode,model,effort,memoryOff} as DraftOptions,
-    waiting:typeof data.waiting==="string"&&data.waiting.length<=200&&!data.waiting.includes(":")?data.waiting:undefined};
+  return {mode:mode==="bypass"?"ask":mode,model,effort,...(memoryOff?{memoryOff:true}:{})} as DraftOptions;
 }

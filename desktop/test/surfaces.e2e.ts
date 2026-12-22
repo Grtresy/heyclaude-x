@@ -27,7 +27,7 @@ try {
     await page.waitForFunction(({width,zoom}) => Math.abs(window.innerWidth-width/zoom)<3,{width,zoom});
     await page.evaluate(async () => { await document.fonts.ready; await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))); });
     const info = await page.evaluate(() => {
-      const selectors = [".welcome-title",".composer textarea",".composer-options",".attach-button",".send",".surface-switch",".nav-toggle"];
+      const selectors = [".welcome-title",".composer textarea",".composer-options",".attach-button",".send",".environment-trigger",".nav-toggle"];
       const clipped = selectors.filter(selector => {
         const box = document.querySelector(selector)!.getBoundingClientRect();
         return box.left < -1 || box.right > innerWidth+1 || box.bottom > innerHeight+1 || box.width < 10 || box.top < -1;
@@ -44,13 +44,15 @@ try {
   await lab.app.evaluate(({BrowserWindow}) => { const w=BrowserWindow.getAllWindows()[0]; w.webContents.setZoomFactor(1); w.setContentSize(800,640); });
   await page.locator(".app.nav-closed").waitFor();
   await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
-  await page.getByTestId("sidebar-search").waitFor();
-  await page.getByTestId("sidebar-search").fill("访谈");
-  assert.equal(await page.locator(".session-list .session-entry").count(),1);
-  await page.getByTestId("sidebar-search").dispatchEvent("keydown",{key:"Escape",keyCode:229,isComposing:true});
-  assert.equal(await page.getByTestId("sidebar-search").inputValue(),"访谈");
-  await page.locator(".session-row").first().focus();
+  await page.getByTestId("palette-input").waitFor();
+  await page.getByTestId("palette-input").fill("访谈");
+  assert.equal(await page.getByTestId("command-palette").getByRole("option").count(),1);
+  await page.getByTestId("palette-input").dispatchEvent("keydown",{key:"Escape",keyCode:229,isComposing:true});
+  assert.equal(await page.getByTestId("palette-input").inputValue(),"访谈");
   await page.keyboard.press("Escape");
+  await page.getByTestId("command-palette").waitFor({state:"detached"});
+  await page.getByTestId("toggle-sidebar").click();
+  await page.locator(".session-row").first().focus();
   await page.keyboard.press("Escape");
   await page.locator(".app.nav-closed").waitFor();
   await page.waitForFunction(()=>document.activeElement?.getAttribute("data-testid")==="toggle-sidebar");
@@ -67,7 +69,16 @@ try {
   await page.keyboard.press("Escape");
   await settings.waitFor({state:"hidden"});
   await page.getByTestId("toggle-sidebar").click();
-  await page.getByLabel("侧栏服务器").selectOption(":tasks");
+  const account = page.getByTestId("account-trigger");
+  assert.equal(await account.getAttribute("aria-label"), "侧栏服务器");
+  await account.click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitemradio");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.locator(":focus").textContent(), "定时任务");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.getAttribute("data-testid") === "account-trigger");
+  await account.click();
+  await page.getByRole("menuitem", { name: "定时任务" }).click();
   await page.locator(".app.nav-closed").waitFor();
   await page.getByRole("dialog",{name:"定时任务"}).waitFor();
   await page.waitForFunction(() => document.activeElement?.closest(".tasks-dialog") != null);
@@ -79,15 +90,19 @@ try {
   await input.fill("合成输入");
   await input.dispatchEvent("keydown",{key:"Enter",keyCode:229,isComposing:true});
   assert.equal(await input.inputValue(),"合成输入");
-  await page.getByTestId("surface-code").click();
+  await page.getByLabel("工作文件夹",{exact:true}).click();
+  assert.equal(await page.locator(".environment-menu").getByTitle(lab.code,{exact:true}).count(),0);
+  await lab.app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},lab.code);
+  await page.getByText("选择其他文件夹…",{exact:true}).click();
+  await page.locator(".environment-trigger").getByText("code",{exact:true}).waitFor();
   await page.getByLabel("工作文件夹",{exact:true}).waitFor();
   await lab.shot("code");
   await page.getByTestId("toggle-sidebar").click();
   await page.locator(".session-row").filter({hasText:"海外实践"}).first().click();
-  await page.locator(".conv-header").waitFor();
-  assert.equal(await page.getByTestId("surface-code").getAttribute("aria-pressed"),"true");
+  await page.locator(".surface-bar .titlebar-slot .conv-header").waitFor();
+  assert.equal(await page.locator(".project-chip").getAttribute("title"),lab.code);
   assert.deepEqual(lab.errors,[]);
-  console.log("PASS drawer search, keyboard focus, IME, legacy history");
+  console.log("PASS command palette, keyboard focus, IME, legacy history");
 } catch (error) {
   await lab.shot("surfaces-error").catch(()=>{});
   throw error;

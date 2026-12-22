@@ -36,8 +36,8 @@ test("subagent approvals, questions, and plans auto-expand the card and its tool
     { ...child, name: "exit_plan_mode", input: { plan: "## 计划\n先读取文件" } },
   ] as ToolItem[]) {
     const html = renderToStaticMarkup(createElement(ToolCard, { item: parent, tools: [{ item, children: [] }], live: true, onError() {} }));
-    assert.match(html, /子任务：检查项目/);
-    assert.match(html, /需要确认/);
+    assert.match(html, /子代理：检查项目/);
+    assert.match(html, /role="img" aria-label="等你确认"/);
     assert.match(html, /读取 README/);
     assert.ok((html.match(/aria-expanded="true"/g) ?? []).length >= 2);
     if (item.name === "bash") { assert.match(html, />允许<\/button>/); assert.doesNotMatch(html, /本会话都允许/); }

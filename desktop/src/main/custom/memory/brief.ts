@@ -34,7 +34,7 @@ export async function projectBrief(db:Store,book:Knowledge,scope:BriefScope,rece
   const [known,files]=await Promise.all([book.overview(scope,recent),db.outline(project,folder)]);
   known.verify();
   const c=files.coverage;
-  let partial=!!(known.partial||files.truncated||c.pending||c.partial||c.skipped||c.failed||c.scanning||c.clipped||c.error||!c.lastScan);
+  let partial=!!(known.partial||files.truncated||c.pending||c.partial||c.skipped||c.failed||c.scanning||c.clipped||c.error||(!c.unindexed&&!c.lastScan));
   const automatic:BriefRecord[]=[];
   for(const hit of files.matches) {
     const {source,text,section}=hit;

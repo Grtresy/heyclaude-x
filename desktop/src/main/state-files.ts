@@ -37,7 +37,7 @@ function syncDirectory(directory: string): void {
 }
 
 /** Same-directory, exclusive private creation; the original survives any failure before rename. */
-export function writePrivateAtomic(file: string, data: string | Buffer): void {
+export function writePrivateAtomic(file: string, data: string | Buffer, clone?:(temporary:string)=>boolean): void {
   file = path.resolve(file);
   if (blocked.has(file)) throw new Error(`状态文件未能备份，为保留原文件暂停写入：${file}`);
   const directory = path.dirname(file);
@@ -46,10 +46,12 @@ export function writePrivateAtomic(file: string, data: string | Buffer): void {
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   let created = false;
   try {
-    const fd = fs.openSync(temporary, "wx", 0o600);
+    const cloned=clone?.(temporary)===true;
+    created=cloned;
+    const fd = fs.openSync(temporary, cloned?"r+":"wx", 0o600);
     created = true;
     try {
-      fs.writeFileSync(fd, data);
+      if(!cloned)fs.writeFileSync(fd, data);
       fs.fsyncSync(fd);
     } finally { fs.closeSync(fd); }
     fs.renameSync(temporary, file);

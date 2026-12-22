@@ -7,9 +7,9 @@ const labels:Record<CandidateReason,string>={
   correction:"可能有更正",explicit:"要求记住",constraint:"可能的约束",reason:"原因",fact:"事实线索",decision:"可能的决定",
 };
 const status:Record<ReviewView["state"],string>={
-  empty:"只整理已纳入的完整对话。",running:"正在本机核对…",waiting:"等待接电、系统空闲且会话结束。",
-  ready:"",stopped:"本次已停止。",expired:"来源有变化，请重新核对。",limit:"已达预算，未保留部分结果。请减少纳入的对话。",
-  error:"未能完成，请检查历史来源后重试。",
+  empty:"只从设为参考的完整对话里挑。",running:"正在本机挑原话…",waiting:"等电脑接电、空闲且对话结束后开始。",
+  ready:"",stopped:"这次已停止。",expired:"参考的对话有变化，请重新挑一次。",limit:"这次要看的内容太多，只保留了一部分。少设几段参考的对话后再试。",
+  error:"没有完成，请稍后重试。",
 };
 const errorText=(e:unknown)=>String((e as Error)?.message??e).replace(/^Error invoking remote method '[^']+': (Error: )?/,"");
 
@@ -44,23 +44,24 @@ export function Review({project,data,tick}:{project:string;data:HistoryView;tick
   }
   if(error&&!value)return <p role="alert">{error}</p>;
   if(!value)return null;
-  if(!value.available)return <p>如需整理用户原话，可在「设置 → 记忆」开启候选提炼实验。</p>;
+  if(!value.available)return <p>要从参考的对话里挑出你说过的原话，请在「设置 → 记忆」打开「从参考的对话里挑原话（实验）」。</p>;
   const command=(op:"run"|"stop"|"clear")=>api.projectReview(owner,project,op);
   const stop=()=>void command("stop").then(set).catch(e=>fail(errorText(e)));
-  return <section className="review-panel" data-testid="review-panel" aria-label="待审核原话">
+  return <section className="review-panel" data-testid="review-panel" aria-label="从参考的对话里挑出的原话">
     <header>
-      <h3>待审核原话 {value.total>0&&<span>{value.total}</span>}</h3>
+      <h3>从参考的对话里挑出的原话 {value.total>0&&<span>{value.total}</span>}</h3>
       <div className="library-buttons">
-        {running?<button type="button" className="secondary" data-testid="review-stop" onClick={stop}>停止整理</button>:<>
-          {value.state!=="empty"&&<button className="link" type="button" disabled={busy} onClick={()=>void act(()=>command("clear"))}>清空本次</button>}
+        {running?<button type="button" className="secondary" data-testid="review-stop" onClick={stop}>停止</button>:<>
+          {value.state!=="empty"&&<button className="link" type="button" disabled={busy}
+            onClick={()=>{if(confirm("清空这次挑出的原话？已留作提议的不受影响。"))void act(()=>command("clear"));}}>清空这次…</button>}
           <button type="button" data-testid="review-run" className="secondary"
-            disabled={busy||!!preview||!data.entries.some(e=>e.included)} onClick={()=>void act(()=>command("run"))}>立即整理</button>
+            disabled={busy||!!preview||!data.entries.some(e=>e.included)} onClick={()=>void act(()=>command("run"))}>开始挑选</button>
         </>}
       </div>
     </header>
     <p role="status" data-testid="review-state">
-      {value.state==="ready"?"已核对 "+value.processed+" 条用户发言。"+(value.total?"仅本机可见，保留前请核对后续更正。":"没有新的候选。"):status[value.state]}
-      {!!value.skipped&&"有 "+value.skipped+" 段未完成或已变化，请检查后重新纳入。"}
+      {value.state==="ready"?"看了 "+value.processed+" 条你的发言。"+(value.total?"挑出的原话只在本机，留作提议前请核对后来有没有改口。":"没有挑出新的原话。"):status[value.state]}
+      {!!value.skipped&&"有 "+value.skipped+" 段对话没完成或有变化，没有处理；在「参考的对话」里点「更新」后再试。"}
       {value.total>12&&"按发言时间从近到远排列。"}
     </p>
     {error&&<p role="alert">{error}</p>}
@@ -80,11 +81,11 @@ export function Review({project,data,tick}:{project:string;data:HistoryView;tick
         {form?.id===item.id?<div className="decision-form">
           <label>主题 <input data-testid="review-topic" value={form.topic} maxLength={64}
             onChange={e=>edit({...form,topic:e.target.value})}/></label>
-          <label>准备共享的文字
+          <label>存进项目的文字
             <textarea value={form.statement} rows={3} data-testid="review-text"
               onChange={e=>edit({...form,statement:e.target.value})}/>
           </label>
-          <p>仅保存这段文字和主题。获准使用整个项目的连接可引用提议。原对话仍属当前连接。</p>
+          <p>只保存这段文字和主题，获准使用整个项目的服务器可以引用这条提议；原对话仍只属于当前服务器。</p>
           <div className="library-buttons">
             <button className="secondary" type="button" disabled={busy} onClick={()=>edit(undefined)}>取消</button>
             <button type="button" className="primary" data-testid="review-save"
@@ -94,9 +95,9 @@ export function Review({project,data,tick}:{project:string;data:HistoryView;tick
           </div>
         </div>:<div className="library-buttons">
           <button type="button" className="link" data-testid="review-edit" disabled={busy||!!preview}
-            onClick={()=>{note("");edit({id:item.id,statement:item.text,topic:""});}}>审核并编辑</button>
+            onClick={()=>{note("");edit({id:item.id,statement:item.text,topic:""});}}>核对并改写</button>
           <button type="button" className="link" data-testid="review-ignore" disabled={busy||!!preview}
-            onClick={()=>void act(()=>api.reviewCandidate(owner,project,{op:"ignore",id:item.id},value.page),()=>"已忽略这条原话，仍可手动登记。")}>不再提示</button>
+            onClick={()=>void act(()=>api.reviewCandidate(owner,project,{op:"ignore",id:item.id},value.page),()=>"已忽略这条原话，仍可以用「记一条」手动记下。")}>不再提示</button>
         </div>}
       </article>;
     })}

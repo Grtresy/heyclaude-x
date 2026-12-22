@@ -1,0 +1,175 @@
+/*
+ * 外壳：单行标题栏、侧栏、输入框（方向 C）。只在桌面端引入，规则见 theme/DESIGN.md。
+ * 覆盖 styles.css / custom/*.css 中的旧规则；styles.css 与手机页共用，不在那里改。
+ */
+
+/* ---------- 单行标题栏（44px，与交通灯同一行） ---------- */
+.app .surface-bar { position: relative; height: 44px; display: flex; align-items: center; justify-content: flex-start; gap: var(--space-4);
+  padding: 0 var(--space-10) 0 var(--space-12); -webkit-app-region: drag; }
+.app.nav-closed .surface-bar { padding-left: 80px; }
+.app .surface-bar .nav-toggle { position: static; flex: none; color: var(--color-ink-3); }
+.app .surface-bar .pending-link { position: static; flex: none; margin-left: var(--space-6); padding: 3px 10px; border-radius: var(--radius-pill);
+  background: var(--color-attn-soft); color: var(--color-attn); font-size: var(--text-small); font-weight: 550; }
+.app .titlebar-slot { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; }
+.app .surface-bar .conv-header { flex: 1; min-width: 0; height: 100%; padding: 0; gap: var(--space-4); border: 0; -webkit-app-region: drag; }
+body:has(:popover-open, .find-bar, .file-menu, .mode-options, .context-popover, .environment-menu, .session-menu, .account-menu) .app :is(.surface-bar, .conv-header) { -webkit-app-region: no-drag; }
+
+/* 位置：项目或文件夹，像路径的上一级一样轻 */
+.app .surface-bar .project-chip { position: static; flex: 0 1 auto; min-width: 0; max-width: 240px; gap: var(--space-4);
+  padding: 3px var(--space-6); border-radius: var(--radius-sm); color: var(--color-ink-3); font-size: var(--text-control); }
+.app .surface-bar .project-chip:hover { background: var(--color-hover); color: var(--color-ink-2); }
+.app .surface-bar .project-chip small { font-size: var(--text-caption); color: var(--color-ink-3); }
+.app .surface-bar .project-chip svg { color: var(--color-ink-3); }
+.app .surface-bar .project-chip > button:last-child { padding: 2px; border-radius: var(--radius-xs); }
+.app .crumb-sep { flex: none; color: var(--color-line-2); font-size: var(--text-body); margin: 0 1px; }
+
+/* 标题与状态 */
+.app .surface-bar .header-title { flex: 0 1 auto; min-width: 0; margin-right: 0; }
+.app .surface-bar .title-trigger { padding: 3px var(--space-6); font-weight: 600; color: var(--color-ink-1); }
+.app .surface-bar .title-trigger svg { color: var(--color-ink-3); flex: none; }
+.app .surface-bar .session-heading { font-size: var(--text-control); overflow: hidden; text-overflow: ellipsis; }
+.app .surface-bar .conn { flex: none; margin: 0 0 0 var(--space-4); height: 22px; padding: 0 var(--space-8); gap: var(--space-6); border-radius: var(--radius-pill);
+  font-size: var(--text-caption); color: var(--color-ink-3); }
+.app .surface-bar .conn:has(.dot.busy) { background: var(--color-hover); color: var(--color-ink-2); }
+.app .surface-bar .conn:has(.dot.connecting) { background: var(--color-attn-soft); color: var(--color-attn); }
+.app .surface-bar .conn .dot { width: 6px; height: 6px; }
+.app .surface-bar .conn .dot.connecting { background: var(--color-attn); }
+.app .surface-bar .conn-server { max-width: 120px; }
+.app .surface-bar .conn-server::after { content: "·"; margin-left: var(--space-6); color: var(--color-line-2); }
+.app .surface-bar .badge { flex: none; }
+
+/* 右侧工具 */
+.app .header-tools { margin-left: auto; padding-left: var(--space-8); display: flex; align-items: center; gap: 2px; flex: none; }
+.app .header-tools .icon-button { color: var(--color-ink-2); }
+.app .header-tools .icon-button[aria-expanded="true"] { color: var(--color-ink-1); background: var(--color-hover); }
+.app .header-tools .memory-trigger { position: static; height: 28px; padding: 0 var(--space-8); margin-right: var(--space-4); border-radius: var(--radius-sm);
+  font-size: var(--text-small); color: var(--color-ink-2); }
+.app .header-tools .memory-trigger:hover { background: var(--color-hover); }
+
+@media (max-width: 1100px) {
+  .app .surface-bar .project-chip small, .app .surface-bar .conn-server { display: none; }
+  .app .surface-bar .project-chip { max-width: 160px; }
+}
+@media (max-width: 900px) {
+  .app .header-tools .memory-trigger span { display: none; }
+  .app .surface-bar .conn > span:last-child { display: none; }
+  .app .surface-bar .conn { padding: 0 var(--space-6); }
+}
+
+/* ---------- 侧栏 ---------- */
+/* 主导航：紧凑的一列，新对话是唯一的实心按钮 */
+.app .sidebar-primary { gap: 1px; }
+.app .sidebar-primary button { gap: var(--space-10); padding: 6px var(--space-10); font-size: var(--text-control); border-radius: var(--radius-md); color: var(--color-ink-2); }
+.app .sidebar-primary button > svg { width: 16px; height: 16px; color: var(--color-ink-3); }
+.app .sidebar-primary button:hover { color: var(--color-ink-1); }
+.app .sidebar-primary kbd { font-size: var(--text-caption); }
+.app .sidebar-primary .new-conversation { margin-bottom: var(--space-6); padding: 7px var(--space-10); background: var(--color-surface); color: var(--color-ink-1); font-weight: 550;
+  box-shadow: var(--shadow-hairline), inset 0 0 0 1px var(--color-line-1); }
+.app .sidebar-primary .new-conversation:hover { background: var(--color-surface); box-shadow: var(--shadow-hairline), inset 0 0 0 1px var(--color-line-2); }
+.app .sidebar-primary .nav-create { width: 16px; height: 16px; }
+.app .sidebar-primary .nav-create svg { width: 12px; height: 12px; }
+.app .sidebar-primary .project-pins button { padding: 5px var(--space-10) 5px 36px; font-size: var(--text-control); gap: var(--space-8); }
+.app .sidebar-primary .project-pins i { width: 6px; height: 6px; }
+
+/* 分区标题；工具在鼠标进入侧栏时才显现 */
+.app .sidebar-tools { margin-top: var(--space-16); padding: 0 var(--space-2) var(--space-4); }
+.app .sidebar-tools .sidebar-section-label { padding-left: var(--space-8); font-size: var(--text-caption); font-weight: 600; color: var(--color-ink-3); letter-spacing: .02em; }
+.app .sidebar-tools .icon-button { color: var(--color-ink-3); opacity: 0; transition: opacity var(--duration-fast) var(--ease-out); }
+.app .sidebar:is(:hover, :focus-within) .sidebar-tools .icon-button, .app .sidebar-tools .icon-button[aria-pressed="true"], .app .sidebar-tools .icon-button[aria-expanded="true"] { opacity: 1; }
+.app .sidebar .list-label { padding: var(--space-10) var(--space-8) var(--space-4); font-weight: 550; }
+
+/* 会话行：标题 + 右侧状态或时间；悬停时时间让位给菜单按钮 */
+.app .sidebar .session-row { min-height: 30px; padding: 5px 30px 5px var(--space-10); font-size: var(--text-control); color: var(--color-ink-1); }
+.app .sidebar .session-entry.active .session-row { font-weight: 550; }
+.app .sidebar .session-entry.active, .app .sidebar .session-row.active { background: var(--color-hover); }
+.app .session-age { flex: none; font-size: var(--text-caption); color: var(--color-ink-3); font-variant-numeric: tabular-nums; margin-right: -22px; }
+.app .session-entry:is(:hover, :focus-within) .session-age { visibility: hidden; }
+.app .session-entry:has(.branch-mark) .session-age { margin-right: -4px; }
+.app .sidebar .session-menu-toggle { background: transparent; color: var(--color-ink-3); top: 3px; }
+.app .sidebar .session-menu-toggle:hover { color: var(--color-ink-1); }
+/* 状态点与时间线同一套颜色：等你 = 琥珀，运行中 = 转圈，未读 = 蓝 */
+.app .sidebar .session-dot.needs-input { background: var(--color-attn); box-shadow: 0 0 0 3px var(--color-attn-soft); }
+.app .sidebar .session-dot.unread { background: var(--color-focus); }
+.app .sidebar .session-dot.running { width: 10px; height: 10px; opacity: 1; background: none; border: 1.5px solid var(--color-line-2); border-top-color: var(--color-ink-2); animation: hcx-spin .9s linear infinite; }
+.app .sidebar .session-dot.start-failed { background: var(--color-bad); }
+
+/* 底部账户：自绘菜单取代原生下拉框 */
+.app .sidebar-account { position: relative; min-height: 48px; gap: var(--space-4); padding-top: var(--space-6); }
+.app .account-trigger { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-6); border-radius: var(--radius-md); text-align: left; color: var(--color-ink-1); }
+.app .account-trigger:hover, .app .account-trigger[aria-expanded="true"] { background: var(--color-hover); }
+.app .account-trigger > svg { flex: none; color: var(--color-ink-3); }
+.app .account-avatar { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--color-brand-soft); color: var(--color-brand); font-size: var(--text-caption); font-weight: 650; }
+.app .account-name { flex: 1; min-width: 0; font-size: var(--text-control); font-weight: 550; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app .account-name small { display: block; font-size: var(--text-caption); font-weight: 400; color: var(--color-ink-3); overflow: hidden; text-overflow: ellipsis; }
+.app .account-menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 8; padding: var(--space-4); border: 1px solid var(--color-line-2); border-radius: var(--radius-card);
+  background: var(--color-surface); box-shadow: var(--float-shadow); animation: hcx-pop var(--duration-base) var(--ease-out); }
+.app .account-menu .menu-label { padding: var(--space-6) var(--space-8) var(--space-2); font-size: var(--text-caption); color: var(--color-ink-3); }
+.app .account-menu .menu-hint { padding: var(--space-4) var(--space-8); font-size: var(--text-small); color: var(--color-ink-3); }
+.app .account-menu button { display: flex; align-items: center; gap: var(--space-8); width: 100%; padding: var(--space-6) var(--space-8); border-radius: var(--radius-sm); font-size: var(--text-control); text-align: left; }
+.app .account-menu button:hover:enabled { background: var(--color-hover); }
+.app .account-menu button > svg { flex: none; color: var(--color-ink-3); }
+.app .account-menu kbd { margin-left: auto; }
+.app .account-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app .account-row-name small { margin-left: var(--space-6); font-size: var(--text-caption); color: var(--color-ink-3); }
+.app .account-pending { flex: none; font-size: var(--text-caption); color: var(--color-attn); }
+.app .account-menu .menu-divider { height: 1px; margin: var(--space-4) var(--space-6); background: var(--color-line-1); }
+.app .sidebar-account .attention-count { color: var(--color-attn); font-weight: 600; padding: 0 var(--space-4); }
+
+/* 分组标题旁的「归档」「置顶文件夹」、分区工具：点击区域至少 24px 高 */
+.app .sidebar-tools .icon-button { min-height: 24px; }
+.app .sidebar .list-label .project-pin { min-height: 24px; padding: 0 var(--space-6); border-radius: var(--radius-sm); }
+.app .sidebar .list-label .project-pin:hover { background: var(--color-hover); color: var(--color-ink-1); }
+/* 侧栏菜单按内容定宽，「断开连接（不删除）」不折行；分组方式的对勾靠右 */
+.app .sidebar .session-entry .session-menu { width: max-content; min-width: 128px; }
+.app .sidebar .session-entry .session-menu:has(.copy-options) { min-width: 174px; }
+.app .sidebar .group-picker .session-menu button { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); }
+.app .sidebar .group-picker .session-menu svg { flex: none; color: var(--color-ink-2); }
+/* 更新：账户上方的一行文字「新版本 0.9.4 · 重启更新」 */
+.app .sidebar .update-ready { display: flex; align-items: center; gap: var(--space-8); width: 100%; min-height: 28px; margin-top: var(--space-4); padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-md); font-size: var(--text-small); color: var(--color-ink-2); text-align: left; }
+.app .sidebar .update-ready:hover { background: var(--color-hover); color: var(--color-ink-1); }
+.app .sidebar .update-ready svg { flex: none; color: var(--color-brand); }
+.app .sidebar .update-ready-action { color: var(--color-ink-1); font-weight: 600; }
+
+/* 首页的位置菜单（App.tsx Welcome）：位置 · 本次不用记忆 · 项目 · 草稿与文件，用分隔线分组 */
+.app .location-menu { width: min(320px, 70vw); padding: var(--space-4); }
+.app .location-menu .menu-label { padding: var(--space-6) var(--space-8) var(--space-2); font-size: var(--text-caption); font-weight: 600; color: var(--color-ink-3); }
+.app .location-menu .menu-divider { height: 1px; margin: var(--space-4) var(--space-6); background: var(--color-line-1); }
+.app .location-menu button { min-height: 32px; padding: var(--space-6) var(--space-8); font-size: var(--text-control); color: var(--color-ink-1); }
+.app .location-menu button:hover { background: var(--color-hover); }
+.app .location-menu button > svg { flex: none; color: var(--color-ink-2); }
+.app .location-menu button[aria-pressed="true"] { font-weight: 550; }
+.app .location-menu .menu-indent { padding-left: calc(var(--space-8) * 2 + 15px); }
+.app .location-menu small { font-size: var(--text-caption); color: var(--color-ink-3); }
+.app .location-menu .folder-drafts summary { padding: var(--space-6) var(--space-8); font-size: var(--text-control); border-radius: var(--radius-sm); cursor: pointer; }
+.app .location-menu .folder-drafts summary:hover { background: var(--color-hover); }
+.app .location-menu .draft-row .draft-delete { padding: var(--space-6); color: var(--color-ink-2); }
+/* 首页输入框上方的提示（项目已被移除、草稿内文件）与输入框同宽对齐 */
+.app .welcome .composer-wrap > .draft-files { max-width: var(--compose-width); margin-left: auto; margin-right: auto; }
+.app .welcome .composer-wrap > .draft-files[role="alert"] { align-items: center; padding: var(--space-8) var(--space-12); border-radius: var(--radius-md);
+  background: var(--color-warn-soft); color: var(--color-ink-1); font-size: var(--text-control); }
+
+@keyframes hcx-pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* ---------- 输入框：输入区与选项行合成一张卡片 ---------- */
+.app .conversation .composer-wrap .composer { border-radius: var(--radius-lg) var(--radius-lg) 0 0; border-bottom: 0; box-shadow: var(--shadow-composer-top);
+  padding: var(--space-8) var(--space-10) var(--space-2) var(--space-12); }
+.app .conversation .composer-wrap .composer-options { max-width: var(--compose-width); margin: 0 auto; padding: 0 var(--space-10) var(--space-8) var(--space-10);
+  background: var(--color-surface); border: 1px solid var(--color-line-2); border-top: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  box-shadow: var(--shadow-composer-bottom), 0 8px 24px -16px rgb(41 33 18 / .12); }
+.app .conversation .composer-wrap:has(textarea:focus) :is(.composer, .composer-options) { border-color: var(--color-line-focus); }
+.app .conversation .composer-wrap .composer.dragging + .composer-options { border-color: var(--accent); }
+.app .conversation .composer-wrap { padding-bottom: var(--space-16); }
+/* 费用：工具条左端的一个数字，明细在弹层里 */
+.app .session-cost.compact { margin: 0 auto 0 calc(-1 * var(--space-6)); max-width: none; padding: 0; gap: 0; font-size: var(--text-caption); }
+.app .session-cost.compact .cost-figure { padding: var(--space-2) var(--space-6); border-radius: var(--radius-sm); color: var(--color-ink-3); font-variant-numeric: tabular-nums; }
+.app .session-cost.compact .cost-figure:hover { background: var(--color-hover); color: var(--color-ink-2); }
+.app .session-cost.compact .cost-details { right: auto; left: anchor(left); }
+.app .session-cost .cost-figure { anchor-name: --cost-anchor; }
+
+/* 提示条里的操作（例如批量归档后的「撤销」） */
+.app .toast-action { margin-left: var(--space-12); min-height: 24px; padding: 0 var(--space-8); border-radius: var(--radius-sm); font-weight: 600; color: var(--color-ink-1);
+  text-decoration: underline; text-decoration-color: var(--color-line-2); text-underline-offset: 3px; }
+.app .toast-action:hover { background: var(--color-hover); }
+/* 首页位置按钮：点击区域不小于 24px */
+.app .environment-trigger { min-height: 24px; }

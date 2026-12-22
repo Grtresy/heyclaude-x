@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
+import {DraftStore} from "../src/main/drafts";
 import { ChatWorkspaces, assertExternalSource, managedRoots, type ChatLaunch } from "../src/main/custom/chat-workspaces";
 import { Workspace } from "../../src/client/tools";
 import { assertWorkspaceAllowed, canonicalPath } from "../../src/client/workspace-safety";
@@ -16,8 +17,9 @@ function setup(t: TestContext) {
   const data = path.join(base, "profile");
   const roots = managedRoots(data);
   let endpoint = "first";
-  const open = (owner = "s") => new ChatWorkspaces(owner, path.join(data, owner, "registry.json"), roots[1], data, () => endpoint);
-  return { base, data, roots, open, registry: open(), change: (next="other") => { endpoint = next; } };
+  const open = (owner = "s", store = new DraftStore({file:path.join(data,owner,"drafts.json")})) => new ChatWorkspaces(owner, path.join(data, owner, "registry.json"), roots[1], data, () => endpoint,store);
+  const drafts = new DraftStore({file:path.join(data,"s","drafts.json")});
+  return { base, data, roots, open, drafts, registry: open("s",drafts), change: (next="other") => { endpoint = next; } };
 }
 async function started(registry: ChatWorkspaces, id = registry.prepare().draftId) {
   let launch!: ChatLaunch;
@@ -190,7 +192,7 @@ test("actual draft matches partial copies, detachable by name, rejects stale or 
   assert.notEqual(other.draftId,id);
   registry.setOptions(id,{mode:"plan",model:"",effort:"medium"});
   assert.equal(open().info(id).options?.mode,"plan");
-  assert.equal(registry.info(id).others?.length,1);
+  assert.deepEqual(registry.info(id).others,[]);
   symlinkSync(base,path.join(registry.existing(id)!,"link"),"junction");
   assert(registry.info(id).unavailable);
   await assert.rejects(registry.launch(id,randomUUID(),async () => assert.fail(),old.revision));
@@ -216,7 +218,7 @@ test("save a copy without overwriting or crossing protected locations",async t =
 });
 
 test("parked nested files rechecked at release; preserve two unsent drafts, never reuse a held directory",async t=>{
-  const {registry,open} = setup(t);
+  const {registry,open,drafts} = setup(t);
   const id=registry.prepare().draftId;
   await registry.attach(id,async dir=>{
     mkdirSync(path.join(dir,"folder"));
@@ -229,8 +231,8 @@ test("parked nested files rechecked at release; preserve two unsent drafts, neve
   writeFileSync(path.join(launch.workspace,"folder","test.md"),"changed version");
   assert.throws(launch.seal,/文件有变化/);
   launch.cancel();
-  registry.recoverInterrupted((session,key)=>{ assert.equal(session,"first"); assert.match(key,/^chat:/); return true; });
-  assert.equal(registry.info(id).others?.length,1);
+  registry.recoverInterrupted((session,key)=>{ assert.equal(session,"first"); assert.match(key,/^chat:/); drafts.update(key,"follow up"); return true; });
+  assert.equal(registry.info(id).others?.[0].preview,"follow up");
   await registry.launch(id,randomUUID(),async req=>{ req.park("second");registry.retain(req.scope); });
   assert(!open().writable(id));
 });
@@ -286,4 +288,73 @@ test("a captured target may finish saving its own transcript without granting ac
   assert.throws(()=>registry.retain(scope,"other"));
   assert.doesNotThrow(()=>registry.retain(scope,"first"));
   assert.throws(()=>registry.retain({...scope,conversationKey:randomUUID()},"first"));
+});
+
+test("production can reopen a registered trial workspace without allocating new drafts there",async t=>{
+  const {base}=setup(t),data=path.join(base,"heyClaude X");
+  const [primary,,old]=managedRoots(data);
+  const open=(root:string)=>new ChatWorkspaces("owner",path.join(data,"registry.json"),root,data,()=>"endpoint",new DraftStore({file:path.join(data,"drafts.json")}));
+  const sent=await started(open(old));
+  open(primary).validate(sent.workspace,sent.scope);
+  const fresh=await started(open(primary));
+  assert(fresh.workspace.startsWith(primary+path.sep));
+  renameSync(sent.workspace,sent.workspace+".moved");
+  mkdirSync(sent.workspace,{mode:0o700});
+  assert.throws(()=>open(primary).validate(sent.workspace,sent.scope));
+});
+
+test("legacy options migrate once, retain opt-out and never restore bypass", t=>{
+  const {registry,data,open}=setup(t);
+  const {draftId}=registry.prepare();
+  const file=path.join(data,"s","registry.json");
+  const legacy=JSON.parse(readFileSync(file,"utf8"));
+  legacy.rows[0].options={model:"old-model",mode:"bypass",effort:"medium",memoryOff:true};
+  writeFileSync(file,JSON.stringify(legacy));
+  const migrated=open();
+  assert.deepEqual(migrated.info(draftId).options,{model:"old-model",mode:"ask",effort:"medium",memoryOff:true});
+  assert(!JSON.parse(readFileSync(file,"utf8")).rows[0].options);
+  migrated.setOptions(draftId,{model:"new-model",mode:"plan",effort:null});
+  writeFileSync(file,JSON.stringify(legacy));
+  assert.equal(open().info(draftId).options?.model,"new-model");
+});
+
+test("draft menu groups only matching plain text and rejects stale deletes",async t=>{
+  const {registry,drafts,open}=setup(t);
+  const fresh=()=>registry.prepare(undefined,new Set(),true).draftId;
+  const a=fresh(), b=fresh(), active=fresh();
+  drafts.update("chat:"+a,"hello\nworld");
+  drafts.update("chat:"+b,"hello\nworld");
+  drafts.update("chat:"+active,"keep");
+  const list=()=>registry.info(active).others!;
+  assert.equal(list().length,1);
+  const [group]=list();
+  assert.equal(group.copies,2);
+  assert.deepEqual(registry.info(group.id).others?.map(d=>d.id),[active]);
+  assert.equal(group.preview,"hello world");
+  assert.throws(()=>registry.discardOther(active,group,new Set([a])),/变化/);
+  drafts.memoryOff("chat:"+b,true);
+  assert.equal(list().length,2);
+  drafts.memoryOff("chat:"+b,false);
+  drafts.update("chat:"+a,"changed");
+  assert.throws(()=>registry.discardOther(active,group,new Set()),/变化/);
+  drafts.update("chat:"+a,"hello\nworld");
+  registry.discardOther(active,list()[0],new Set());
+  assert.deepEqual(open().info(active).others,[]);
+  assert.equal(drafts.get("chat:"+active),"keep");
+  assert(!drafts.hasContent("chat:"+b));
+  assert(!drafts.hasContent("chat:"+a));
+});
+
+test("empty and settings-only drafts stay hidden, image and file drafts remain accessible",async t=>{
+  const {registry,drafts}=setup(t);
+  const fresh=()=>registry.prepare(undefined,new Set(),true).draftId;
+  const active=fresh();
+  fresh();
+  registry.setOptions(fresh(),{mode:"plan",model:"",effort:"medium"});
+  assert.deepEqual(registry.info(active).others,[]);
+  for (const n of [1,2]) {
+    drafts.update("chat:"+fresh(),"",[Uint8Array.of(n)]);
+    await registry.attach(fresh(),async dir=>{writeFileSync(path.join(dir,"notes"),String(n));return ["notes"];});
+  }
+  assert.deepEqual(registry.info(active).others!.map(d=>d.preview).sort(),["notes","notes","图片","图片"]);
 });

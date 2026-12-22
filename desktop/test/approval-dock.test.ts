@@ -96,7 +96,7 @@ test("held messages show the complete escaped text and two desktop-only decision
     decided.length = 0;
     await dock.render([item]);
     const card = dock.active()!;
-    assert.ok(card.textContent.includes("发送方") && card.textContent.includes("自动编辑") && card.textContent.includes("Bypass"));
+    assert.ok(card.textContent.includes("发送方") && card.textContent.includes("自动编辑") && card.textContent.includes("全部放行"));
     assert.ok(card.textContent.includes("a".repeat(7800) + "\\u202e末尾"));
     assert.ok(document.activeElement === document.body);
     const buttons = card.querySelectorAll("button");

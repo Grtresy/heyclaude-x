@@ -31,13 +31,14 @@ const { document } = installFakeDom({
 const { act, createElement: h } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App, Conversation } = await import("../src/renderer/src/App");
+const { Composer } = await import("../src/renderer/src/Composer");
 const { SidePane } = await import("../src/renderer/src/SidePane");
 const { OperationGroup } = await import("../src/renderer/src/OperationGroup");
 const onError = (error: unknown) => { throw error; };
 const noop = () => {};
 const tool = (id: string, name: ToolItem["name"], input: ToolItem["input"], extra?: Partial<ToolItem>): ToolItem =>
   ({ kind: "tool", id, name, input, status: "done", ...extra });
-const pane = (v: SessionView, tab: "files" | "background" = "background", files: string[] = []) =>
+const pane = (v: SessionView, tab: "overview" | "files" | "background" = "background", files: string[] = []) =>
   h(SidePane, { tab, onTab: noop, onClose: noop, view: v, changes: [], files, filePath: null, onFile: noop, revision: "", onError });
 const button = (el: FakeElement, text: string) => el.querySelectorAll("button").find(b => b.textContent.includes(text));
 const click = async (el: FakeElement | null | undefined) => {
@@ -52,6 +53,22 @@ async function mount(element: React.ReactElement) {
   await render(element);
   return { el, render, close: async () => { await act(async () => root.unmount()); document.body.removeChild(el); } };
 }
+
+test("自动审批菜单仅在服务器支持原生审批时提示 Claude Code 的判断范围", async () => {
+  for (const nativeAuto of [undefined, false, true]) {
+    const ui = await mount(h(Composer, {
+      view: { ...view, aux: { tasks: [], nativeAuto } }, mode: "auto", onMode: noop, onError,
+      initialDraft: "", files: [], onSend: async () => {},
+    }));
+    try {
+      await click(ui.el.querySelector('[data-testid="mode-menu"]'));
+      const option = ui.el.querySelector('[data-testid="mode-auto"]')!;
+      assert.equal(option.getAttribute("aria-checked"), "true");
+      if (nativeAuto) assert.match(option.getAttribute("title")!, /Claude Code 判断风险.*文件夹以外/);
+      else assert.equal(option.getAttribute("title"), null);
+    } finally { await ui.close(); }
+  }
+});
 
 const patch = "--- old\n+++ new\n@@ -1 +1,2 @@\n-old\n+new\n+other";
 const agent = tool("a", "agent", { description: "核对文件", prompt: "逐个核对文件和行数", subagent_type: "local-task", run_in_background: true },
@@ -68,7 +85,14 @@ test("background agent steps, live elapsed time, pagination, stop, and an offlin
     assert.match(row.textContent, /11 秒.*核对文件.*编辑 last.ts.*读 40 · 改 1/);
     await act(async () => t.mock.timers.tick(1000));
     assert.match(row.textContent, /12 秒/);
-    await click(button(ui.el, "停止"));
+    const confirm = window.confirm;
+    try {
+      window.confirm = () => false;
+      await click(button(ui.el, "停止"));
+      assert.equal(stops, 0);
+      window.confirm = () => true;
+      await click(button(ui.el, "停止"));
+    } finally { window.confirm = confirm; }
     assert.equal(stops, 1);
     assert.equal(ui.el.querySelector(".agent-detail"), null);
     await click(row);
@@ -114,9 +138,10 @@ test("old agent results, late parents, foreground exclusion and zero steps", asy
 
 test("archived history opens the background tab without offering workspace or stop actions", async () => {
   const archived = { ...view, archive: true, items: [agent, tool("s1", "read_file", { path: "saved.ts" }, { parentId: "a", result: "历史结果" })] };
-  const ui = await mount(h(Conversation, { view: archived, mode: "ask", pane: "background", setPane: noop, onMode: noop, onError, onRestart: noop }));
+  const slot = document.createElement("div");
+  const ui = await mount(h(Conversation, { headerSlot: slot as unknown as HTMLElement, view: archived, mode: "ask", pane: "background", setPane: noop, onMode: noop, onError, onRestart: noop }));
   try {
-    assert.ok(ui.el.querySelector('[data-testid="background-toggle"]'));
+    assert.ok(slot.querySelector('[data-testid="background-toggle"]'));
     assert.equal(ui.el.querySelector('[data-testid="side-pane-tab-files"]'), null);
     const panel = ui.el.querySelector(".background-pane")!;
     await click(button(panel, "1 个已结束"));
@@ -175,16 +200,17 @@ test("tool duration formats and visibility for single, expanded, grouped, live a
   const ui = await mount(group(edit));
   try {
     assert.equal(ui.el.querySelector(".diff-count")?.textContent, "+2−1");
-    assert.doesNotMatch(ui.el.textContent, /处修改|秒/);
+    assert.doesNotMatch(ui.el.textContent, /处修改/);
+    assert.equal(ui.el.querySelector(".call-duration")?.textContent, "0.8 秒");
     await click(ui.el.querySelector(".tool-head"));
     assert.equal(ui.el.querySelector(".call-duration")?.textContent, "0.8 秒");
     await click(ui.el.querySelector(".tool-head"));
     await ui.render(group(edit, tool("w", "write_file", { path: "w.ts" }, { diff: patch, startedAt: 0, endedAt: 12_000 })));
     assert.equal(ui.el.querySelector(".tool-head"), null);
-    assert.doesNotMatch(ui.el.textContent, /秒/);
+    assert.equal(ui.el.querySelector(".operation-summary")?.querySelector(".call-duration")?.textContent, "12 秒");
     await click(ui.el.querySelector(".operation-summary"));
     assert.equal(ui.el.querySelectorAll(".diff-count").length, 2);
-    assert.deepEqual(ui.el.querySelectorAll(".call-duration").map(s => s.textContent), ["0.8 秒", "12 秒"]);
+    assert.deepEqual(ui.el.querySelector(".operation-list")!.querySelectorAll(".call-duration").map(s => s.textContent), ["0.8 秒", "12 秒"]);
     await ui.render(group({ ...edit, diff: undefined, endedAt: undefined, status: "running" }));
     assert.match(ui.el.textContent, /e.ts · 1 处修改12 秒/);
     await act(async () => t.mock.timers.tick(1000));
@@ -231,9 +257,9 @@ test("compact chat is off by default, changes immediately in settings, and survi
         await click(button(ui.el, "外观"));
         const activeSample = () => ui.el.querySelector(".density-previews")!.querySelector(".selected")!;
         assert.ok(activeSample().querySelector(".density-label")!.textContent.startsWith(initial ? "紧凑" : "标准"));
-        const toggle = ui.el.querySelector('[data-testid="compact-chat-toggle"]')!;
-        assert.equal(toggle.checked, initial);
-        toggle.type = "checkbox"; toggle.checked = !initial;
+        const toggle = ui.el.querySelector(initial ? '[data-testid="density-standard"]' : '[data-testid="density-compact"]')!;
+        assert(!toggle.checked);
+        toggle.type = "radio"; toggle.checked = true;
         await click(toggle);
         assert.ok(activeSample().querySelector(".density-label")!.textContent.startsWith(initial ? "标准" : "紧凑"));
         assert.equal(!!ui.el.querySelector(".compact-chat"), !initial);
@@ -270,7 +296,7 @@ test("外观: follow the system by default; light or dark is saved at once and a
   } finally { await ui.close(); }
 });
 
-test("settings navigation remembers the page, keeps drafts for one save, and prioritizes server links", async t => {
+test("settings navigation remembers the page, saves each field separately, and prioritizes server links", async t => {
   const { SettingsDialog } = await import("../src/renderer/src/SettingsDialog");
   const saved = new Map<string, string>();
   Object.defineProperty(window, "sessionStorage", { configurable: true, value: {
@@ -282,10 +308,12 @@ test("settings navigation remembers the page, keeps drafts for one save, and pri
   const patches: SettingsPatch[] = [];
   let closed = 0;
   let finish: (() => void) | undefined;
-  const props = { settings, states: [{ connectionId: "remote", step: "ready" as const, message: "已连接" }], onClose: () => { closed++; }, onSave: (p: SettingsPatch) => {
-    patches.push(p);
-    return new Promise<void>(resolve => { finish = resolve; });
-  } };
+  const props = { settings, states: [{ connectionId: "remote", step: "ready" as const, message: "已连接" }], onClose: () => { closed++; } };
+  t.mock.method(window.heyclaude, "saveSettings", async (patch: SettingsPatch) => {
+    patches.push(patch);
+    if (patch.notifications) await new Promise<void>(resolve => { finish = resolve; });
+    return settings;
+  });
   const ui = await mount(h(SettingsDialog, props));
   const panel = () => ui.el.querySelector('[role="tabpanel"]')!;
   const title = () => panel().querySelector("h3")!.textContent;
@@ -295,18 +323,22 @@ test("settings navigation remembers the page, keeps drafts for one save, and pri
   try {
     assert.equal(title(), "通用");
     assert.equal(document.activeElement, form);
-    assert.deepEqual(ui.el.querySelectorAll('[role="tab"]').map(b => b.textContent), ["通用", "外观", "服务器", "记忆", "权限与文件", "通知", "手机访问", "关于"]);
+    assert.deepEqual(ui.el.querySelectorAll('[role="tab"]').map(b => b.textContent), ["通用", "外观", "服务器", "个性化", "记忆", "文件与工具", "通知", "手机访问", "关于"]);
     await key(button(ui.el, "通用")!, "ArrowDown");
     assert.equal(title(), "外观");
     assert.equal(document.activeElement, button(ui.el, "外观"));
     await go("通用");
+    const select = panel().querySelector('[data-testid="default-model"]')!;
+    await act(async () => { select.value=" other"; select.dispatchEvent(new FakeEvent("change")); });
     const model = panel().querySelector("input")!;
     await act(async () => { model.type = "text"; model.value = "draft-model"; model.dispatchEvent(new FakeEvent("input")); });
+    await act(async () => { model.dispatchEvent(new FakeEvent("focusout")); });
     await go("服务器");
     assert.ok(panel().querySelector('[data-testid="remote-progress"]'));
     const name = panel().querySelector(".connection-fields")!.querySelector("input")!;
     await act(async () => { name.type = "text"; name.value = "新名称"; name.dispatchEvent(new FakeEvent("input")); });
-    await go("权限与文件");
+    await act(async () => { name.dispatchEvent(new FakeEvent("focusout")); });
+    await go("文件与工具");
     assert.equal(panel().querySelector('[data-testid="remote-progress"]'), null);
     const skills = panel().querySelector('[data-testid="local-skills-toggle"]')!;
     skills.type = "checkbox"; skills.checked = false;
@@ -318,18 +350,16 @@ test("settings navigation remembers the page, keeps drafts for one save, and pri
     await go("通用");
     assert.equal(panel().querySelector("input")!.value, "draft-model");
     await go("关于");
-    assert.equal(patches.length, 0);
-    await act(async () => { form.dispatchEvent(new FakeEvent("submit")); });
-    assert.equal(patches.length, 1);
+    assert.deepEqual(patches.map(p => Object.keys(p)), [["model"], ["connections"], ["localSkills"], ["notifications"]]);
     assert.equal(patches[0].model, "draft-model");
-    assert.equal(patches[0].connections?.[0].name, "新名称");
-    assert.equal(patches[0].localSkills, false);
-    assert.equal(patches[0].notifications?.done, false);
-    assert.equal("theme" in patches[0], false);
+    assert.equal(patches[1].connections?.[0].name, "新名称");
+    assert.equal(patches[2].localSkills, false);
+    assert.equal(patches[3].notifications?.done, false);
+    assert.equal(ui.el.querySelector('[data-testid="settings-save-status"]')?.textContent, "正在保存…");
     await key(form, "Escape");
     assert.equal(closed, 0);
     await act(async () => finish!());
-    await key(form, "Escape");
+    assert.equal(patches.length, 4);
     assert.equal(closed, 1);
   } finally { await ui.close(); }
   for (const [extra, expected] of [[{}, "关于"], [{ initialConnectionId: "remote" }, "服务器"]] as const) {
@@ -339,12 +369,53 @@ test("settings navigation remembers the page, keeps drafts for one save, and pri
   }
 });
 
+test("a failed autosave restores the switch and reports the error", async t => {
+  const { SettingsDialog } = await import("../src/renderer/src/SettingsDialog");
+  const settings: Settings = { serverUrl: "", apiBaseUrl: "", model: "", mode: "ask", hasApiKey: false, hasToken: false };
+  t.mock.method(window.heyclaude, "saveSettings", async () => { throw new Error("写入失败"); });
+  const ui = await mount(h(SettingsDialog, { settings, onClose: noop }));
+  try {
+    const toggle = ui.el.querySelector('[data-testid="auto-resume-toggle"]')!;
+    assert.equal(toggle.checked, true);
+    toggle.type = "checkbox";
+    toggle.checked = false;
+    await click(toggle);
+    assert.equal(toggle.checked, true);
+    assert.equal(ui.el.querySelector(".form-error")?.textContent, "写入失败");
+  } finally { await ui.close(); }
+});
+
 test("the welcome screen opens servers to add the first connection", async t => {
   t.mock.method(window.heyclaude, "getView", async () => ({ ...view, meta: null }));
   const ui = await mount(h(App));
   try {
-    await click(button(ui.el, "添加服务器"));
+    await click(ui.el.querySelectorAll("button").find(b => b.textContent === "添加服务器"));
     assert.equal(ui.el.querySelector('[role="tabpanel"]')!.querySelector("h3")!.textContent, "服务器");
-    assert.ok(button(ui.el, "添加 SSH"));
+    assert.ok(button(ui.el, "添加服务器"));
+  } finally { await ui.close(); }
+});
+
+test("overview shows progress, pending child approvals and the actual background outcome", async () => {
+  const v: SessionView = { ...view, live: true, status: "busy",
+    aux: { tasks: [], todos: [{ content: "读取", activeForm: "读取中", status: "completed" }], backgroundAgents: [{ id: "a" }] },
+    items: [agent, tool("b", "bash", {}, { parentId: "a", status: "awaiting" })] };
+  const ui = await mount(pane(v, "overview"));
+  try {
+    assert.equal(ui.el.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow"), "1");
+    assert.match(ui.el.textContent, /有一步等你确认/);
+    assert.equal(ui.el.querySelector('[data-testid="approval-allow"]'), null);
+    await ui.render(pane({ ...v, aux: { tasks: [] }, items: [agent, { kind: "notice", id: "end",
+      message: "后台子任务失败了", backgroundAgent: { id: "a", state: "failed" } }] }, "overview"));
+    assert.equal(ui.el.querySelector(".step-status")?.getAttribute("aria-label"), "未成功");
+  } finally { await ui.close(); }
+});
+
+test("compact cost waits for a completed turn, then shows the reported amount", async () => {
+  const { SessionCost } = await import("../src/renderer/src/SessionCost");
+  const ui = await mount(h(SessionCost, { compact: true, items: [] }));
+  try {
+    assert.equal(ui.el.querySelector('[data-testid="session-cost"]'), null);
+    await ui.render(h(SessionCost, { compact: true, items: [{ kind: "turn", id: "one", subtype: "success", costUsd: 0.38 }] }));
+    assert.equal(ui.el.querySelector(".cost-figure")?.textContent, "$0.38");
   } finally { await ui.close(); }
 });

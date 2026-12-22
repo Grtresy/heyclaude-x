@@ -37,7 +37,7 @@ try {
   await enter("后续还要写");
   const first=await ready("后续还要写");
   await t("new-session").click();
-  await page.getByLabel("对话范围",{exact:true}).waitFor();
+  await page.getByLabel("工作文件夹",{exact:true}).waitFor();
   await enter("占用名额");
   const busy=await ready("占用名额");
   await page.evaluate(id=>window.heyclaude.openSession(id),first.id);
@@ -95,13 +95,13 @@ try {
   await cancel.waitFor();
   await t("composer-input").fill("后写的另一条");
   await t("new-session").click();
-  await page.getByLabel("对话范围",{exact:true}).waitFor();
+  await page.getByLabel("工作文件夹",{exact:true}).waitFor();
   await enter("另一条被排队的首条");
   await page.locator(".queued-turn .link").waitFor();
   const parked=(await view()).meta!.id;
   const choose=(id:string)=>page.evaluate(selectedConnectionId=>window.heyclaude.saveSettings({selectedConnectionId}),id);
   await choose(other);
-  await page.getByLabel("对话范围",{exact:true}).waitFor();
+  await page.getByLabel("工作文件夹",{exact:true}).waitFor();
   lab.sockets.get(busy.id)!.send(JSON.stringify({type:"turn_end",subtype:"success"}));
   const away=await page.evaluate(()=>window.heyclaude.prepareChat("temporary"));
   assert(!away.others?.length);

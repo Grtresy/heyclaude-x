@@ -642,3 +642,41 @@ test("next admission rolls the same editor back on a manifest write error",async
   assert(!copy.keep());
   assert(!new DraftStore({file}).openReply("s","A",false,false,"local").recovered);
 });
+
+test("a continuation preserves the destination draft and its attachments across restart",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"drafts.json"),key="code:target";
+  const store=new DraftStore({file});
+  store.update("chat:source","原有草稿",[Uint8Array.of(5)]);
+  store.savePreferences("chat:source",{mode:"plan",model:"chosen",effort:"high",memoryOff:true});
+  assert.equal(store.moveIntoEmpty("chat:source",key,dir),"moved");
+  const link="heyclaude://sessions/old-session?hostId=local";
+  store.beginContinuation(key,link,false,dir);
+  const again=new DraftStore({file});
+  assert.deepEqual(again.folderDrafts(()=>"code:other"),[]);
+  assert.deepEqual(again.folderDrafts(()=>key),[dir]);
+  const current=again.openReply(key,"welcome",false,true);
+  assert(current.additional&&current.memoryOff);
+  assert.equal(current.text,link);
+  assert.deepEqual(current.images,[]);
+  const original=again.openReply(key,"welcome",true,true);
+  assert.equal(original.text,"原有草稿");
+  assert.deepEqual(original.images,[Uint8Array.of(5)]);
+  assert.deepEqual(again.preferences(key),{mode:"plan",model:"chosen",effort:"high",memoryOff:true});
+  assert.equal(again.openReply(key,"welcome",true,true).text,link);
+});
+
+test("a failed continuation cannot replace or detach the destination draft",async t=>{
+  const dir=await folder();
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"drafts.json");
+  const key="project-code:destination";
+  const original=new DraftStore({file});
+  original.update(key,"目标草稿",[Uint8Array.of(9)]);
+  const store=new DraftStore({file,write(){throw Error("full");}});
+  assert.throws(()=>store.beginContinuation(key,"link",true));
+  assert.deepEqual(store.snapshot(key),original.snapshot(key));
+  assert.equal(store.openReply(key,"welcome",false,true).additional,false);
+  assert.deepEqual(new DraftStore({file}).snapshot(key),original.snapshot(key));
+});

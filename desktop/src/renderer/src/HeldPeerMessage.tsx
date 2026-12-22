@@ -27,7 +27,7 @@ export function HeldPeerCard({ item, bypass, plan, onError }: { item: HeldPeerIt
     <strong>来自「{visibleControls(item.from.title)}」的消息</strong>
     <p>对方的模式 · {peerModeName(item.from.mode, item.from.afterPlan)}</p>
     <pre className="request-input" style={bodyStyle}>{visibleControls(item.text)}</pre>
-    <p>{bypass ? plan ? "批准计划后，这个对话会回到 Bypass 模式。据此执行操作时不会再问你。" : "这个对话处于 Bypass 模式，放行后它据此做的操作不会再问你。" : "放行后，这个对话的 Claude 才会看到消息，并按自己的审批模式处理。"}</p>
+    <p>{bypass ? plan ? "批准计划后，这个对话会回到「全部放行」模式。据此执行操作时不会再问你。" : "这个对话处于「全部放行」模式，放行后它据此做的操作不会再问你。" : "放行后，这个对话的 Claude 才会看到消息，并按自己的审批模式处理。"}</p>
     <div className="ask-actions"><button className="primary" disabled={!localId || sending} onClick={() => decide("release")}>放行</button>
       <button className="danger" disabled={!localId || sending} onClick={() => decide("drop")}>丢弃</button></div>
   </article>;

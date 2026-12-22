@@ -412,10 +412,9 @@ test("topic identifiers fill in missing statement IDs but never override a diffe
   assert(result.records.every(r=>r.item.conflict===true&&!r.item.excerpt.includes("H-010")));
 });
 
-test("adopting a past answer verifies the live decision, pins its revision, and preserves the exact source binding",async t=>{
-  const {verifiedBasis}=await import("../src/renderer/src/custom/Evidence");
+test("past answers cannot commit stale decisions or changed supporting passages",async t=>{
   for(const change of ["toggle","replace","conflict","forget","rewrite"]){
-    const {record,book,file,index,id,list,db,begin,full,make}=lab(t);
+    const {record,book,file,index,id,list,begin,full,make}=lab(t);
     file("纪要.txt",confirmed.statement);await index.scan();
     const {source}=index.lookup("乙城").matches[0];
     const citation={id:source.id,version:source.version,part:0};
@@ -424,16 +423,19 @@ test("adopting a past answer verifies the live decision, pins its revision, and 
     await turn.prepare("乙城",await book.select(full,"乙城"));
     const [row]=[...turn.refs.values()].filter(r=>r.kind==="decision");
     const original=(await list())[0].id;
-    const api={projectDecisions:(p:string)=>book.list(p),projectRead:db.read};
-    const guard=(await verifiedBasis(api,id,row))!;
-    assert.equal(guard.checkedRevision,book.revision);
-    assert.deepEqual(guard.citation,citation);
-    const request=make({op:"add",data:{status:"confirmed",statement:"过去的回答",citation:guard.citation}});
+    const snapshot=await book.list(id);
+    assert.equal(row.record,original);
+    assert.deepEqual(row.citation,citation);
+    assert.deepEqual(snapshot.records.find(d=>d.id===row.record)?.support?.citation,citation);
+    const request=make({op:"add",data:{status:"confirmed",statement:"过去的回答",citation:row.citation}});
+    assert.equal(request.revision,snapshot.revision);
     if(change==="rewrite"){file("纪要.txt","已修订");await index.scan();}
     else if(change==="toggle")await book.update(make({op:"toggle",enabled:false,id:original}));
     else if(change==="forget")await book.update(make({op:"forget",id:original}));
     else await record({...confirmed,statement:"改住甲城",supersedes:change==="replace"?original:undefined});
-    assert.equal(await verifiedBasis(api,id,row),undefined,change);
+    const current=await book.list(id);
+    const live=current.records.find(d=>d.id===original);
+    assert(!live || !live.enabled || live.stale || live.conflict || live.status==="superseded",change);
     await assert.rejects(book.update(request),change);
     assert(!(await list()).some(d=>d.statement==="过去的回答"));
   }

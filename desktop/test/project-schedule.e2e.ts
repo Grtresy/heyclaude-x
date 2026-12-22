@@ -17,7 +17,8 @@ try {
   assert(!paused.enabled&&paused.reviewDestination);
   assert(!("destination" in paused));
   await assert.rejects(page.evaluate(id=>window.heyclaude.runTaskNow(id),task.id),/连接已变化/);
-  await page.getByLabel("侧栏服务器").selectOption(":tasks");
+  await page.getByTestId("account-trigger").click();
+  await page.getByRole("menuitem", { name: "定时任务" }).click();
   const row=page.locator(".task-row");
   await row.getByText(/目标连接已变化/).waitFor();
   assert(await row.getByLabel("立即运行").isDisabled());

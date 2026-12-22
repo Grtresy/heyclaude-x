@@ -161,3 +161,57 @@ test("the same profile cannot list or address peers across a changed SSH destina
   await assert.rejects(async()=>d.peers.prepare(source,"start_session",{prompt:"test"}).execute(signal),/目标|断开/);
   assert(!d.events.length);
 });
+
+test("offline send waits for execution, queues once when busy and preserves bypass hold", async () => {
+  const d = directory(), source = d.add("a"), target = d.add("b");
+  target.cwd = target.meta.workspace;
+  await target.close();
+  let wakes = 0;
+  const peers = new PeerDirectory({
+    live: () => d.live, records: () => [target.meta], quitting: () => false,
+    open: async () => assert.fail("must not start a different session"),
+    resume: async () => { wakes++; target.status = "busy"; return target; },
+  });
+  const prepare = () => peers.prepare(source,"send_to_session",{session_id:target.meta.localId,message:"你好"});
+  const send = prepare();
+  assert.ok(send.approval?.resume && send.hardReason);
+  assert.equal(wakes,0);
+  assert.match(await send.execute(signal),/已恢复.*排队/);
+  assert.equal(wakes,1);
+  assert.equal(d.events.length,1);
+  assert.ok(d.events[0].endsWith("你好"));
+  await target.close();
+  target.peerMode = "bypass";
+  target.meta.modeChoice = {mode:"bypass",afterPlan:"bypass"};
+  assert.match(await prepare().execute(signal),/放行/);
+  assert.equal(d.held.length,1);
+  assert.equal(d.events.length,1);
+});
+
+test("a cancelled, expired or changed offline target never gets a message", async () => {
+  const d = directory(), source = d.add("a"), target = d.add("b");
+  target.cwd = target.meta.workspace;
+  await target.close();
+  const controller = new AbortController();
+  let result = "expired";
+  const peers = new PeerDirectory({
+    live: () => [], records: () => [target.meta], quitting: () => false,
+    open: async () => assert.fail(),
+    resume: async () => {
+      if (result === "expired") throw Error("过期");
+      target.status = "ready";
+      if (result === "cancel") controller.abort();
+      if (result === "changed") target.peerMode = "auto";
+      return target;
+    },
+  });
+  const send = () => peers.prepare(source,"send_to_session",{session_id:"b",message:"你好"}).execute(controller.signal);
+  await assert.rejects(async () => send(),/过期/);
+  result = "changed";
+  await assert.rejects(async () => send(),/已改变/);
+  result = "cancel";
+  await assert.rejects(async () => send(),/abort/i);
+  target.meta.taskId = "scheduled";
+  assert.throws(send,/无人值守/);
+  assert.deepEqual(d.events,[]);
+});

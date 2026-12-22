@@ -33,12 +33,14 @@ try {
   await lab.shot("history-settings");
   await page.keyboard.press("Escape");
   await t("conversation-memory").click();
+  await t("conversation-memory-panel").waitFor();
   await t("disable-memory").click();
   await page.waitForFunction(async()=>!!(await window.heyclaude.getView()).meta?.memoryOff);
   assert.equal((await page.evaluate(()=>window.heyclaude.memoryHistory())).entries.length,0);
   const second=await send("之后的私人笔记");
   assert(second.items.some(i=>i.kind==="user"&&i.text==="之后的私人笔记"&&!i.memorySource));
   await t("conversation-memory").click();
+  await t("conversation-memory-panel").waitFor();
   await t("new-private-chat").click();
   await page.locator(".welcome .memory-caption").waitFor();
   await lab.shot("private-draft");
@@ -54,7 +56,7 @@ try {
   assert.equal(frames.length,3);
   assert(!JSON.stringify(frames.slice(1)).includes("早会"));
   await t("new-session").click();
-  await page.getByRole("button",{name:"对话范围",exact:true}).click();
+  await page.getByRole("button",{name:"工作文件夹",exact:true}).click();
   await t("draft-memory").click();
   await page.locator(".welcome .memory-caption").waitFor();
   const fourth=await send("来自菜单");

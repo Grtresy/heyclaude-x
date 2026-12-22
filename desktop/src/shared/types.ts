@@ -1,3 +1,4 @@
+import type { ShareAPI } from "./share";
 import type { HeldDecision, HeldStatus, PeerSender } from "./peer-messages";
 // Types shared by the main process, the preload bridge and the renderer.
 import type { ServerMemory, MemoryRequirement, ToolName, ServerToolName, TodoItem, QuestionAnswer, EffortLevel, ModelChoice, TurnUsage } from "../../../src/protocol";
@@ -116,6 +117,7 @@ export interface Settings {
   maxRunning?: number;
   allowBroadWorkspace?: boolean; // defaults to false; application/config directories remain forbidden
   /** "把本机技能（~/.claude/skills）告诉 Claude": on unless false. Off: no catalogue is sent and that folder is not readable. */
+  personalInstructions?: string;
   localSkills?: boolean;
   /** "让 Claude 看界面": off unless true. Off: conversations have no preview or window capture tools at all. */
   localUi?: boolean;
@@ -154,6 +156,7 @@ export interface SettingsPatch {
   theme?: ThemeChoice;
   maxRunning?: number;
   allowBroadWorkspace?: boolean;
+  personalInstructions?: string;
   localSkills?: boolean;
   localUi?: boolean;
   localUiAutoVerify?: boolean;
@@ -192,11 +195,21 @@ export interface ToolItem {
     reason?: string;
     reasonType?: string;
     suggestions?: unknown[];
+    /** Local effect of "always", independent of SDK updates. Display only. */
+    remember?: "all" | "scoped" | "none";
+    rememberContents?: string[];
     classifierApprovable?: boolean;
     /** AskUserQuestion only: the server offers “跳过” (issue #17). */
     skippable?: boolean;
   };
   result?: string;
+  commandResult?: import("../../../src/client/tools").ToolOutcome["commandResult"];
+  agent?: {
+    description: string;
+    subagent_type?: string;
+    toolCount: number;
+    currentActivity?: Pick<ToolItem, "id" | "name" | "status">;
+  };
   /** Ephemeral local command output; excluded from saved transcripts. */
   liveOutput?: string;
   /** Image metadata only: image bytes stay in the main process / model reply. */
@@ -207,6 +220,8 @@ export interface ToolItem {
    */
   capture?: { title: string; width: number; height: number; matches: number };
   diff?: string; // unified diff for file edits or a notebook cell's source
+  /** Versioned local observation. Older receipts keep their original text and source digest. */
+  workReceipt?: "created" | "modified" | "unchanged" | "test" | "build" | "typecheck" | "lint";
   changedPath?: string; // canonical path relative to the granted root, only after a successful edit
   canUndo?: boolean;
   undone?: boolean;
@@ -242,6 +257,7 @@ export type ForkKind = "edit" | "branch";
 export type UserItem = {
   kind: "user"; id: string; text: string;
   memorySource?:boolean;
+  memoryCommand?:true;
   memoryReceipt?:import("./projects").EvidenceReceipt;
   /** Issue #21: images sent with the message (type and size only), or that this server could not take (`unsent`). */
   images?: ImageMeta[];
@@ -271,12 +287,12 @@ export type ChatItem =
   | ({ kind: "thinking"; id: string; text: string } & Stamped)
   /** Issue #18: a compaction divider. running until Claude Code reports it finished or failed. */
   | ({ kind: "compaction"; id: string; state: "running" | "done" | "failed"; trigger?: "manual" | "auto"; preTokens?: number; postTokens?: number } & Stamped)
-  | ({ kind: "error"; id: string; message: string } & Stamped)
-  | ({ kind: "notice"; id: string; message: string; backgroundAgent?: { id: string; description?: string; state: "completed" | "failed" | "stopped" } } & Stamped)
+  | ({ kind: "error"; id: string; message: string; diagnostic?: string } & Stamped)
+  | ({ kind: "notice"; id: string; message: string; diagnostic?: string; backgroundAgent?: { id: string; description?: string; state: "completed" | "failed" | "stopped" } } & Stamped)
   | ({ kind: "event"; id: string; source: "background-task" | "monitor" | "wakeup" | "session"; text: string; held?: HeldStatus; from?: PeerSender } & Stamped);
 
 /** `images`: pasted or dropped on the start page, sent with the first message (checked again by the main process). */
-export interface FirstMessage { memoryOff?:boolean; text: string; mode: Mode; model: string; effort: EffortLevel | null; images?: Uint8Array[] }
+export interface FirstMessage { references?: string[]; memoryOff?:boolean; text: string; mode: Mode; model: string; effort: EffortLevel | null; images?: Uint8Array[] }
 /** Where dropped files are resolved and copied: a session's workspace, or on the start page the folder chosen there. */
 export type Surface = "chat" | "code";
 export interface ConversationScope {
@@ -289,16 +305,36 @@ export interface ConversationScope {
 }
 export interface ChatTarget { draftId: string; connectionId: string; projectId?:string }
 export type DraftOptions = Pick<FirstMessage,"model" | "mode" | "effort" | "memoryOff">;
+export interface DraftSummary {
+  id: string; updatedAt: number; preview: string; copies: number; version: string;
+}
 export interface ChatDraft extends ChatTarget {
   imports: string[]; options?: DraftOptions;
   files: { name: string; bytes?: number }[]; revision: string; unavailable?: boolean;
   retired?:{id:string;updatedAt:number}[];
-  others?: { id: string; updatedAt: number }[]; offline?: boolean;
+  others?: DraftSummary[]; offline?: boolean;
 }
 export interface RetainedWorkspace { id: string; updatedAt: number; imports: number; state: "unused" | "unavailable" | "unregistered" }
 export type FilesTarget = string | { workspace: string; projectId?:string } | ChatTarget;
 
+export interface InstructionView {
+  status: string;
+  trusted: boolean;
+  project: boolean;
+  disabled: boolean;
+  unknownShell: boolean;
+  index?: import("../../../src/project-instructions").InstructionIndex;
+  scope?:string;
+  paused?:string;
+  delivery?:string;
+  entries: { source:string; directory:string; text:string; modified:number; error?:string }[];
+}
 export interface SessionAux {
+  instructionStatus?: string;
+  instructionState?: "ok" | "none" | "pending" | "unsupported" | "attention";
+  instructionReason?: "disabled" | "incomplete" | "unauthorized" | "unknownShell";
+  planReturnMode?: Exclude<Mode, "plan">;
+  instructionGeneration?:number;
   /** Plugins: official keep warm (shared/plugins.ts). */
   keepWarm?: import("./plugins").KeepWarmView;
   planReturnsToBypass?: boolean;
@@ -363,6 +399,7 @@ export interface SideCard {
 
 export interface PeerApproval {
   action: "send" | "start";
+  resume?: true;
   targetId?: string;
   directToBypass?: true;
   afterPlan?: Exclude<Mode, "plan">;
@@ -371,6 +408,8 @@ export interface PeerApproval {
   mode: Mode;
   text: string;
 }
+
+export type SessionSearchHit = { id: string; title: string; messageId: string; snippet: string };
 
 export interface SessionMeta extends ConversationScope {
   sshTarget?: string;
@@ -518,6 +557,8 @@ export interface DocumentPreview { kind: "docx" | "xlsx" | "pptx"; path: string;
 export interface FileChange { path: string; absolutePath: string; diff: string; undoId?: string }
 export interface WorkspaceFile { path: string; absolutePath: string; content: string; truncated: boolean }
 export interface SavedSession {
+  /** Local, separately reviewed legacy extracts. Never a live conversation. */
+  legacyReview?: string;
   connectionId?: string;
   meta: SessionMeta; items: ChatItem[]; todos?: TodoItem[]; changes?: FileChange[];
   /** Issue #87: its background commands and monitors, with the end of their output. */
@@ -534,6 +575,7 @@ export type FileAction = "editor" | "finder" | "copy";
 /** Events pushed from main to renderer. */
 export type MainEvent =
   | { type:"project_changed"; projectId:string }
+  | { type:"memory_progress"; projectId:string; owner:string; revision:number; expires:number; status:MemoryView["status"] }
   | { type: "mobile_status"; status: MobileStatus }
   | { type: "prompt_suggestion"; text: string; localId: string }
   | { type: "view"; view: SessionView }
@@ -590,7 +632,8 @@ export interface FeedbackDraft {
 /** The API the preload script exposes as window.heyclaude. */
 import type { ProjectApi } from "./projects";
 import type { KnowledgeApi,HistoryApi,ReviewApi } from "./knowledge";
-export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi, ReviewApi {
+import type { LongTermMemoryApi, MemoryView } from "./memory-v2";
+export interface Bridge extends ShareAPI, ProjectApi, KnowledgeApi, HistoryApi, ReviewApi, LongTermMemoryApi {
   readonly localTrial?: boolean;
   mobileStatus(): Promise<MobileStatus>;
   setMobileEnabled(enabled: boolean): Promise<void>;
@@ -619,12 +662,13 @@ export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi, ReviewApi 
   showStart(): Promise<void>;
   retiredCode(owner:string):Promise<{id:string;updatedAt:number}[]>;
   recoverCode(owner:string,id:string):Promise<void>;
-  bindCodeDraft(owner:string,scope:string,dir:string):Promise<"moved"|"empty"|"conflict">;
+  folderDrafts(owner:string):Promise<string[]>;
+  bindFolderDraft(owner:string,scope:string,dir:string,draftId?:string,projectId?:string,fromFolder?:boolean):Promise<"moved"|"empty"|"conflict">;
   recoverProjectDraft(owner:string,id:string):Promise<void>;
   prepareChat(connectionId: string, projectId?: string, existingId?: string, fresh?: boolean): Promise<ChatDraft>;
-  discardChat(target: ChatTarget): Promise<void>;
+  discardChat(target: ChatTarget, other?: DraftSummary): Promise<void>;
   detachChat(target: ChatDraft, name: string): Promise<ChatDraft>;
-  chatOptions(target: ChatTarget, options: DraftOptions): Promise<void>;
+  saveDraftOptions(owner:string,id:string,options:DraftOptions): Promise<void>;
   importOffline(target: ChatTarget): Promise<{ text: string; images: Uint8Array[] }>;
   saveFileAs(id: string, file: string): Promise<string | undefined>;
   startChat(target: ChatDraft, requestId: string, first: FirstMessage, memoryOff?: boolean): Promise<void>;
@@ -633,13 +677,14 @@ export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi, ReviewApi 
   newSession(workspace: string, connectionId: string, first?: FirstMessage, originScope?:string, projectId?:string, memoryOff?:boolean,picked?:boolean): Promise<void>;
   spaceActivity(): Promise<SpaceActivity[]>;
   openAttention(owner: string): Promise<void>;
+  availableModels(owner: string): Promise<{ models: ModelChoice[]; updatedAt?: number }>;
   archivedSessions(): Promise<Array<{ owner: string; meta: SessionMeta }>>;
   openArchive(owner: string, id: string): Promise<void>;
   openSession(id: string): Promise<void>;
   /** Issue #84: forget a new conversation that did not start (its sidebar entry and message). */
   discardStart(key: string): Promise<void>;
   /** Issue #93: queue a message for after the running turn; take one back or put it into the running turn; continue or clear a paused queue. */
-  queueNext(text: string, images: Uint8Array[] | undefined, localId?: string): Promise<void>;
+  queueNext(text: string, images: Uint8Array[] | undefined, localId?: string, references?: string[]): Promise<void>;
   withdrawNext(localId: string, id: string, edit?:boolean): Promise<{ text: string; images: Uint8Array[]; recovery?:string } | undefined>;
   resumeNext(localId: string): Promise<void>;
   insertNext(localId: string, id: string): Promise<void>;
@@ -653,11 +698,13 @@ export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi, ReviewApi 
   openLogFolder(owner?: string): Promise<string>;
   testDropConnection(): Promise<void>;
   listSessions(): Promise<SessionMeta[]>;
+  /** Current connection, including archived sessions. A newer query cancels the previous one. */
+  searchSessions(query: string): Promise<SessionSearchHit[]>;
   getView(): Promise<SessionView>;
   renameSession(id: string, title: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
   /** 归档或取消归档当前服务器的会话；归档时跳过运行中、等你回复和有后台任务的。返回实际改了几个。 */
-  archiveSessions(ids: string[], archived: boolean): Promise<{ changed: number; skipped: number }>;
+  archiveSessions(ids: string[], archived: boolean): Promise<{ changed: number; skipped: number; reasons: { message: string; count: number }[] }>;
   listWorkspaceFiles(sessionId: string): Promise<string[]>;
   readWorkspaceFile(sessionId: string, path: string): Promise<WorkspaceFile>;
   /** File preview: a one-file URL for an image, PDF or HTML page in the workspace (checked by the main process). */
@@ -673,7 +720,7 @@ export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi, ReviewApi 
   listChanges(sessionId: string): Promise<FileChange[]>;
   taskOutput(sessionId: string, taskId: string): Promise<string>;
   /** Text and images of one local draft. Writes omit unchanged fields. */
-  readComposerDraft(id:string,owner?:string,cycle?:boolean|"fresh",restore?:string,edit?:boolean):Promise<{text:string;images:Uint8Array[];memoryOff?:boolean;additional?:boolean;recovered?:boolean;writer?:string}>;
+  readComposerDraft(id:string,owner?:string,cycle?:boolean|"fresh",restore?:string,edit?:boolean):Promise<{options?:DraftOptions;text:string;images:Uint8Array[];memoryOff?:boolean;additional?:boolean;recovered?:boolean;writer?:string}>;
   writeComposerDraft(id:string,owner:string|undefined,text?:string,images?:Uint8Array[],writer?:string):Promise<void>;
   /** Issue #20: open a workspace file in an editor, show it in Finder, or copy its path. Checked against the workspace first. */
   fileAction(sessionId: string, path: string, action: FileAction, line?: number): Promise<string | undefined>;
@@ -683,10 +730,15 @@ export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi, ReviewApi 
   terminalResize(id: string, cols: number, rows: number): Promise<void>;
   terminalScrollback(id: string): Promise<string | undefined>;
   terminalClose(id: string): Promise<void>;
+  sessionReference(link: string): Promise<{ title: string; name: string }>;
+  openReference(link: string): Promise<void>;
+  continueAt(owner:string,scope:string,id:string,folder?:string,project?:string):Promise<{link:string;draftId?:string}>;
+  revealSessionFolder(owner:string,id:string):Promise<void>;
+  copySession(id: string, owner: string, kind: "link" | "markdown" | "directory"): Promise<void>;
   /** Issue #20: save a session as Markdown (asks where). Resolves to the file written, or null if cancelled. */
   exportSession(sessionId: string): Promise<string | null>;
   /** images (issue #21): bytes the user pasted or dropped; the main process checks them again. */
-  send(text: string, images?: Uint8Array[], localId?: string, nextStepId?: string, composer?:boolean): Promise<void>;
+  send(text: string, images?: Uint8Array[], localId?: string, nextStepId?: string, composer?:boolean, references?: string[]): Promise<void>;
   /** Issue #21: check pasted or dropped bytes before showing them in the composer: an image's type and size, or an error. */
   inspectImage(bytes: Uint8Array): Promise<ImageMeta & { bytes: number }>;
   /** Issue #21: start a new conversation from part of this one; edit also puts the message back in the new composer. */
@@ -708,6 +760,7 @@ export interface Bridge extends ProjectApi, KnowledgeApi, HistoryApi, ReviewApi 
   previewShow(sessionId?: string): Promise<void>;
   previewClose(sessionId?: string): Promise<void>;
   /** Issue #18: manual compaction, between turns. */
+  instructions(session:string, action?: "trust"|"revoke"|"reload"|"toggle"|"more"): Promise<InstructionView>;
   compact(): Promise<void>;
   /** Issue #18: switch model and/or effort between turns (effort null = the model's default). */
   setModel(choice: { model?: string; effort?: EffortLevel | null }): Promise<void>;

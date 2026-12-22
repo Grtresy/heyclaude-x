@@ -1,3 +1,6 @@
+import { splitShare } from "../../shared/share";
+import { sessionLinks } from "../../shared/session-links";
+import { SessionReferences } from "./SessionReferences";
 import { Children, createContext, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ReferenceDisplay } from "./custom/reference-tags";
 import { TerminalRunner } from "./terminal-visibility";
@@ -168,7 +171,9 @@ const NO_FILES: readonly string[] = [];
 const PLAIN = [remarkGfm];
 
 // Raw HTML is disabled. Only paths present in the confined workspace inventory become file links.
-export const Message = memo(function Message({ text, role = "assistant", files = NO_FILES, workspace, onOpenFile, onFileMenu, onError, at, images, imagesUnsent, actions, tools = true, streaming = false, plain = false }: {
+export const Message = memo(function Message({ text, role = "assistant", files = NO_FILES, workspace, onOpenFile, onFileMenu, onError, at, images, imagesUnsent, actions, tools = true, streaming = false, plain = false, messageId }: {
+  /** A user message's item ID, kept on its root for the long-conversation rail to find. */
+  messageId?: string;
   text: string; role?: "user" | "assistant"; files?: ReadonlySet<string> | readonly string[]; workspace?: string; onOpenFile?: OpenFile; onFileMenu?: FileMenu;
   onError?: (error: unknown) => void; at?: number;
   /** Issue #21: images sent with a user message, as kept on this computer (type and size only). */
@@ -185,7 +190,7 @@ export const Message = memo(function Message({ text, role = "assistant", files =
   const policy = useContext(LinkPolicy);
   const references=useContext(ReferenceDisplay);
   renderStats.messages++;
-  // `$$…$$` and ```math: the math plugins (and KaTeX) are loaded for texts that can hold a formula, and only then.
+  // Load KaTeX only for potential formulas (strict inline dollars, double dollars or math fences).
   const math = useMath(role === "assistant" && !plain && mayHaveMath(text));
   const reply = useMemo(() => ({ text, streaming }), [text, streaming]);
   // The same component functions from one render to the next: a piece of text arriving must not unmount every
@@ -247,14 +252,19 @@ export const Message = memo(function Message({ text, role = "assistant", files =
   }, [files, workspace, onOpenFile, onFileMenu, plain, policy,references]);
   const time = messageTime(at);
   const stamp = time && <time className="message-time" data-testid="message-time" title={time.title}>{time.text}</time>;
-  if (role === "user") return <div className="user-msg message-shell"><div className="bubble">{text.split(/(`[^`\n]+`)/).map((part, i) => {
+  if (role === "user") {
+    const links = text.includes("heyclaude://sessions/") ? sessionLinks(text) : [];
+    const body = links.length ? text.split("\n").filter(line => !links.includes(line.trim())).join("\n") : text;
+    const share=splitShare(body);
+    return <div className="user-msg message-shell" data-user-turn={messageId} data-message-id={messageId}><div className="bubble">{(share?.before??body).split(/(`[^`\n]+`)/).map((part, i) => {
     const file = part.startsWith("`") && part.endsWith("`") && resolveInlineFile(part.slice(1, -1), files, workspace);
     return file && onOpenFile ? link(i, file, part.slice(1, -1), part.slice(1, -1), "file-link inline-code") : <span key={i}>{inline(part)}</span>;
-  })}{!!images?.length && <div className="user-images" data-testid="user-images">{images.map((image, i) =>
+  })}{share&&<><details className="share-quote"><summary>查看分享资料</summary><pre>{share.quote}</pre></details>{share.after}</>}<SessionReferences links={links} onError={onError ?? (() => {})} />{!!images?.length && <div className="user-images" data-testid="user-images">{images.map((image, i) =>
     <span key={i} className={`image-chip${imagesUnsent ? " unsent" : ""}`} title={imagesUnsent ? "这张图片没有发送：服务器不支持" : "只保存了图片的类型和尺寸"}>
       图片{image.width && image.height ? ` ${image.width}×${image.height}` : ""}<span>{imageType(image.mimeType)}{imagesUnsent ? " · 没有发送" : ""}</span>
     </span>)}</div>}</div><div className="message-tools">{stamp}{actions}{text && <CopyButton text={text} onError={onError} className="message-copy" />}</div></div>;
-  return <div className="assistant-msg message-shell">
+  }
+  return <div className="assistant-msg message-shell" data-message-id={messageId}>
     <Reply.Provider value={reply}>
       <Markdown remarkPlugins={math ? [remarkGfm, ...math.remarkMathPlugins] : PLAIN} rehypePlugins={references?[references.plugin,...math?.rehypeMathPlugins??[]]:math?.rehypeMathPlugins} components={components}>{text}</Markdown>
     </Reply.Provider>

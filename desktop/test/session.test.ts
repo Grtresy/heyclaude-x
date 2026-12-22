@@ -7,11 +7,11 @@ import { sessionKeepsAwake } from "../src/main/power-block";
 import { IDLE_DISCONNECT_MS, idleSessionsToDisconnect } from "../src/main/idle-sessions";
 import { Socket } from "./session-socket";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { LiveSession, SESSION_ACTIVE_RETRY_MS, type SessionConfig, type SessionSocket } from "../src/main/session";
-import type { ClientMsg, ServerCapabilities, ServerMsg } from "../../src/protocol";
+import type { ClientMsg, ServerCapabilities, ServerMsg, ToolName } from "../../src/protocol";
 import { CONTINUE_PROMPT } from "../../src/client/interactions";
 import type { ChatItem, SavedSession, ToolItem } from "../src/shared/types";
 import { Scheduler } from "../src/main/scheduler";
@@ -55,6 +55,48 @@ async function fixture(config: Partial<SessionConfig> = {}, options: { peers?: S
   if (!config.task && !options.blank) session.sendUser("请检查项目");
   return { root, socket, suggestions, sockets, urls, session, saved, saveFailures, attention, attentionKinds, scheduler, notifications, clock, emitted, async cleanup() { session.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } };
 }
+test("I07/I09/I11 instructions precede direct writes, require per-agent receipts and refresh after compaction",async()=>{
+  let root="";
+  const f=await fixture({mode:"acceptEdits",instructions:{
+    personal:()=>"personal",root:()=>root,destination:()=>"mock",consent:()=>true,
+    get storage(){return path.join(root,"trust");}
+  }},{blank:true,capabilities:{instructionsV1:true,userMessageIds:true}});
+  try {
+    root=f.session.cwd;
+    await mkdir(path.join(root,"frontend"));
+    await writeFile(path.join(root,"AGENTS.md"),"root-guide");
+    await writeFile(path.join(root,"frontend/CLAUDE.md"),"local-guide");
+    f.session.sendUser("work");
+    const first=f.socket.sent.find(m=>m.type==="user_message");
+    assert.ok(first?.id);
+    assert.deepEqual(first.instructions?.rules.map(r=>r.text),["personal","root-guide"]);
+    f.socket.receive({type:"instruction_ack",id:first.id,revision:first.instructions!.revision});
+    f.socket.receive({type:"user_message_status",id:first.id,state:"delivered"});
+    f.socket.receive({type:"instruction_worker",id:"worker",task:"edit frontend/a.ts"});
+    assert.equal(f.socket.result("worker")?.instructions?.rules.at(-1)?.text,"local-guide");
+    const write=(id:string)=>f.socket.request({type:"tool_call",id,name:"write_file",input:{path:"frontend/a.ts",content:"ok"}});
+    write("a");
+    write("b");
+    await settle(()=>!!f.socket.result("a") && !!f.socket.result("b"));
+    assert.ok(!existsSync(path.join(root,"frontend/a.ts")));
+    const revision=f.socket.result("a")!.instructions!.revision;
+    f.socket.receive({type:"instruction_ack",id:"worker",revision});
+    write("c");
+    await settle(()=>!!f.socket.result("c"));
+    assert.ok(f.socket.result("c")?.isError);
+    f.socket.receive({type:"instruction_ack",id:"a",revision});
+    write("retry");
+    await settle(()=>!!f.socket.result("retry"));
+    assert.equal(await readFile(path.join(root,"frontend/a.ts"),"utf8"),"ok");
+    f.socket.receive({type:"compaction",state:"finished"});
+    f.socket.receive({type:"turn_end",subtype:"success"});
+    f.session.sendUser("continue");
+    const next=f.socket.sent.findLast(m=>m.type==="user_message");
+    assert.equal(next?.instructions?.revision,revision);
+    assert.ok(!JSON.stringify(f.saved).includes("local-guide"));
+  } finally { await f.cleanup(); }
+});
+
 const question = { question: "部署方式？", header: "部署", options: [{ label: "Docker", description: "未选择的描述不能成为授权" }, { label: "本机" }] };
 
 test("turn timing uses each actual prompt start and persists elapsed duration", async () => {
@@ -488,6 +530,10 @@ test("subagent tool ownership survives execution, results, and transcript persis
     assert.equal(tools.find((i) => i.id === "read-agent-a")?.parentId, "agent-a");
     assert.equal(tools.find((i) => i.id === "read-agent-b")?.parentId, "agent-b");
     assert.equal(tools.find((i) => i.id === "search")?.parentId, "agent-b");
+    assert.deepEqual(tools.find(i => i.id === "agent-b")?.agent, {
+      description: "agent-b", subagent_type: "general-purpose", toolCount: 2,
+      currentActivity: { id: "search", name: "web_search", status: "done" },
+    });
     assert.equal(tools.find((i) => i.id === "agent-a")?.result, "agent-a completed");
     assert.ok(tools.every((i) => i.status === "done"));
   } finally { await f.cleanup(); }
@@ -861,7 +907,14 @@ test("issue #67: after 本会话都允许 the granted tool runs without a second
     await settle(() => !!f.socket.result("second"));
     assert.equal(f.session.needsInput, false);
     assert.equal(calls.length, 2);
-    // A grant narrowed by rule content is not matched locally: a direct write_file still asks.
+    f.socket.receive({ type: "tool_call", id: "hard-again", name: "bash", input: { command: "sudo ls" } });
+    await settle(() => f.session.needsInput);
+    const hard = toolItem(f.session, "hard-again");
+    assert.ok(hard?.kind === "tool" && hard.hardAsk);
+    f.session.decide("hard-again", "deny");
+    await settle(() => !!f.socket.result("hard-again"));
+    assert.equal(calls.length, 2);
+    // The path grant applies to this file and tool only.
     const narrowed = [{ type: "addRules" as const, rules: [{ toolName: "mcp__local__write_file", ruleContent: "notes.txt" }], behavior: "allow" as const, destination: "session" as const }];
     f.socket.receive(permission("note", "write_file", { path: "notes.txt", content: "a" }, { suggestions: narrowed }));
     await settle(() => f.session.needsInput);
@@ -869,6 +922,12 @@ test("issue #67: after 本会话都允许 the granted tool runs without a second
     await settle(() => !!f.socket.permission("permission-note"));
     f.socket.receive({ type: "tool_call", id: "note", name: "write_file", input: { path: "notes.txt", content: "a" } });
     await settle(() => !!f.socket.result("note"));
+    if (process.platform !== "win32") {
+      f.socket.receive({ type: "tool_call", id: "same-file", name: "write_file", input: { path: "./notes.txt", content: "b" } });
+      await settle(() => !!f.socket.result("same-file"));
+      assert.equal(calls.at(-1)?.name, "write_file");
+      assert.equal(calls.length, 4);
+    }
     f.socket.receive({ type: "tool_call", id: "other", name: "write_file", input: { path: "other.txt", content: "b" } });
     await settle(() => f.session.needsInput);
     assert.equal(existsSync(path.join(f.root, "other.txt")), false);
@@ -1531,7 +1590,7 @@ test("login hello ignores old keys and fallback Auto asks for unknown commands",
   }
 });
 
-test("a session stuck reconnecting shows the transport's reason once per reason and again when retries stop", async () => {
+test("transient retries stay out of history and stopped retries are reported once per outage", async () => {
   const f = await fixture();
   try {
     const notices = () => f.session.items.flatMap((item) => item.kind === "notice" && item.message.startsWith("连接问题：") ? [item] : []);
@@ -1542,15 +1601,20 @@ test("a session stuck reconnecting shows the transport's reason once per reason 
     assert.equal(f.session.status, "reconnecting");
     f.session.connectionProblem(problem, `${problem.reason}（第 1 次失败，5 秒后自动重试）`);
     f.session.connectionProblem(problem, `${problem.reason}（第 2 次失败，15 秒后自动重试）`);
+    f.session.connectionProblem({ reason: "网络不通", retryStopped: false }, "网络不通");
+    assert.equal(notices().length, 0);
+    const stopped = () => f.session.connectionProblem({ ...problem, retryStopped: true }, `${problem.reason}（已停止自动重试）`);
+    stopped();
+    stopped();
     assert.equal(notices().length, 1);
-    f.session.connectionProblem({ ...problem, retryStopped: true }, `${problem.reason}（已停止自动重试）`);
-    assert.equal(notices().length, 2);
-    assert.match(notices()[1].message, /已停止自动重试/);
+    assert.match(notices()[0].message, /已停止自动重试/);
     const next = reconnect(f); reattached(next, true);
     next.terminate();
     assert.equal(f.session.status, "reconnecting");
     f.session.connectionProblem(problem, problem.reason);
-    assert.equal(notices().length, 3, "a later outage reports again");
+    assert.equal(notices().length, 1);
+    stopped();
+    assert.equal(notices().length, 2, "a later outage reports again if retries stop");
   } finally { await f.cleanup(); }
 });
 
@@ -2227,10 +2291,12 @@ test("as in Claude, Claude Code's short title replaces the first-message title, 
     assert.equal(f.saved.at(-1)!.meta.title, "检查项目 结构");
     f.socket.receive({ type: "session_title", title: "x".repeat(200) });
     assert.equal(f.session.meta.title, "x".repeat(80), "a newer title replaces it, cut to 80 characters");
-    f.session.rename("我的名字");
+    f.socket.receive({ type: "session_title", title: "会话标题：审查项目记忆页面易用性" });
+    assert.equal(f.session.meta.title, "审查项目记忆页面易用性");
+    f.session.rename("标题：我的名字");
     assert.equal(f.saved.at(-1)!.meta.titleByUser, true);
     f.socket.receive({ type: "session_title", title: "又一个标题" });
-    assert.equal(f.session.meta.title, "我的名字", "a title the user chose stays");
+    assert.equal(f.session.meta.title, "标题：我的名字", "a title the user chose stays");
   } finally { await f.cleanup(); }
   const task = await fixture({ task: { id: "t1", title: "日报", prompt: "写日报", awayTimeoutMs: 60_000 } as never });
   try {
@@ -3062,14 +3128,14 @@ test("issue #63: the session cost names what it means for the login, and shows t
     { kind: "turn", id: "t2", subtype: "success", costUnknown: true, usage: { inputTokens: 0, outputTokens: 50, cacheReadTokens: 500, cacheWriteTokens: 0, mainOnly: true } },
   ];
   const login = renderToStaticMarkup(createElement(SessionCost, { items, authMode: "claude-login" }));
-  assert.match(login, /本会话等价 API 费用（估算）：\$0\.50\+/);
+  assert.match(login, /本会话等价 API 费用（估算）：约 \$0\.50\+/);
   assert.match(login, /实际消耗的是订阅额度/);
   assert.match(login, /data-testid="session-tokens-total"[^>]*><dt>合计<\/dt><dd>1,100<\/dd>/);
   // (300 + 500) ÷ (100 + 300 + 100 + 0 + 500 + 0) = 80%
   assert.match(login, /data-testid="session-cache-rate"[^>]*><dt>缓存命中<\/dt><dd>80.0%<\/dd>/);
-  assert.match(login, /1 轮是会话接续或分叉后的第一轮/);
+  assert.match(login, /1 轮是接续或分叉后的第一轮/);
   const key = renderToStaticMarkup(createElement(SessionCost, { items: items.slice(0, 1), authMode: "api-key" }));
-  assert.match(key, /本会话费用（估算）：\$0\.50</);
+  assert.match(key, /本会话费用（估算）：约 \$0\.50</);
   assert.match(key, /按中转自己的价格扣费/);
 });
 
@@ -3591,4 +3657,445 @@ test("a scheduled first prompt cannot cross the socket after a failed durable qu
     assert.equal(checked,1);
     assert.equal(userMessages(f.socket).length,0);
   }finally{await f.cleanup();}
+});
+
+test("read_session binds to delivered desktop references, next queue and turn lifetime", async () => {
+  const { SessionReader } = await import("../src/main/session-reader");
+  const { sessionLink } = await import("../src/shared/session-links");
+  const link = sessionLink("target-id","same");
+  const reader = new SessionReader(() => ({
+    scope:"scope",name:"target",meta:{...session.meta,id:"target-id"},
+    items:()=>[{kind:"user",id:"fixture",text:"fixture-history"}],
+  }),async()=>false);
+  const peers = new PeerDirectory({reader,live:()=>[],records:()=>[],quitting:()=>false,open:async()=>{throw Error();}});
+  const f = await fixture({connectionId:"same",mode:"bypass"},{blank:true,peers,capabilities:{sessionRead:true,userMessageIds:true}});
+  const {session,socket} = f;
+  const status = (state:"delivered"|"cancelled") => {
+    const msg=socket.sent.findLast(m=>m.type==="user_message")!;
+    socket.receive({type:"user_message_status",id:msg.id!,state});
+  };
+  async function check(id:string, ok:boolean, parentId?:string) {
+    socket.receive({type:"tool_call",name:"read_session",id,input:{link},parentId});
+    await settle(()=>!!socket.result(id));
+    assert.equal(socket.result(id)!.text.includes("fixture-history"),ok,id);
+  }
+  try {
+    session.sendUser(link);
+    status("delivered");
+    await check("plain",false);
+    session.queueNext(link,[],[link]);
+    await check("queued",false);
+    socket.receive({type:"turn_end",subtype:"success"});
+    await settle(()=>socket.sent.filter(m=>m.type==="user_message").length===2);
+    await check("pending",false);
+    status("delivered");
+    await check("authorized",true);
+    await check("worker",false,"worker");
+    socket.receive({type:"turn_end",subtype:"success"});
+    session.sendUser(link,[],undefined,undefined,true,true,undefined,[link]);
+    status("cancelled");
+    await check("cancelled",false);
+  } finally { await f.cleanup(); }
+});
+
+test("I08-P0 LiveSession repro, delayed receipts, monitor, approval races and real shell replay",async()=>{
+  let root="";
+  const f=await fixture({mode:"ask",instructions:{
+    personal:()=>"",root:()=>root,destination:()=>"test",consent:()=>true,
+    get storage(){return path.join(root,"trust");}
+  }},{blank:true,capabilities:{instructionsV1:true,instructionIndexV1:true,userMessageIds:true}});
+  const {session,socket}=f;
+  try {
+    root=session.cwd;
+    const file=path.join(root,"frontend/out.txt");
+    await mkdir(path.join(root,"frontend"));
+    await writeFile(path.join(root,"AGENTS.md"),"root");
+    await mkdir(path.join(root,"scripts"));
+    await writeFile(path.join(root,"scripts/format.js"),"require('node:fs').appendFileSync('frontend/out.txt','y')");
+    const guide=path.join(root,"frontend/AGENTS.md");
+    await writeFile(guide,"first");
+    const pkg=path.join(root,"package.json");
+    await writeFile(pkg,JSON.stringify({scripts:{format:"touch frontend/no"}}));
+    session.sendUser("work");
+    const first=socket.sent.find(m=>m.type==="user_message");
+    assert.ok(first?.id);
+    socket.receive({type:"user_message_status",id:first.id,state:"delivered"});
+    const call=(id:string,command="printf x >> frontend/out.txt",name:"bash"|"monitor"="bash",parentId?:string)=>({
+      type:"tool_call" as const,id,name,input:{command,affectedPaths:["frontend/out.txt"]},parentId
+    });
+    const ack=(id:string,revision=socket.permission(id)?.instructions?.revision)=>{
+      assert.ok(revision);
+      socket.receive({type:"instruction_ack",id,revision});
+    };
+    const denied=async(id:string)=>{
+      await settle(()=>!!socket.permission(id));
+      assert.equal(socket.permission(id)!.decision,"deny");
+    };
+    for(const id of ["r1","r2","r3","r4"]){
+      socket.request(call(id,(id==="r4"?" ":"")+"find . -name '*.ts' | xargs script"));
+      await denied(id);
+    }
+    await settle(()=>session.instructionPanel().index?.state==="ready");
+    socket.request(call("a"));
+    socket.request(call("b"));
+    await denied("a");await denied("b");
+    ack("a","old");
+    socket.request(call("watch","printf x >> frontend/out.txt","monitor","agent"));
+    await denied("watch");ack("watch");
+    socket.request(call("late"));
+    await denied("late");
+    assert.ok(!existsSync(file));
+    ack("b");
+    const decide=async(id:string,command:string|undefined,update?:()=>Promise<unknown>,choice:"allow"|"deny"="allow")=>{
+      for (let attempt=0; ; attempt++) {
+        socket.request(call(id,command));
+        await settle(()=>session.needsInput || !!socket.permission(id));
+        if (session.needsInput) break;
+        // Directory events arrive independently of the completed shell write.
+        const pause=socket.permission(id)!;
+        assert.equal(pause.decision,"deny");
+        assert.match(pause.message!,/清单尚未覆盖/);
+        assert.ok(command==="node scripts/format.js" && attempt<3);
+        if(pause.instructions) ack(id);
+        await settle(()=>session.instructionPanel().index?.state==="ready");
+        id+="-rescanned";
+      }
+      await update?.();
+      session.decide(id,choice);
+      await settle(()=>!!socket.result(id));
+      return socket.result(id)!;
+    };
+    assert.ok((await decide("deny","cat AGENTS.md | tee frontend/out.txt",undefined,"deny")).isError);
+    assert.ok((await decide("pkg","npm run format",()=>writeFile(pkg,JSON.stringify({scripts:{format:"touch frontend/later"}})))).isError);
+    assert.ok(!existsSync(path.join(root,"frontend/later")));
+    assert.ok((await decide("rule",undefined,()=>writeFile(guide,"second"))).isError);
+    assert.ok(!existsSync(file));
+    ack("rule",socket.result("rule")?.instructions?.revision);
+    const result=await decide("run",undefined);
+    assert.ok(!result.isError,result.text);
+    socket.receive(call("run"));
+    await new Promise(r=>setTimeout(r,80));
+    assert.equal(await readFile(file,"utf8"),"x");
+    await settle(()=>session.instructionPanel().index?.state==="ready");
+    // A delayed filesystem event may arrive after the write. A stale negative must pause.
+    socket.request(call("probe","node scripts/format.js"));
+    await settle(()=>session.needsInput || !!socket.permission("probe"));
+    if(session.needsInput) session.decide("probe","deny");
+    await settle(()=>!!socket.permission("probe"));
+    if(socket.permission("probe")?.instructions) ack("probe");
+    await settle(()=>session.instructionPanel().index?.state==="ready");
+    const script=await decide("actual","node scripts/format.js");
+    assert.ok(!script.isError,script.text);
+    assert.equal(await readFile(file,"utf8"),"xy");
+    assert.match(session.instructionPanel().scope!,/未知，已覆盖/);
+    const changed=await decide("change","node scripts/format.js",()=>writeFile(path.join(root,"frontend/CLAUDE.md"),"extra"));
+    assert.ok(changed.isError);
+    assert.match(changed.text,/审批期间/);
+    assert.equal(await readFile(file,"utf8"),"xy");
+    await settle(()=>session.instructionPanel().index?.files.includes("frontend/CLAUDE.md")===true);
+    socket.request(call("sync"));
+    await denied("sync");ack("sync");
+    assert.ok((await decide("revoke",undefined,async()=>session.instructionPanel("revoke"))).isError);
+    assert.equal(await readFile(file,"utf8"),"xy");
+    session.instructionPanel("trust");
+    socket.request(call("before-stop"));
+    await denied("before-stop");
+    session.interrupt();
+    ack("before-stop");
+    assert.equal(await readFile(file,"utf8"),"xy");
+  }finally{ await f.cleanup(); }
+});
+
+for (const project of [false, true]) {
+  test(`interactive native Auto uses one decision for shell and files (${project ? "project" : "independent"})`, async () => {
+    let root = "";
+    const f = await fixture({
+      mode: "auto", scope: { surface: "chat", ...(project ? { projectId: "project" } : { workspaceId: "independent" }) },
+      instructions: {
+        personal: () => "personal", root: () => project ? root : undefined,
+        destination: () => "test", consent: () => true,
+        get storage() { return path.join(root, "trust"); }
+      }
+    }, { blank: true, nativeAuto: true, capabilities: { instructionsV1: true, instructionIndexV1: true, userMessageIds: true } });
+    const { session, socket } = f;
+    const external = await realpath(await mkdtemp(path.join(os.tmpdir(), "hc-auto-files-")));
+    try {
+      root = session.cwd;
+      const guide = path.join(root, "AGENTS.md");
+      await writeFile(guide, "original guide");
+      const csv = path.join(external, "token report.csv");
+      const source = "model,tokens\nexample,123\n";
+      await writeFile(csv, source);
+      session.sendUser("检查 CSV");
+      const first = socket.sent.find(m => m.type === "user_message");
+      assert.ok(first?.id);
+      assert.equal(first.instructions?.rules.some(r => r.text === "original guide"), project);
+      socket.receive({ type: "user_message_status", id: first.id, state: "delivered" });
+      // No instruction acknowledgement. A changed guide must not veto a native grant.
+      await writeFile(guide, "updated guide");
+      const run = async (id: string, name: ToolName, input: Record<string, unknown>) => {
+        socket.receive({ type: "tool_call", id, name, input, autoModeVerdict: { behavior: "allow" } });
+        await settle(() => !!socket.result(id));
+        const result = socket.result(id)!;
+        assert.ok(!result.isError, result.text);
+        assert.equal(socket.permission(id), undefined);
+        return result.text;
+      };
+      if (process.platform !== "win32") {
+        await run("pwd", "bash", { command: "pwd; ls -la" });
+        assert.match(await run("inspect", "bash", { command: `f="${csv}"; wc -l "$f"; head -20 "$f"` }), /example,123/);
+      }
+      await run("local", "write_file", { path: "report.txt", content: "ok" });
+      if (project) assert.ok(socket.result("local")?.instructions?.rules.some(r => r.text === "updated guide"));
+      assert.match(await run("read", "read_file", { path: csv }), /example,123/);
+      const notebook = path.join(external, "demo.ipynb");
+      const original = JSON.stringify({ nbformat: 4, nbformat_minor: 5, metadata: {}, cells: [] });
+      await writeFile(notebook, original);
+      await run("cell", "notebook_edit", { path: notebook, edit_mode: "insert", cell_type: "markdown", new_source: "report" });
+      assert.match(await readFile(notebook, "utf8"), /report/);
+      await session.undo("cell");
+      assert.equal(await readFile(notebook, "utf8"), original);
+      assert.match(await run("find", "glob", { path: external, pattern: "*.csv" }), /token report/);
+      assert.match(await run("match", "grep", { path: csv, pattern: "example" }), /example,123/);
+      await run("edit", "edit_file", { path: csv, old_string: "123", new_string: "456" });
+      assert.match(await readFile(csv, "utf8"), /example,456/);
+      await session.undo("edit");
+      assert.equal(await readFile(csv, "utf8"), source);
+      const report = path.join(external, "report.txt");
+      await run("save", "write_file", { path: report, content: "ok" });
+      assert.equal(await readFile(report, "utf8"), "ok");
+      socket.request({ type: "tool_call", id: "sdk-ask", name: "bash", input: { command: "pwd" } });
+      await settle(() => session.needsInput);
+      session.decide("sdk-ask", "deny");
+      await settle(() => !!socket.permission("sdk-ask"));
+      assert.equal(socket.permission("sdk-ask")!.decision, "deny");
+      session.setMode("ask");
+      socket.receive({ type: "tool_call", id: "later", name: "read_file", input: { path: csv } });
+      await settle(() => !!socket.result("later"));
+      assert.match(socket.result("later")!.text, /outside the workspace/);
+      await session.undo("save");
+      assert.equal(existsSync(report), false);
+    } finally {
+      await f.cleanup();
+      await rm(external, { recursive: true, force: true });
+    }
+  });
+}
+
+test("Auto fallback and unattended runs keep workspace confinement even with a verdict field", async () => {
+  for (const task of [undefined, { id: "scheduled", title: "test", prompt: "检查", awayTimeoutMs: 10 }]) {
+    const f = await fixture({ mode: "auto", task }, { nativeAuto: !!task });
+    try {
+      f.socket.receive({ type: "tool_call", id: "outside", name: "read_file", input: { path: path.join(f.root, "..", "outside.csv") }, autoModeVerdict: { behavior: "allow" } });
+      await settle(() => !!f.socket.result("outside"));
+      assert.match(f.socket.result("outside")!.text, /outside the workspace/);
+    } finally { await f.cleanup(); }
+  }
+});
+
+test("native Auto binds an SDK escalation to the original external file", { skip: process.platform === "win32" }, async () => {
+  const f = await fixture({ mode: "auto" }, { nativeAuto: true });
+  const external = await mkdtemp(path.join(os.tmpdir(), "hc-auto-target-"));
+  try {
+    const link = path.join(f.root, "redirect");
+    const a = path.join(external, "first");
+    const b = path.join(external, "second");
+    await writeFile(a, "original");
+    await writeFile(b, "original");
+    await symlink(a, link);
+    f.socket.request({ type: "tool_call", id: "redirect", name: "edit_file", input: { path: link, old_string: "original", new_string: "edited" } });
+    await settle(() => f.session.needsInput);
+    await rm(link);
+    await symlink(b, link);
+    f.session.decide("redirect", "allow");
+    await settle(() => !!f.socket.result("redirect"));
+    assert.ok(f.socket.result("redirect")!.isError);
+    assert.equal(await readFile(a, "utf8"), "original");
+    assert.equal(await readFile(b, "utf8"), "original");
+  } finally {
+    await f.cleanup();
+    await rm(external, { recursive: true, force: true });
+  }
+});
+
+test("local shell metrics stay off the wire and a late agent counts a pending child once", async () => {
+  const f = await fixture({ mode: "ask" });
+  try {
+    f.socket.request({ type: "tool_call", id: "cmd", name: "bash", parentId: "worker", input: { command: "printf one; exit 7" } });
+    await settle(() => f.session.needsInput);
+    f.socket.receive({ type: "server_tool", id: "worker", name: "agent", input: { description: "测试", subagent_type: "local-task" } });
+    f.socket.receive({ type: "server_tool", id: "latest", parentId: "worker", name: "web_search", input: { query: "example" } });
+    f.session.decide("cmd", "allow");
+    await settle(() => !!f.socket.result("cmd"));
+    assert.equal("commandResult" in f.socket.result("cmd")!, false);
+    const cmd = f.session.items.find(i => i.id === "cmd");
+    assert.ok(cmd?.kind === "tool");
+    assert.deepEqual(cmd.commandResult, { exitCode: 7, outputLines: 1, truncated: false });
+    const parent = f.session.items.find(i => i.id === "worker");
+    assert.ok(parent?.kind === "tool");
+    assert.equal(parent.agent?.toolCount, 2);
+    assert.equal(parent.agent?.currentActivity?.id, "latest");
+  } finally { await f.cleanup(); }
+});
+
+test("server diagnostics stay separate for turn failures and fatal refusals", async () => {
+  const f = await fixture();
+  try {
+    for (const code of ["turn_failed", "server_error"] as const) {
+      f.socket.receive({ type: "error", code, fatal: code === "server_error", message: "ignored" });
+      const row = f.session.items.at(-1);
+      assert.ok(row?.kind === "error" || row?.kind === "notice");
+      assert.doesNotMatch(row.message, /server-events|\.heyclaude/);
+      assert.equal(row.diagnostic, "服务器日志：~/.heyclaude/logs/server-events.log");
+    }
+  } finally { await f.cleanup(); }
+});
+
+test("plan return mode follows each transition and clears on exit", async () => {
+  const f = await fixture();
+  try {
+    for (const mode of ["ask", "auto", "acceptEdits", "bypass"] as const) {
+      f.session.setMode(mode);
+      f.session.setMode("plan");
+      assert.equal(f.session.aux().planReturnMode, mode);
+      f.session.setMode(mode);
+      assert.equal(f.session.aux().planReturnMode, undefined);
+    }
+  } finally { await f.cleanup(); }
+});
+
+test("scoped grants match one simple command prefix, never a second command, SDK prompt or another session", async () => {
+  const f = await fixture();
+  const calls = spyExecution(f.session);
+  const suggestions = [{ type: "addRules" as const, behavior: "allow" as const, destination: "session" as const,
+    rules: [{ toolName: "Bash", ruleContent: "npm test:*" }] }];
+  try {
+    f.socket.receive(permission("grant", "bash", { command: "npm test" }, { suggestions }));
+    await settle(() => f.session.needsInput);
+    const card = toolItem(f.session, "grant");
+    assert.ok(card?.kind === "tool");
+    assert.equal(card.permission?.remember, "scoped");
+    assert.deepEqual(card.permission?.rememberContents, ["npm test:*"]);
+    f.session.decide("grant", "always");
+    await settle(() => !!f.socket.permission("permission-grant"));
+    assert.equal(f.socket.permission("permission-grant")?.remember, true);
+    const command = "npm test -- --watch";
+    f.session.setMode("acceptEdits");
+    f.socket.receive({ type: "tool_call", id: "watch", name: "bash", input: { command } });
+    await settle(() => !!f.socket.result("watch"));
+    assert.equal(calls.length, 1);
+    f.session.setMode("ask");
+    for (const [i, cmd] of ["npm install", "npm tester", "npm test && echo other", "npm test\necho other",
+      "npm test $(echo other)", "npm test > out", "npm test | cat"].entries()) {
+      const id = "different-" + i;
+      f.socket.receive({ type: "tool_call", id, name: "bash", input: { command: cmd } });
+      await settle(() => f.session.needsInput);
+      f.session.decide(id, "deny");
+      await settle(() => !!f.socket.result(id));
+      assert.equal(f.socket.result(id)?.isError, true);
+    }
+    f.socket.receive(permission("explicit", "bash", { command }));
+    await settle(() => f.session.needsInput);
+    f.session.decide("explicit", "deny");
+    await settle(() => !!f.socket.permission("permission-explicit"));
+    assert.equal(calls.length, 1);
+    f.socket.receive({ type: "turn_end", subtype: "success" });
+    const saved = f.saved.at(-1)!;
+    assert.ok(saved.resume);
+    for (const config of [{}, { resume: saved }, { serverIdentity: "ssh:other" }]) {
+      const next = await fixture(config);
+      try {
+        const other = spyExecution(next.session);
+        next.socket.receive({ type: "tool_call", id: "again", name: "bash", input: { command } });
+        await settle(() => next.session.needsInput);
+        assert.equal(other.length, 0);
+        next.session.decide("again", "deny");
+      } finally { await next.cleanup(); }
+    }
+  } finally { await f.cleanup(); }
+});
+
+test("unsupported suggestions keep SDK remember but grant nothing locally", async () => {
+  const f = await fixture();
+  try {
+    const calls = spyExecution(f.session);
+    const suggestions = [{ type: "addRules" as const, behavior: "allow" as const, destination: "session" as const,
+      rules: [{ toolName: "mcp__local__bash", ruleContent: "npm * --watch" }] }];
+    const input = { command: "npm test --watch" };
+    f.socket.receive(permission("unsupported", "bash", input, { suggestions }));
+    await settle(() => f.session.needsInput);
+    const card = toolItem(f.session, "unsupported");
+    assert.ok(card?.kind === "tool");
+    assert.equal(card.permission?.remember, "none");
+    assert.deepEqual(card.permission?.rememberContents, []);
+    f.session.decide("unsupported", "always");
+    await settle(() => !!f.socket.permission("permission-unsupported"));
+    assert.equal(f.socket.permission("permission-unsupported")?.remember, true);
+    f.socket.receive({ type: "tool_call", id: "repeat", name: "bash", input });
+    await settle(() => f.session.needsInput);
+    assert.equal(calls.length, 0);
+    f.session.decide("repeat", "deny");
+  } finally { await f.cleanup(); }
+});
+
+test("a scoped grant cannot override a hard ask or follow a replaced file through a symlink", async () => {
+  const f = await fixture();
+  try {
+    const calls = spyExecution(f.session);
+    const grant = async (name: "bash" | "write_file", input: Record<string, string>, ruleContent: string) => {
+      f.socket.receive(permission(name, name, input, { suggestions: [{
+        type: "addRules", behavior: "allow", destination: "session", rules: [{ toolName: "mcp__local__" + name, ruleContent }],
+      }] }));
+      await settle(() => f.session.needsInput);
+      const item = toolItem(f.session, name);
+      assert.ok(item?.kind === "tool" && item.permission?.remember === "scoped");
+      f.session.decide(name, "always");
+      await settle(() => !!f.socket.permission("permission-" + name));
+    };
+    await grant("bash", { command: "git status" }, "git:*");
+    f.socket.receive({ type: "tool_call", id: "protected", name: "bash", input: { command: "git reset --hard" } });
+    await settle(() => f.session.needsInput);
+    const item = toolItem(f.session, "protected");
+    assert.ok(item?.kind === "tool" && item.hardAsk);
+    f.session.decide("protected", "deny");
+    await settle(() => !!f.socket.result("protected"));
+    if (process.platform !== "win32") {
+      const input = { path: "draft.txt", content: "demo" };
+      await grant("write_file", input, "./draft.txt");
+      await writeFile(path.join(f.root, "actual.txt"), "original");
+      await symlink("actual.txt", path.join(f.root, "draft.txt"));
+      f.socket.receive({ type: "tool_call", id: "redirected", name: "write_file", input });
+      await settle(() => f.session.needsInput);
+      f.session.decide("redirected", "deny");
+      await settle(() => !!f.socket.result("redirected"));
+      assert.equal(await readFile(path.join(f.root, "actual.txt"), "utf8"), "original");
+    }
+    assert.equal(calls.length, 0);
+  } finally { await f.cleanup(); }
+});
+
+test("only live reattachment to the same session retains a scoped grant", async () => {
+  const f = await fixture();
+  try {
+    const calls = spyExecution(f.session);
+    const input = { command: "npm test" };
+    f.socket.receive(permission("permit", "bash", input, { suggestions: [{
+      type: "addRules", behavior: "allow", destination: "session", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }],
+    }] }));
+    await settle(() => f.session.needsInput);
+    f.session.decide("permit", "always");
+    await settle(() => !!f.socket.permission("permission-permit"));
+    for (const resumed of ["live", "transcript"] as const) {
+      f.socket.receive({ type: "turn_end", subtype: "success" });
+      f.socket.receive({ type: "ready", resumed, sessionId: f.session.meta.id, model: "test", secret: "test", nativeAuto: false });
+      f.session.sendUser("下一轮");
+      f.socket.receive({ type: "tool_call", id: resumed, name: "bash", input });
+      if (resumed === "live") await settle(() => !!f.socket.result(resumed));
+      else {
+        await settle(() => f.session.needsInput);
+        f.session.decide(resumed, "deny");
+      }
+      assert.equal(calls.length, 1);
+    }
+  } finally { await f.cleanup(); }
 });

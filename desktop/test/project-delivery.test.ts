@@ -1,3 +1,4 @@
+import {MemoryTransport} from "../src/main/custom/memory/transport";
 import {test,type TestContext} from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
@@ -426,4 +427,106 @@ test("a stale decision blocks a retry but a delivered turn can still look up ano
   assert(response.changed&&response.coverage==="partial");
   assert(job.receipt("received").changed);
   retry.end();job.end();
+});
+
+test("project Chat and Code offer identical memory capabilities and preserve opt-outs", t=>{
+  const {memory,meta}=lab(t);
+  const transport=new MemoryTransport(memory,()=>{});
+  const chat=transport.offer(meta,false)!;
+  const code=transport.offer({...meta,surface:"code"},false)!;
+  assert.equal(code.surface,"code");
+  assert.deepEqual(code.capabilities,chat.capabilities);
+  assert(code.capabilities.memoryV2&&code.capabilities.projectBriefV1);
+  for(const surface of ["chat","code"] as const){
+    for(const patch of [{memoryOff:true},{memoryIdentity:undefined},{projectId:undefined},{taskId:"job"},
+        {forkedFrom:{id:"id",title:"source"}},{startedBy:{id:"id",title:"child"}}]){
+      assert(!transport.offer({...meta,surface,...patch},false)?.capabilities.memoryV2);
+    }
+  }
+});
+
+import {PersonalMemory} from "../src/main/custom/memory/personal";
+test("shared personal context stays independent of surface, grants and project evidence",async t=>{
+  const {db,book,bank,meta,index,file,catalog}=lab(t);
+  file("A/早会.txt",statement);
+  await index.scan();
+  const profile=new PersonalMemory(catalog.home,"A",meta.memoryIdentity!);
+  const initial=profile.view(),items=["平时使用平板","偏好先给结论"];
+  const stored=profile.save({...initial,enabled:true,items});
+  assert.throws(()=>profile.save(initial));
+  assert.deepEqual(new PersonalMemory(catalog.home,"A",meta.memoryIdentity!).read().items,items);
+  assert.deepEqual(new PersonalMemory(catalog.home,"A","different").read().items,[]);
+  assert.deepEqual(new PersonalMemory(catalog.home,"B",meta.memoryIdentity!).read().items,[]);
+  for(const surface of ["chat","code"] as const)for(const projectId of [undefined,meta.projectId]){
+    const memory=new ConversationEvidence({db,book,bank:()=>bank,current:()=>true,personal:()=>profile.read()});
+    const start=(personal=true,memoryOff=false)=>memory.begin({id:randomUUID(),meta:{...meta,surface,projectId,memoryOff},
+      text:"乙城过夜",read:true,valid:()=>true,personal});
+    assert(!start(true,true));
+    const job=start()!,payload=await job.prepare();
+    assert.deepEqual(payload?.contextV1.personal,items);
+    assert.equal(job.receipt("sent").personalCount,2);
+    assert.equal(!!payload?.projectReadGrant,!!projectId);
+    assert.equal(JSON.stringify(payload).includes(statement),!!projectId);
+    assert(!(await start(false)?.prepare())?.contextV1.personal);
+    if(!projectId){
+      const change=profile.save({...profile.view(),enabled:false});
+      assert(!job.valid);
+      assert(!start());
+      profile.save({...change,enabled:true});
+    }
+  }
+  assert.throws(()=>profile.save({...profile.view(),items:["token=abcdef012345"]}));
+  assert.throws(()=>profile.save({...profile.view(),items:Array(17).fill("x")}));
+  profile.save({...stored,revision:profile.view().revision,items:[]});
+  assert.deepEqual(new PersonalMemory(catalog.home,"A",meta.memoryIdentity!).read().items,[]);
+});
+
+test("unconfirmed personal suggestions stay out of every delivery and forgetting drops provenance",t=>{
+  const {catalog}=lab(t);
+  const p=new PersonalMemory(catalog.home,"A","place"),ids=["a".repeat(64)];
+  const saved=p.save({...p.view(),enabled:true,items:["偏好中文"],pending:["经常使用平板"]},
+    [{text:"偏好中文",ids},{text:"经常使用平板",ids}]);
+  assert.deepEqual(p.read().items,["偏好中文"]);
+  assert(!JSON.stringify(p.read()).includes("平板"));
+  const changed=p.save({...saved,items:["经常使用平板"]});
+  assert.deepEqual(changed.pending,[]);
+  assert.deepEqual(changed.origins,[{text:"经常使用平板",ids}]);
+  assert.deepEqual(p.save({...changed,items:[]}).origins,[]);
+});
+
+test("personal snapshots require delivery, survive ordinary turns and refresh after compaction or recovery",async t=>{
+  const {db,book,bank,meta,catalog,index}=lab(t);
+  await index.scan();
+  const profile=new PersonalMemory(catalog.home,"A",meta.memoryIdentity!);
+  const first=["默认使用公制"],next=["默认使用英制"];
+  profile.save({...profile.view(),enabled:true,items:first});
+  for(const projectId of [undefined,meta.projectId]){
+    const memory=new ConversationEvidence({db,book,bank:()=>bank,current:()=>true,personal:()=>profile.read(),recall:()=>undefined});
+    const send=async(delivered=true)=>{
+      const job=memory.begin({meta:{...meta,projectId},id:randomUUID(),text:"继续",read:true,brief:true,personal:true,valid:()=>true});
+      const payload=await job?.prepare();
+      if(delivered&&payload)job!.received();
+      job?.end();
+      return payload?.contextV1;
+    };
+    assert.deepEqual((await send(false))?.personal,first);
+    assert.deepEqual((await send())?.personal,first);
+    for(let i=0;i<12;i++)assert.equal((await send())?.personal,undefined);
+    memory.reset(); // Session.invalidateMemory on compaction
+    assert.deepEqual((await send())?.personal,first);
+    for(const live of [true,false]){
+      memory.disconnected();memory.reconnected(live);
+      assert.deepEqual((await send())?.personal,first);
+      assert.equal((await send())?.personal,undefined);
+    }
+    profile.save({...profile.view(),items:next});
+    assert.deepEqual((await send())?.personal,next);
+    assert.equal((await send())?.personal,undefined);
+    profile.save({...profile.view(),items:[]});
+    const cleared=await send();
+    assert.equal(cleared?.changed,true);
+    assert.equal(cleared?.personal,undefined);
+    profile.save({...profile.view(),items:first});
+    assert.deepEqual((await send())?.personal,first);
+  }
 });

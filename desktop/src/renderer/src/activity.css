@@ -1,0 +1,189 @@
+/*
+ * Agent 活动时间线、运行面板和待处理区（方向 C）。只在桌面端引入，规则见 theme/DESIGN.md。
+ * 覆盖 styles.css 中同名的旧规则；styles.css 与手机页共用，不在那里改。
+ */
+
+/* ---------- 步骤状态 ---------- */
+.app .step-status { flex: none; width: 15px; height: 15px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--color-bg); color: var(--color-ink-3); }
+.app .step-status.done { color: var(--color-ok); }
+.app .step-status.failed { color: var(--color-bad); }
+.app .step-status.denied { color: var(--color-ink-3); }
+.app .step-status svg { stroke-width: 2.4; }
+.app .step-status.denied svg, .app .step-status.failed svg { stroke-width: 2.2; }
+.app .step-spinner { width: 12px; height: 12px; border-radius: 50%; border: 1.6px solid var(--color-line-2); border-top-color: var(--color-ink-2); animation: hcx-spin .9s linear infinite; flex: none; }
+.app :is(.step-status,.working-indicator) .step-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--color-attn); box-shadow: 0 0 0 3px var(--color-attn-soft); }
+.app .step-ring { width: 10px; height: 10px; border-radius: 50%; border: 1.5px dashed var(--color-ink-3); }
+@keyframes hcx-spin { to { transform: rotate(360deg); } }
+.app .step-kind { flex: none; display: inline-grid; place-items: center; color: var(--color-ink-3); }
+.app .step-meta { margin-left: auto; padding-left: var(--space-12); display: inline-flex; align-items: center; gap: var(--space-8); flex: none;
+  font-size: var(--text-caption); color: var(--color-ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.app .step-meta .diff-count { margin-left: 0; font: var(--text-caption) var(--mono); }
+.app .step-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--radius-xs); background: var(--color-hover); color: var(--color-ink-2); font-size: var(--text-caption); }
+.app .step-chip.mono { font-family: var(--mono); font-size: 10.5px; }
+.app .step-chip.bad { background: var(--color-bad-soft); color: var(--color-bad); }
+.app .waiting-note { color: var(--color-attn) !important; font-weight: 550; }
+
+/* ---------- 步骤行 ---------- */
+.app .call-row .tool-head { min-height: 30px; padding: var(--space-4) var(--space-8); gap: var(--space-8); font-size: var(--text-control); color: var(--color-ink-2); border-radius: var(--radius-md); }
+.app .single .call-row .tool-head { padding-left: var(--space-8); }
+.app .call-row .tool-head:hover { background: var(--color-hover); }
+.app .call-row .tool-name { color: var(--color-ink-2); font-weight: 400; flex: none; }
+.app .call-row .tool-brief { color: var(--color-ink-1); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app .call-row .tool-brief.object { font-family: var(--mono); font-size: 12.5px; }
+.app .call-row .row-chevron { color: var(--color-ink-3); font-size: var(--text-icon); transition: transform var(--duration-fast) var(--ease-out); }
+.app .call-row .tool-meta { margin-left: 0; }
+.app .call-row .tool-head .step-meta + .row-chevron { margin-left: calc(-1 * var(--space-2)); }
+.app .call-row .tool-body { border-top: 0; padding: var(--space-4) var(--space-8) var(--space-10) 54px; }
+.app .call-row .tool-body pre { background: var(--color-surface); border: 1px solid var(--color-line-1); }
+.app .output-summary { font-size: var(--text-caption); color: var(--color-ink-3); }
+.app .call-row.awaiting { border: 0; box-shadow: none; }
+
+/* 一组步骤：一句话摘要，展开后是带竖线的时间线 */
+.app .operation-summary { gap: var(--space-8); padding: var(--space-4) var(--space-8); margin-left: calc(-1 * var(--space-8)); border-radius: var(--radius-md); font-size: var(--text-control); color: var(--color-ink-3); }
+.app .operation-summary:hover { background: var(--color-hover); color: var(--color-ink-2); }
+.app .operation-summary.running, .app .operation-summary.waiting { color: var(--color-ink-2); }
+.app .operation-summary.waiting .operation-text { color: var(--color-attn); }
+.app .operation-summary .operation-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app .operation-summary .call-duration { font-size: var(--text-caption); color: var(--color-ink-3); }
+.app .operation-summary .step-status { background: transparent; }
+.app .operation-card { margin: var(--space-2) 0 0 calc(-1 * var(--space-8)); background: transparent; border: 0; border-radius: 0; overflow: visible; }
+.app .operation-card > .operation-list { max-height: min(460px, 55vh); }
+.app .multiple.scrolled .operation-card::before { background: linear-gradient(var(--color-bg), transparent); }
+.app .single { margin-left: calc(-1 * var(--space-8)); }
+.app .operation-card .operation-list > .tool + .tool, .app .working-card .operation-list > .tool + .tool { border-top: 0; }
+.app .operation-list, .app .agent-tools-list { position: relative; }
+.app .operation-list > .tool, .app .agent-tools-list > .tool { position: relative; z-index: 1; background: transparent; border: 0; }
+/* 竖线穿过每一步的状态点（状态点自带底色把线遮住）。 */
+.app .multiple .operation-list::before, .app .agent-tools-list::before {
+  content: ""; position: absolute; left: 15px; top: 15px; bottom: 15px; width: 1px; background: var(--color-line-1); }
+
+/* ---------- 子代理 ---------- */
+.app .agent-card.call-row { border: 0; background: transparent; }
+.app .agent-head .tool-name { color: var(--color-ink-2); }
+.app .agent-head .tool-brief { font-weight: 550; }
+.app .agent-now { padding: 0 var(--space-8) var(--space-6) 54px; margin-top: -2px; font-size: var(--text-small); color: var(--color-ink-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app .agent-card .agent-body { border-top: 0; padding: var(--space-2) var(--space-8) var(--space-10) 54px; gap: var(--space-10); }
+.app .agent-fields { margin: 0; font-size: var(--text-small); }
+.app .agent-fields dt { color: var(--color-ink-3); }
+.app .agent-fields dd.mono { font-size: var(--text-caption); }
+.app .agent-brief summary { cursor: pointer; font-size: var(--text-small); color: var(--color-ink-3); width: fit-content; }
+.app .agent-brief summary:hover { color: var(--color-ink-2); }
+.app .agent-brief[open] summary { margin-bottom: var(--space-6); }
+.app .agent-prompt, .app .agent-result { background: var(--color-surface); border: 1px solid var(--color-line-1); font-size: var(--text-small); }
+.app .agent-tools { border-left: 0; padding-left: 0; margin-left: -46px; }
+.app .agent-tools-head { padding: var(--space-2) 0 var(--space-2) 46px; color: var(--color-ink-3); font-size: var(--text-small); }
+.app .agent-tools-head:hover { color: var(--color-ink-2); }
+.app .agent-tools-list { gap: 0; padding-top: var(--space-2); }
+.app .agent-label { color: var(--color-ink-3); font-weight: 550; }
+
+/* ---------- 正在做什么 ---------- */
+.app .working-indicator { gap: var(--space-10); padding: var(--space-4) 0; font-size: var(--text-control); color: var(--color-ink-2); }
+.app .working-indicator .step-spinner { width: 13px; height: 13px; }
+.app .working-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: linear-gradient(90deg, var(--color-ink-3) 0%, var(--color-ink-1) 45%, var(--color-ink-3) 90%) 0 0 / 220% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: hcx-shimmer 2.4s linear infinite; }
+@keyframes hcx-shimmer { from { background-position: 110% 0; } to { background-position: -110% 0; } }
+.app .working-plan, .app .working-indicator time { flex: none; font-size: var(--text-caption); color: var(--color-ink-3); font-variant-numeric: tabular-nums; }
+
+/* ---------- 计划 ---------- */
+.app .todo-progress { display: flex; align-items: center; gap: var(--space-10); padding: var(--space-2) 0 var(--space-8); font-size: var(--text-small); color: var(--color-ink-3); }
+.app .todo-progress b { color: var(--color-ink-1); font-weight: 600; font-variant-numeric: tabular-nums; }
+.app .todo-progress-bar { flex: 1; height: 4px; border-radius: 2px; background: var(--color-line-1); overflow: hidden; }
+.app .todo-progress-bar i { display: block; height: 100%; background: var(--color-ok); border-radius: 2px; transition: width var(--duration-slow) var(--ease-out); }
+.app .todo-row.completed .todo-content { color: var(--color-ink-3); }
+.app .todo-row.completed .todo-mark { background: var(--color-ok); border-color: var(--color-ok); }
+.app .todo-row.in_progress .todo-content { color: var(--color-ink-1); font-weight: 550; }
+
+/* ---------- 运行面板：概览 ---------- */
+.app .run-overview { padding: var(--space-16) var(--space-14) var(--space-24); display: flex; flex-direction: column; gap: var(--space-24); }
+.app .overview-section h4 { display: flex; align-items: baseline; gap: var(--space-8); margin: 0 0 var(--space-8); font-size: var(--text-caption); font-weight: 600; color: var(--color-ink-3); letter-spacing: .02em; }
+.app .overview-section h4 span { margin-left: auto; font-weight: 500; font-variant-numeric: tabular-nums; }
+.app .overview-section h4 span.warn { color: var(--color-warn); } .app .overview-section h4 span.high { color: var(--color-bad); }
+.app .run-overview .todo-panel { border: 0; padding: 0; background: none; border-radius: 0; }
+.app .overview-agents { display: flex; flex-direction: column; gap: var(--space-6); }
+.app .overview-agent { display: grid; grid-template-columns: 15px minmax(0, 1fr) auto; align-items: center; gap: 2px var(--space-8);
+  padding: var(--space-8) var(--space-10); border: 1px solid var(--color-line-1); border-radius: var(--radius-md); background: var(--color-surface); font-size: var(--text-small); }
+.app .overview-agent .step-status { background: transparent; }
+.app .overview-agent b { font-weight: 600; font-size: var(--text-control); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app .overview-agent-now { grid-column: 2; color: var(--color-ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app .overview-agent.waiting .overview-agent-now { color: var(--color-attn); font-weight: 550; }
+.app .overview-agent-time { grid-column: 3; color: var(--color-ink-3); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.app .overview-agent .call-duration { font-size: inherit; }
+.app .overview-changes { display: flex; flex-direction: column; }
+.app .overview-change { display: flex; align-items: center; gap: var(--space-8); height: 28px; padding: 0 var(--space-6); margin: 0 calc(-1 * var(--space-6)); border-radius: var(--radius-sm); text-align: left; font-size: var(--text-small); }
+.app .overview-change:hover { background: var(--color-hover); }
+.app .overview-change .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--text-small) var(--mono); }
+.app .overview-change .diff-count { font: var(--text-caption) var(--mono); }
+.app .overview-changes .link { align-self: flex-start; margin-top: var(--space-4); font-size: var(--text-small); padding: 0; }
+.app .overview-meter { position: relative; height: 6px; border-radius: 3px; background: var(--color-line-1); }
+.app .overview-meter i { display: block; height: 100%; border-radius: 3px; background: var(--color-ink-2); }
+.app .overview-meter.warn i { background: var(--color-warn); } .app .overview-meter.high i { background: var(--color-bad); }
+.app .overview-meter b { position: absolute; top: -3px; bottom: -3px; width: 1.5px; background: var(--color-ink-3); border-radius: 1px; }
+.app .overview-meter-text { display: flex; justify-content: space-between; gap: var(--space-8); margin-top: var(--space-6); font-size: var(--text-caption); color: var(--color-ink-3); font-variant-numeric: tabular-nums; }
+.app .pane-tabs button { font-size: var(--text-small); }
+
+/* ---------- 待处理区：审批卡用“需要处理”的琥珀色，不借品牌色 ----------
+   审批卡仍自带一套 token（styles.css .approval-dock）以隔离外部样式；这里只把其中的值换成桌面端配色。 */
+.app .approval-dock {
+  --bg: var(--color-bg); --panel: var(--color-sidebar); --surface: var(--color-surface); --hover: var(--color-hover);
+  --ink: var(--color-ink-1); --ink-2: var(--color-ink-2); --ink-3: var(--color-ink-3); --line: var(--color-line-1); --line-2: var(--color-line-2);
+  border-color: var(--color-attn-line); box-shadow: var(--soft-shadow), 0 0 0 3px var(--color-attn-soft);
+}
+.app .approval-dock-head { background: var(--color-attn-soft); color: var(--color-attn); }
+.app .approval-dock .pending-dot { background: var(--color-attn); }
+.app .approval-dock .ask-title { color: var(--color-attn); }
+.app .approval-dock .step-status { background: transparent; }
+.app .approval-dock .tool-head { gap: var(--space-8); }
+.app .approval-dock .tool-name { font-weight: 600; }
+.app .pending-bar { border-color: var(--color-attn-line); background: var(--color-attn-soft); color: var(--color-attn); }
+.app .pending-bar .pending-dot { background: var(--color-attn); }
+
+@media (prefers-reduced-motion: reduce) {
+  .app .step-spinner { animation: none; }
+  .app .working-text { animation: none; color: var(--color-ink-2); background: none; }
+}
+.app .working-text.waiting-note { animation: none; background: none; color: var(--color-attn); }
+.app .working-indicator .step-dot { margin: 0 2px; }
+.app .approval-dock .interaction-heading { color: var(--color-attn); }
+
+/* ---------- 可读性改版（2026-12）：待处理区、后台面板、输入框上方的提示 ---------- */
+/* A3：计划卡写明批准后按哪个模式继续；回到「全部放行」时用醒目的提示 */
+.app .plan-return { align-self: center; font-size: var(--text-small); color: var(--color-ink-2); }
+.app .plan-return.bypass { flex-basis: 100%; display: flex; align-items: center; gap: var(--space-8); margin: 0; padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-md); background: var(--color-bad-soft); color: var(--color-bad-text); font-weight: 600; }
+.app .plan-return.bypass svg { flex: none; color: var(--color-bad-text); }
+/* C10、E3：审批卡标题统一，原因另起一行；原始参数默认折叠 */
+.app .approval-dock .ask-reason { margin-top: var(--space-4); font-size: var(--text-small); color: var(--color-ink-2); overflow-wrap: anywhere; }
+.app .raw-input summary { width: fit-content; line-height: 24px; cursor: pointer; font-size: var(--text-small); color: var(--color-ink-2); }
+.app .raw-input summary:hover { color: var(--color-ink-1); }
+.app .raw-input[open] summary { margin-bottom: var(--space-4); }
+.app .approval-dock .request-content { max-height: 240px; }
+.app .approval-dock-head button { min-width: 24px; min-height: 24px; }
+/* A6：后台面板顶部的「全部停止」 */
+.app .background-toolbar { display: flex; align-items: center; gap: var(--space-8); margin: 0 0 var(--space-8); padding: 0 var(--space-4);
+  font-size: var(--text-small); color: var(--color-ink-2); }
+.app .background-toolbar > span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.app .background-toolbar b { font-weight: 600; color: var(--color-ink-1); }
+.app .background-toolbar small { font-size: var(--text-caption); color: var(--color-ink-2); }
+.app .background-toolbar button { flex: none; min-height: 28px; padding: var(--space-4) var(--space-12); font-size: var(--text-small); }
+.app .background-actions .link { display: inline-flex; align-items: center; min-height: 24px; }
+/* D4：项目指令需要处理时，输入框上方的一行 */
+.app .composer-status .instruction-chip { min-height: 24px; color: var(--color-attn); background: var(--color-attn-soft); }
+.app .composer-status .instruction-chip svg { flex: none; }
+.app .composer-status .instruction-chip > span:last-child { color: var(--color-attn); text-decoration: underline; text-underline-offset: 2px; }
+.app .instruction-panel h3 { margin-top: 0; }
+.app .instruction-panel summary { width: fit-content; line-height: 24px; }
+.app .instruction-details { margin-top: var(--space-8); font-size: var(--text-small); color: var(--color-ink-2); }
+.app .instruction-details p { margin: var(--space-4) 0; }
+/* A7：文件夹外的文件先问再复制（拖放和「添加文件…」共用），是等你决定的事，用琥珀色 */
+.app .composer .import-bar { background: var(--color-attn-soft); color: var(--color-ink-1); font-size: var(--text-small); }
+.app .composer .import-bar .link { display: inline-flex; align-items: center; min-height: 24px; color: var(--color-ink-1); font-weight: 600; }
+.app .composer .import-bar .link.muted { color: var(--color-ink-2); font-weight: 400; }
+/* A8：上次没发出去，常驻到发送或关闭 */
+.app .start-failed-bar { display: flex; align-items: center; gap: var(--space-8); max-width: var(--compose-width); margin: 0 auto var(--space-8); padding: var(--space-4) var(--space-12);
+  border-radius: var(--radius-md); background: var(--color-bad-soft); color: var(--color-ink-1); font-size: var(--text-small); text-align: left; }
+.app .start-failed-bar > svg { flex: none; color: var(--color-bad-text); }
+.app .start-failed-bar > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.app .start-failed-bar .link { flex: none; display: inline-flex; align-items: center; min-height: 24px; color: var(--color-ink-1); font-weight: 600; }
+.app .start-failed-bar .link.muted { color: var(--color-ink-2); font-weight: 400; }

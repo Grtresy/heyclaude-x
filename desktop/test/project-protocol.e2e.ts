@@ -1,3 +1,4 @@
+import {openIndexedProject} from "./fixtures/indexed-project";
 /** Real window, preload, main, worker, local server, SDK CLI. Model responses only are scripted. */
 import assert from "node:assert/strict";
 import {mkdirSync,readFileSync,writeFileSync} from "node:fs";
@@ -33,34 +34,32 @@ try {
     dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});
   },lab.code);
   await t("projects").click();
-  await t("add-project").click();
-  await page.getByLabel("项目名称").fill("行程筹备");
-  await t("confirm-project").click();
+  await openIndexedProject(page,"行程筹备");
   await page.locator(".library-status").getByText("1 份完整",{exact:false}).waitFor();
   const project=(await page.evaluate(()=>window.heyclaude.projects()))[0];
-  await page.getByText("范围和权限",{exact:true}).click();
+  await page.getByTestId("settings-tab").click();
   await t("access-full").click();
   await page.locator('[data-testid="access-full"][aria-pressed="true"]').waitFor();
-  await t("open-project-chat").click();
+  await t("open-project").click();
   await t("project-chip").waitFor();
   const prompt="SCENARIO_PROJECT_READ 第三站晚上住哪？";
   const {v,user,reply}=await send(prompt);
-  assert.equal(v.meta?.surface,"chat");
+  assert.equal(v.meta?.surface,"code");
   assert.equal(v.meta?.projectId,project.id);
-  assert.notEqual(v.meta?.workspace,lab.code);
+  assert.equal(v.meta?.workspace,lab.code);
   assert.equal(user.text,prompt);
   const receipt=user.memoryReceipt;
   assert(receipt?.phase==="received"&&receipt.calls===3);
-  assert.match(reply,/scope=chat tools=4 leak=false items=1 kinds=file.*返回乙城过夜/);
+  assert.match(reply,/scope=code tools=4 leak=false items=1 kinds=file.*返回乙城过夜/);
   const cited=receipt.refs.find(r=>reply.includes("["+r.ref+"]"));
   assert(cited?.citation&&cited.locator==="第 2 段");
   assert(!JSON.stringify(v.items).includes(line));
   const original=await page.evaluate(({id,ref})=>window.heyclaude.projectRead(id,ref),{id:project.id,ref:cited.citation});
   assert.equal(original.passages[0].text,line);
-  assert.equal(v.meta.title,prompt);
+  await page.waitForFunction(async()=> (await window.heyclaude.getView()).meta?.title==="第三站住宿安排");
   assert.equal(await t("citation").count(),1);
   assert.equal(await t("citation-unavailable").count(),1);
-  assert.match(await t("project-chip").innerText(),/按需阅读/);
+  assert.match(await t("project-chip").innerText(),/可查原文/);
   await t("show-evidence").click();
   assert.match(await t("evidence").innerText(),/按需查阅 3 次/);
   await lab.shot("protocol-receipt");
@@ -85,8 +84,10 @@ try {
   });
   const roundTrip=async()=>{
     const list=page.locator(".library-list");
+    await t("project-switcher").click();
     await list.getByText("第二个项目").click();
     assert.equal(await t("decision-text").count(),0);
+    await t("project-switcher").click();
     await list.getByText("行程筹备").click();
   };
   const custom="核对采用的说明";
@@ -133,7 +134,10 @@ try {
     await api.allowProject(id,owner,"excerpts");
   },project.id);
   await t("project-chip").click();
-  await t("open-project-chat").click();
+  await t("open-project").click();
+  await t("project-library").waitFor({state:"detached"});
+  await page.locator(".welcome").getByTestId("composer-input").waitFor();
+  assert(!(await view()).meta);
   const recall=await send("SCENARIO_PROJECT_CHECK 第三站晚上住哪");
   assert(recall.v.meta?.id!==v.meta.id);
   assert(recall.user.memoryReceipt?.refs.some(r=>r.history));
@@ -153,6 +157,7 @@ try {
   await page.keyboard.press("Escape");
   console.log("PASS reference UI, preview, stale original, private history and removal");
   await t("conversation-memory").click();
+  await t("conversation-memory-panel").waitFor();
   await t("new-private-chat").click();
   await page.locator(".welcome .memory-caption").waitFor();
   const off=await send("SCENARIO_PROJECT_CHECK 住哪？");

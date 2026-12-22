@@ -1,3 +1,5 @@
+import { proposedGrant, SessionGrants } from "./custom/session-grants";
+import { shareTitle, titleInstruction } from "../shared/share";
 import { readMemoryRequirement } from "../../../src/wire";
 // One live connection to the heyClaude server: streams the agent's output, runs tool calls locally
 // after the approval policy says so, keeps undo snapshots for file edits, and saves the transcript.
@@ -7,10 +9,16 @@ import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
 import { createPatch } from "diff";
-import { isLocalUiTool, isSessionPeerTool, cleanCommands, cleanSessionTitle, type SlashCommandInfo, send, eventsForServer, toolResultForServer, sessionLimitText, transcriptWarningText, forkFailedText, EFFORT_LEVELS, FORK_FAILED_CLOSE_CODE, MODEL_ID, PROTOCOL_VERSION, SESSION_LIMIT_CLOSE_CODE, type ErrorFrame, type EffortLevel, type ToolResult, type ClientEvent, type ClientMsg, type ServerMsg, type ToolName, type UserImageBlock } from "../../../src/protocol";
+import { isLocalUiTool, isSessionPeerTool, cleanCommands, cleanAiTitle, type SlashCommandInfo, send, eventsForServer, toolResultForServer, sessionLimitText, transcriptWarningText, forkFailedText, EFFORT_LEVELS, FORK_FAILED_CLOSE_CODE, MODEL_ID, PROTOCOL_VERSION, SESSION_LIMIT_CLOSE_CODE, type ErrorFrame, type EffortLevel, type ClientEvent, type ClientMsg, type ServerMsg, type ToolName, type UserImageBlock } from "../../../src/protocol";
+import { classifyCheck } from "./custom/memory/work-receipt";
 import { MemoryTransport } from "./custom/memory/transport";
 import type { ConversationEvidence, EvidenceJob, EvidencePayload } from "./custom/memory/delivery";
+import { instructionState } from "./custom/instructions";
 import { errorFrameText, legacyRefusalText, parseServerMsg, serverProtocolProblem } from "../../../src/wire";
+import type {MemoryReplay} from "./custom/memory/replay";
+import {MAX_CONTEXT,MAX_MEMORY,MAX_OVERVIEW} from "../../../src/project-context";
+import {withReferences} from "../../../src/server/project-tools";
+import {TurnLog,type AgentLog} from "./agent-log";
 import type { ConnectionLogRecord } from "./remote/connection-log";
 import { MAX_EVENTS_PER_MESSAGE, WAKE_MIN_SECONDS as WAKE_MIN_S, WAKE_MAX_SECONDS as WAKE_MAX_S, WEBSOCKET_MAX_PAYLOAD_BYTES } from "../../../src/limits";
 import { Workspace, READ_ONLY } from "../../../src/client/tools";
@@ -21,6 +29,7 @@ import { BackgroundManager, type BackgroundEvent } from "../../../src/client/bac
 import { monitorEndNote } from "../../../src/client/monitor-buffering";
 import { CONTINUE_PROMPT, formatAnswers, parseQuestions, reconstructTodos } from "../../../src/client/interactions";
 import { judgeBash, judgeFetchUrl, judgeFilePath } from "./policy";
+import { Instructions, targetPaths, type InstructionHost } from "./custom/instructions";
 import type { LocalSkillsSource } from "./local-skills";
 import type { LocalSkill } from "../../../src/local-skills";
 import { checkUrl, urlHost } from "../../../src/client/web";
@@ -97,6 +106,7 @@ export interface SessionConfig {
    * Local skills (local-skills.ts): the catalogue named in hello, and the one folder outside the workspace this
    * session's read tools may read. Absent, or its setting off: nothing is sent and nothing outside is readable.
    */
+  instructions?: InstructionHost;
   localSkills?: LocalSkillsSource;
   /** Unattended run started by a scheduled task: sends `prompt` once connected, and nobody is watching. */
   resume?: SavedSession;
@@ -127,6 +137,9 @@ export interface SessionServices {
    * records of when it was opened, established and closed (by whom, with which code), the retries and why the session
    * gave up. Metadata only: never the token, the session secret, the API key, message text or command content.
    */
+  agent?:AgentLog;
+  replay?:MemoryReplay;
+  act?:(item:UserItem,input:Record<string,unknown>,valid:()=>boolean)=>Promise<string>;
   log?: { write(kind: "session", record: ConnectionLogRecord): void };
   /** Plugins (HEYCLAUDE_PLUGINS=1): official keep warm. Without it a session has none (main/plugins/official/keep-warm.ts). */
   keepWarm?: KeepWarmFactory;
@@ -182,6 +195,7 @@ type Emit = {
    */
   queueCancelled?(closing?: { text?: string }): void;
   turnEnd?(subtype: string): void;
+  models?(models: ModelChoice[]): void;
   subscription?(usage: SessionAux["subscription"]): void;
   aux?(aux: SessionAux): void; // background tasks / pending wakeup changed
   reconnected?(): void;
@@ -213,7 +227,7 @@ const FINAL_STATUS = new Set<ToolStatus>(["done", "error", "denied"]);
 type PendingDecision = Decision | "away" | "withdrawn";
 type Verdict = { ok: true; by: DecidedBy; reason?: string; allowPrivateHost?: string; remember?: boolean }
   | { ok: false; by: DecidedBy; reason?: string; message: string };
-type ApprovedCall = { name: string; input: string; directoryVersion: number; modeVersion: number; filePath?: string; hardReason?: string; verdict: Verdict };
+type ApprovedCall = { scopeEvidence?:string; name: string; input: string; directoryVersion: number; modeVersion: number; filePath?: string; hardReason?: string; verdict: Verdict };
 const editsFile = (name: string) => name === "write_file" || name === "edit_file" || name === "notebook_edit";
 /**
  * Order-independent JSON for comparing an approved call with the call that executes: the SDK passes the model's raw
@@ -325,6 +339,37 @@ type PendingPrompt={
 type Preflight={job:EvidenceJob;pending:PendingPrompt;timer:NodeJS.Timeout};
 
 export class LiveSession {
+  private trace?:TurnLog;
+  private actionTurn?:{id:string;calls:Set<string>;socket:SessionSocket;cancelled:Set<string>};
+  private proofs=new Map<string,string>();
+  private replayIds=new Map<string,number>();
+  private capture(item:UserItem,message:UserMessage,sent:boolean,job?:EvidenceJob){
+    const store=this.services.replay;
+    if(!store||!this.cfg.memoryEnabled?.()||(!item.memorySource&&!message.contextV1))return;
+    this.replayIds.set(item.id,store.generation);
+    const context=message.contextV1;
+    const injected=context?withReferences(message.text,context,!!message.projectReadGrant).slice(message.text.length):undefined;
+    const digest=injected?sha256(Buffer.from(injected)):undefined;
+    if(digest)this.proofs.set(item.id,digest);
+    const refs=item.memoryReceipt?.refs??[];
+    const candidates=job?.audit?.map(c=>({...c,selected:!!context&&refs.some(r=>r.ref===c.ref)}));
+    store.append(this.meta,item.id,"send",{
+      sent,actions:!!message.memoryAction,model:this.meta.model,mode:this.mode,read:!!message.projectReadGrant,
+      context,digest,externalScope:context?.items.some(i=>i.kind==="external")||context?.overview?.items.some(i=>i.kind==="external")?
+        JSON.parse(injected!.split("<desktop_reference>\n").at(-1)!.split("\n</desktop_reference>")[0]).externalScope:undefined,
+      bytes:context?Buffer.byteLength(JSON.stringify(context)):0,limits:{context:MAX_CONTEXT,overview:MAX_OVERVIEW,memory:MAX_MEMORY},
+      reason:item.memoryReceipt?.reason??(context?undefined:item.appended?"追加消息":this.memoryChannel.enabled?"本轮未附资料":"未协商记忆能力"),
+      candidates,refs:refs.map(({ref,kind,memoryV2,digest,observedAt,previous,limited})=>({ref,kind,memoryV2,digest,observedAt,previous,limited}))
+    });
+  }
+  private instructions?: Instructions;
+  private instructionGeneration=0;
+  instructionPanel(action?:Parameters<Instructions["panel"]>[0]) {
+    if (!this.instructions) throw new Error("此会话不支持项目指令");
+    const result = this.instructions.panel(action);
+    this.emitAux();
+    return result;
+  }
   private memoryChannel:MemoryTransport;
   private retrieving?:Preflight;
   readonly meta: SessionMeta;
@@ -410,7 +455,7 @@ export class LiveSession {
   /** Issue #64: settles once the worktree a continued conversation was in has been re-entered or found gone. */
   private worktreeReady?: Promise<void>;
   /** Issue #67: local tools the user granted with "本会话都允许" (Claude Code no longer asks for them this run). */
-  private sessionGrants = new Set<ToolName>();
+  private sessionGrants = new SessionGrants();
   private turn = 0;
   private interrupted = false;
   private prompted = false;
@@ -464,6 +509,8 @@ export class LiveSession {
   /** The pictures Claude was sent by the local UI tools, for the cards (memory only). */
   private toolImages = new ToolImageCache();
   // ---- issue #18: display data; independent of approvals ----
+  private pendingReferences = new Map<string, string[]>();
+  private pendingTitleId?: string;
   private serverCaps: ServerCapabilities = {};
   private thinkingId: string | null = null; // the thinking item currently receiving deltas
   private compactionId: string | null = null; // the compaction divider still running
@@ -508,7 +555,12 @@ export class LiveSession {
     this.rawEmit = emit;
     this.emit = Object.fromEntries(Object.entries(emit).map(([key, fn]) => [key, typeof fn === "function"
       ? (...args: unknown[]) => { this.flushLater(); return (fn as (...a: unknown[]) => unknown).apply(emit, args); } : fn])) as Emit;
-    this.memoryChannel=new MemoryTransport(cfg.evidence,item=>{this.emit.item(item);this.saveSoon();});
+    if(services.agent)this.trace=new TurnLog(services.agent,()=>this.meta);
+    if (cfg.instructions) this.instructions = new Instructions(cfg.instructions,()=>{
+      this.instructionGeneration++;
+      this.emitAux();
+    });
+    this.memoryChannel=new MemoryTransport(cfg.evidence,item=>{this.trace?.receipt("lookup",item);this.emit.item(item);this.saveSoon();});
     if (cfg.task && cfg.mode === "plan") throw new Error("定时任务不能使用计划模式");
     this.serverIdentity = cfg.serverIdentity ?? this.serverUrl();
     this.mode = cfg.mode;
@@ -624,6 +676,7 @@ export class LiveSession {
 
   /** Issue #22: one line of the connection log. The server session ID prefix matches the server's own event log. */
   private record(event: string, fields: Omit<ConnectionLogRecord, "event"> = {}) {
+    this.trace?.write(event,{ms:fields.ms,attempts:fields.attempt});
     try { this.services.log?.write("session", { server: this.serverIdentity, session: this.meta.id.slice(0, 8), event, ...fields }); }
     catch { /* logging never affects the session */ }
   }
@@ -673,7 +726,8 @@ export class LiveSession {
     // alone can take 7–11 s on a slow line.
     this.handshake = setTimeout(() => this.dropConnection("handshake"), 30_000);
     this.handshake.unref();
-    socket.on("open", () => {
+    socket.on("open", async () => {
+      if (this.worktreeReady) await this.worktreeReady;
       if (socket !== this.ws || this.status === "closed") return;
       link.openedAt = Date.now();
       this.lastPong = Date.now();
@@ -696,7 +750,8 @@ export class LiveSession {
         ...(this.chosenEffort ? { effort: this.chosenEffort } : {}), mode: wireMode(this.mode), protocol: PROTOCOL_VERSION,
         ...(this.cfg.installId ? { installId: this.cfg.installId } : {}),
         ...(offer?{surface:offer.surface}:{}),
-        capabilities: { ...offer?.capabilities, ...(this.services.peers ? { sessionMessaging: true } : {}), ...(ui.enabled ? { localUi: true, ...(ui.autoVerify ? { localUiAutoVerify: true } : {}) } : {}), cancel: true, transcriptWarnings: true, userMessageStatus: true, subscriptionUsage: this.cfg.authMode === "claude-login", contextUsage: true, compaction: true, toolProgress: true, thinking: true, modelState: true, commands: true, sessionTitle: true, nextStep: true, backgroundAgents: true, bypassPermissions: true,
+        capabilities: { ...offer?.capabilities, ...(this.services.peers ? { sessionMessaging: true, ...(this.services.peers.reader && !this.cfg.task ? { sessionRead: true } : {}) } : {}), ...(ui.enabled ? { localUi: true, ...(ui.autoVerify ? { localUiAutoVerify: true } : {}) } : {}), cancel: true, transcriptWarnings: true, userMessageStatus: true, subscriptionUsage: this.cfg.authMode === "claude-login", contextUsage: true, compaction: true, toolProgress: true, thinking: true, modelState: true, commands: true, sessionTitle: true, isolatedTitleV1: true, nextStep: true, backgroundAgents: true, bypassPermissions: true,
+          ...(this.instructions ? {instructionsV1:true,instructionIndexV1:true} : {}),
           ...(skillsOn ? { localSkills: true } : {}),
           ...(this.suggestionsEnabled ? { promptSuggestions: true } : {}),
           ...(this.cfg.task ? {} : { sideQuestion: true }) }, // `/btw`: not for a scheduled task's run
@@ -823,14 +878,10 @@ export class LiveSession {
     this.openSocket();
   }
 
-  /**
-   * The transport's reason while this session waits to reconnect (issue #12), so a session stuck
-   * in "reconnecting" says why. Once per distinct reason, and again when automatic retries stop.
-   */
+  /** Transient failures belong to the live status UI, never to the transcript. */
   connectionProblem(problem: { reason: string; retryStopped: boolean }, message: string) {
-    const key = `${problem.retryStopped}\n${problem.reason}`;
-    if (this.status !== "reconnecting" || key === this.connectionNoticeShown) return;
-    this.connectionNoticeShown = key;
+    if (!problem.retryStopped || this.status !== "reconnecting" || this.connectionNoticeShown === problem.reason) return;
+    this.connectionNoticeShown = problem.reason;
     this.push({ kind: "notice", id: randomUUID(), message: `连接问题：${message}` });
   }
 
@@ -844,11 +895,16 @@ export class LiveSession {
   /** `why` is the fixed code the connection log gets for giving up (issue #22); `message` only goes to the window. */
   memoryLow?: ErrorFrame["memory"];
   connectionFailure?: { reason: string; message: string };
+  private diagnostic(code?: string) {
+    return code === "turn_failed" || code === "server_error"
+      ? { diagnostic: "服务器日志：~/.heyclaude/logs/server-events.log" } : {};
+  }
+
   private endConnection(message: string, why: string) {
     this.connectionFailure = { reason: why, message };
     this.record("gave_up", { reason: why, attempts: this.retryAttempt });
     if (this.link && !this.link.logged) this.link.closeBy ??= "gave_up";
-    this.push({ kind: "notice", id: randomUUID(), message });
+    this.push({ kind: "notice", id: randomUUID(), message, ...this.diagnostic(why) });
     void this.close();
   }
 
@@ -879,6 +935,17 @@ export class LiveSession {
   }
 
   private sendCompatibleReply(reply: Reply) {
+    if (reply.type==="permission_response" && reply.instructions) {
+      send(this.ws,{...reply,instructions:this.instructions?.recheck(reply.id,reply.instructions)});
+      return;
+    }
+    if (reply.type === "tool_result" && reply.instructions) {
+      const {instructions,...result} = reply;
+      // Replayed replies must never carry a snapshot whose grant has since been withdrawn.
+      const current = this.instructions?.recheck(reply.id,instructions);
+      send(this.ws,{...toolResultForServer(result,this.supportsToolResultContent),type:"tool_result",id:reply.id,instructions:current});
+      return;
+    }
     send(this.ws, reply.type === "tool_result"
       ? { ...toolResultForServer(reply, this.supportsToolResultContent), type: "tool_result", id: reply.id }
       : reply);
@@ -887,13 +954,13 @@ export class LiveSession {
   // ---- user actions ----
 
   /** images (issue #21): checked blocks built from bytes the user pasted or dropped. */
-  sendUser(text: string, images: UserImageBlock[] = [], nextStepId?: string, dispatch?: FirstDispatch, desktop=false, allowMemory=true, copy?:QueueCopy) {
+  sendUser(text: string, images: UserImageBlock[] = [], nextStepId?: string, dispatch?: FirstDispatch, desktop=false, allowMemory=true, copy?:QueueCopy, references?: string[]) {
     if (nextStepId !== undefined) {
       const card = this.items.findLast(i => i.kind === "next_step" || i.kind === "user");
       if (nextStepId !== this.activeNextStep || card?.kind !== "next_step" || card.id !== nextStepId ||
           !card.actions?.some(action => action.label === text)) throw new Error("这张下一步卡片已失效");
     }
-    this.sendPrompt(text, { images, dispatch, desktop, allowMemory, copy });
+    this.sendPrompt(text, { images, dispatch, desktop, allowMemory:allowMemory&&nextStepId===undefined, copy, references });
   }
 
   disableMemory() {
@@ -914,14 +981,27 @@ export class LiveSession {
     this.save();
   }
 
+  get archiveBlockReason() {
+    if (this.awaitingUser) return "正在等待审批或回复";
+    if (this.hasQueuedDrafts || this.queueAhead !== undefined) return "有消息排队等待发送";
+    if (this.turnRunning || this.side.answering) return "正在执行任务";
+    if (this.hasBackgroundWork || this.hasActivePeer) return "有后台任务或会话协作";
+    return undefined;
+  }
+
   /** 侧栏的归档：只改元数据，不算交互。返回是否真的改了。 */
   setArchived(archived: boolean): boolean {
     if ((this.meta.archivedAt !== undefined) === archived) return false;
     // In place: other parts of the app hold this meta object.
+    const { archivedAt, restoredAt } = this.meta;
     const next = withArchived(this.meta, archived, this.services.now?.() ?? Date.now());
     if (!archived) delete this.meta.archivedAt;
     Object.assign(this.meta, next);
-    this.save();
+    if (!this.save(false,true)) {
+      if (archivedAt === undefined) delete this.meta.archivedAt; else this.meta.archivedAt = archivedAt;
+      if (restoredAt === undefined) delete this.meta.restoredAt; else this.meta.restoredAt = restoredAt;
+      throw new Error("无法保存会话记录，请检查磁盘空间和写入权限");
+    }
     return true;
   }
 
@@ -930,7 +1010,7 @@ export class LiveSession {
    * newer one replaces it again. Not for a conversation the user renamed, a scheduled task's run or a fork.
    */
   private onAiTitle(value: unknown) {
-    const title = cleanSessionTitle(value);
+    const title = cleanAiTitle(value);
     if (!title || this.cfg.task || this.meta.forkedFrom || this.meta.titleByUser || title === this.meta.title) return;
     this.meta.title = title;
     this.save();
@@ -988,7 +1068,7 @@ export class LiveSession {
    * While Claude works, a server that queues messages (issue #17) takes this one into the same input stream; Claude
    * Code reads it when it is ready. Background events still wait for an idle agent.
    */
-  private sendPrompt(text: string, options: { copy?:QueueCopy;beforeDispatch?:()=>void; continued?: boolean; images?: UserImageBlock[]; dispatch?: FirstDispatch; desktop?:boolean;allowMemory?:boolean } = {}) {
+  private sendPrompt(text: string, options: { references?: string[]; copy?:QueueCopy;beforeDispatch?:()=>void; continued?: boolean; images?: UserImageBlock[]; dispatch?: FirstDispatch; desktop?:boolean;allowMemory?:boolean } = {}) {
     this.cfg.verifyWorkspace?.();
     const append = this.canAppend;
     if (this.status !== "ready" && !append) throw new Error(this.status === "busy" ? "上一轮还没结束" : "还没连上服务器");
@@ -1009,11 +1089,12 @@ export class LiveSession {
       // Only the type and size stay on this computer, as with read_file's images.
       ...(images.length ? { images: images.map(({ mimeType, width, height }) => ({ mimeType, ...(width && height ? { width, height } : {}) })) } : {}) };
     const firstTitle = this.meta.title === "新会话" && !this.cfg.task && !this.meta.titleByUser
-      ? text.replace(/\s+/g, " ").slice(0, 40) || "图片" : undefined;
+      ? shareTitle(text).replace(/\s+/g, " ").slice(0, 40) || "图片" : undefined;
     const display = () => {
       if (firstTitle && this.meta.title === "新会话" && !this.meta.titleByUser) this.meta.title = firstTitle;
       this.push(item);
     };
+    const recallStart=Date.now();
     let parked=false;
     const pending:PendingPrompt={item,images,copy:options.copy,desktop:options.desktop,managed:!!options.dispatch,
       optOut:options.dispatch?.optOut??options.copy?.optOut,
@@ -1039,8 +1120,20 @@ export class LiveSession {
       const prefix = this.notes.length ? `[${this.notes.join("；")}]\n\n` : "";
       const note = unsent ? `${text ? "\n\n" : ""}(The user attached ${images.length} image(s), but this server cannot receive images, so they were not sent.)` : "";
       const baseMessage:UserMessage={type:"user_message",id,text:prefix+text+note,plan:this.mode==="plan",...(sendImages?{content:images}:{})};
+      if (this.instructions?.supported && (!text.trimStart().startsWith("/") ||
+          this.sentSkills.some(skill=>text.trimStart().split(/\s/,1)[0]==="/"+skill.name))) {
+        baseMessage.instructions = this.instructions.prepare(id);
+        this.emitAux();
+      }
       // An exact size check must precede any irreversible draft, event or receipt change.
-      const room=WEBSOCKET_MAX_PAYLOAD_BYTES-Buffer.byteLength(JSON.stringify(baseMessage));
+      let room=WEBSOCKET_MAX_PAYLOAD_BYTES-Buffer.byteLength(JSON.stringify(baseMessage));
+      if (room > 8192 && firstTitle && item.memorySource && this.memoryChannel.enabled && this.serverCaps.isolatedTitleV1 === true) {
+        const input = titleInstruction(text).slice(0, 800).replace(/[\uD800-\uDBFF]$/, "");
+        if (input && !input.startsWith("/")) {
+          baseMessage.titleInput = input;
+          room -= Buffer.byteLength(JSON.stringify({ titleInput: input })) - 1;
+        }
+      }
       if(room<0)throw new Error("消息太大，发不出去：请少带几张图片或缩短文字");
       if(payload && Buffer.byteLength(JSON.stringify(payload))>room-64*1024){
         reason="消息较大，已保留正文和图片，本轮未附资料。";
@@ -1055,6 +1148,8 @@ export class LiveSession {
       if (unsent) item.imagesUnsent = true;
       if (this.serverMessageIds) item.delivery = "sending";
       display();
+      this.trace?.receipt("recall",item,reason?.includes("800")?"timeout":reason?"limited":payload?"sent":
+        !item.memorySource?"ineligible":!this.memoryChannel.enabled?"unsupported":"empty",Date.now()-recallStart);
       if (unsent) this.push({ kind: "notice", id: randomUUID(), message: `图片没有发送：这个服务器不支持随消息发送图片，只发送了文字。升级服务器后才能发送图片。` });
       this.notes = [];
       this.assistantId = null;
@@ -1069,13 +1164,20 @@ export class LiveSession {
       } else if (this.interrupted) this.afterInterrupt.add(id);
       const message: UserMessage = { ...baseMessage,...payload,events: events.length ? eventsForServer(events) : undefined };
       if (this.serverMessageIds) {
-        const {contextV1,projectReadGrant,...base}=message;
+        const {contextV1,projectReadGrant,instructions,...base}=message;
         this.sentMessages.set(id,base);
       }
+      if (message.titleInput) this.pendingTitleId = id;
       const sent=this.transmit(message,options.desktop||options.dispatch?images:undefined,pending.copy);
+      this.capture(item,message,sent,job);
       if(pending.copy){
         try {if(sent)pending.copy.drop();else pending.copy.keep();}
         catch(error){this.emit.saveFailed?.(error);}
+      }
+      if (sent && options.desktop && options.references?.length) {
+        if (this.serverCaps.sessionRead && this.serverMessageIds) this.pendingReferences.set(id, options.references);
+        else if (this.serverCaps.sessionRead) this.services.peers?.reader?.grant(this, text, options.references);
+        else this.push({ kind: "notice", id: randomUUID(), message: "当前服务器不支持读取引用，已仅发送链接。请升级服务器或复制为 Markdown。" });
       }
       if(sent&&!append)this.setStatus("busy");
       this.save(true);
@@ -1151,6 +1253,7 @@ export class LiveSession {
     if(!this.retrieving)return;
     const {pending}=this.retrieving;
     const item=pending.item!;
+    this.trace?.receipt("recall",item,"stale");
     this.releasePreparation();
     pending.copy?.keep();
     this.memoryChannel.finish(true);
@@ -1170,6 +1273,7 @@ export class LiveSession {
     this.services.runQueue?.drain();
   }
   invalidateMemory(leaving=false) {
+    this.actionTurn=undefined;
     this.memoryChannel.finish(true,true);
     if(this.meta.memoryOff||!this.cfg.memoryEnabled?.()){
       // On a retry this is only the queued preview. An earlier receipt still refers to the original.
@@ -1305,6 +1409,13 @@ export class LiveSession {
   private transmit(message: UserMessage, originalImages?:UserImageBlock[],copy?:QueueCopy): boolean {
     // The draft is sealed. A synchronous close during send must only reconcile delivery.
     if(this.retrieving&&this.retrieving.pending.item?.id===message.id)this.retrieving=undefined;
+    this.actionTurn=undefined;
+    delete message.memoryAction;
+    if(message.id&&this.services.act&&this.serverCaps.memoryActionV1&&this.userItem(message.id)?.memorySource&&
+       !this.meta.memoryOff&&this.cfg.memoryEnabled?.()&&!message.events?.length&&!message.text.trimStart().startsWith("/")){
+      this.actionTurn={id:message.id,calls:new Set(),cancelled:new Set(),socket:this.ws};
+      message.memoryAction=true;
+    }
     try { send(this.ws, message); return true; }
     catch (error) {
       const item = this.userItem(message.id!);
@@ -1326,6 +1437,9 @@ export class LiveSession {
     if (item.delivery === delivery) return;
     item.delivery = delivery;
     this.memoryChannel.status(item);
+    this.trace?.receipt("delivery",item);
+    const epoch=this.replayIds.get(item.id);
+    if(epoch!==undefined)this.services.replay?.append(this.meta,item.id,"ack",{delivery},epoch);
     if (delivery === "delivered" || delivery === "cancelled") this.sentMessages.delete(item.id);
     this.emit.item(item);
   }
@@ -1381,7 +1495,11 @@ export class LiveSession {
       else { this.interrupted = false; this.assistantId = null; }
       item.delivery = "sending";
       this.push(item);
-      if (this.transmit(payload?{...message,...payload}:message) && !append) this.setStatus("busy");
+      const outgoing:UserMessage = {...message,...payload};
+      if (!message.text.trimStart().startsWith("/")) outgoing.instructions = this.instructions?.prepare(id);
+      const sent=this.transmit(outgoing);
+      this.capture(item,outgoing,sent,job);
+      if (sent && !append) this.setStatus("busy");
       this.save(true);
     };
     this.admit(append,()=>{
@@ -1438,6 +1556,11 @@ export class LiveSession {
     const state = MESSAGE_STATES.includes(m.state) ? m.state : "queued";
     const kept = item.delivery === "still_queued";
     this.setDelivery(item, state);
+    const links = this.pendingReferences.get(item.id);
+    if (links && (state === "delivered" || state === "cancelled")) {
+      this.pendingReferences.delete(item.id);
+      if (state === "delivered") this.services.peers?.reader?.grant(this, item.text, links);
+    }
     if (state === "delivered") {
       // A message sent after an interrupt, or one Claude Code kept through it, runs in a turn of its own.
       if (this.afterInterrupt.delete(item.id) || kept) this.interrupted = false;
@@ -1553,17 +1676,17 @@ export class LiveSession {
    * first one goes as soon as the turn ends; a turn the user stopped pauses the queue until they continue or clear it.
    * On close, keep remaining user messages as independent local drafts. Never resume the queue automatically.
    */
-  private nextQueue: Array<{ id: string; text: string; images: UserImageBlock[];allowMemory:boolean;copy?:QueueCopy }> = [];
+  private nextQueue: Array<{ references?: string[]; id: string; text: string; images: UserImageBlock[];allowMemory:boolean;copy?:QueueCopy }> = [];
   private nextPaused = false;
 
-  queueNext(text: string, images: UserImageBlock[] = []) {
+  queueNext(text: string, images: UserImageBlock[] = [], references?: string[]) {
     this.cfg.verifyWorkspace?.();
     this.requireImageSupport(images);
     if (this.status === "closed") throw new Error("会话已关闭");
-    if (this.status === "ready" && !this.nextQueue.length && !this.nextPaused) { this.sendPrompt(text, { images,desktop:true }); return; } // nothing to wait for
+    if (this.status === "ready" && !this.nextQueue.length && !this.nextPaused) { this.sendPrompt(text, { images,desktop:true,references }); return; } // nothing to wait for
     if (this.nextQueue.length >= MAX_NEXT_QUEUE) throw new Error(`最多排 ${MAX_NEXT_QUEUE} 条，先撤回或等前面的发出去`);
     const copy=this.cfg.reserveNext?.(text,images.map(i=>Buffer.from(i.data,"base64")));
-    this.nextQueue.push({ id:randomUUID(),text,images,copy,allowMemory:!this.meta.memoryOff&&!!this.cfg.memoryEnabled?.() });
+    this.nextQueue.push({ id:randomUUID(),text,images,copy,references,allowMemory:!this.meta.memoryOff&&!!this.cfg.memoryEnabled?.() });
     this.emitAux();
   }
 
@@ -1593,7 +1716,7 @@ export class LiveSession {
     if (this.queueAhead !== undefined || this.waiting || this.retrieving) throw new Error("请先等待已提交的消息发出，或将它取消。");
     const [entry] = this.nextQueue.splice(index, 1);
     try {
-      this.sendPrompt(entry.text, { images:entry.images,desktop:true,allowMemory:entry.allowMemory,copy:entry.copy });
+      this.sendPrompt(entry.text, { images:entry.images,desktop:true,allowMemory:entry.allowMemory,copy:entry.copy,references:entry.references });
       if (!this.nextQueue.length) this.nextPaused = false;
     }
     catch (error) { this.nextQueue.splice(index, 0, entry); throw error; }
@@ -1615,7 +1738,7 @@ export class LiveSession {
   private drainNext(): boolean {
     if (this.status !== "ready" || this.queueAhead !== undefined || this.needsInput || this.nextPaused || !this.nextQueue.length) return false;
     const next = this.nextQueue.shift()!;
-    try { this.sendPrompt(next.text, { images:next.images,desktop:true,allowMemory:next.allowMemory,copy:next.copy }); }
+    try { this.sendPrompt(next.text, { images:next.images,desktop:true,allowMemory:next.allowMemory,copy:next.copy,references:next.references }); }
     catch (error) {
       this.nextQueue.unshift(next);
       this.nextPaused = true;
@@ -1659,7 +1782,7 @@ export class LiveSession {
       if (!events.length) return;
       // Issue #72: with an ID, so a message lost on a silently dead connection is noticed and sent again.
       const id = this.serverMessageIds ? randomUUID() : undefined;
-      send(this.ws, { type: "user_message", ...(id ? { id } : {}), text: "", events: eventsForServer(events), plan: this.mode === "plan" });
+      send(this.ws, { type: "user_message", ...(id ? { id, instructions:this.instructions?.prepare(id) } : {}), text: "", events: eventsForServer(events), plan: this.mode === "plan" });
       this.setStatus("busy");
       if (id) this.sentEvents.set(id, { events });
       if (events.some((e) => e.source === "session")) this.peerTurns++;
@@ -1755,7 +1878,7 @@ export class LiveSession {
   }
 
   aux(): SessionAux {
-    return { ...(this.mode === "plan" && this.previousMode === "bypass" ? { planReturnsToBypass: true } : {}), tasks: this.taskList(), queueAhead: this.queueAhead, queueTicket: this.waiting?.ticket, offlineSince: this.offlineSince, turnStartedAt: this.turnStartedAt, wakeup: this.wakeup && { at: this.wakeup.at, reason: this.wakeup.reason }, todos: this.todos, mode: this.mode, nativeAuto: this.nativeAuto, worktree: this.workspace.worktree,
+    return { ...(this.instructions ? {instructionStatus:this.instructions.status,...instructionState(this.instructions.status),instructionGeneration:this.instructionGeneration} : {}), ...(this.mode === "plan" ? { planReturnMode: this.previousMode } : {}), ...(this.mode === "plan" && this.previousMode === "bypass" ? { planReturnsToBypass: true } : {}), tasks: this.taskList(), queueAhead: this.queueAhead, queueTicket: this.waiting?.ticket, offlineSince: this.offlineSince, turnStartedAt: this.turnStartedAt, wakeup: this.wakeup && { at: this.wakeup.at, reason: this.wakeup.reason }, todos: this.todos, mode: this.mode, nativeAuto: this.nativeAuto, worktree: this.workspace.worktree,
       ...(this.retrieving?{retrieving:true}:{}),
       ...(this.memoryChannel.enabled&&!this.meta.memoryOff?{projectContext:this.memoryChannel.allowRead(this.meta)?"full" as const:"excerpts" as const}:{}),
       ...(this.activeNextStep ? { activeNextStep: this.activeNextStep } : {}),
@@ -1837,6 +1960,7 @@ export class LiveSession {
     if (!this.turnActive && !this.backgroundAgents.size) return;
     this.stopEpoch++;
     this.interrupted = true;
+    this.instructions?.reset();
     this.thinkingId = null;
     this.clearPreparing();
     void this.workspace.interruptForeground();
@@ -1894,6 +2018,7 @@ export class LiveSession {
     const previous = this.modelState?.model ?? this.meta.model;
     const effort = m.effort === null || EFFORT_LEVELS.includes(m.effort) ? m.effort : null;
     this.modelState = { model: String(m.model), effort, ...(Array.isArray(m.models) ? { models: m.models } : this.modelState?.models ? { models: this.modelState.models } : {}) };
+    if (Array.isArray(m.models)) this.emit.models?.(m.models);
     this.meta.model = this.modelState.model;
     const asked = this.switching;
     if (m.error && asked) {
@@ -1947,6 +2072,7 @@ export class LiveSession {
     const resolve = this.pending.get(toolId);
     if (!resolve) return;
     this.pending.delete(toolId);
+    this.trace?.write("decision",{call:toolId,outcome:d});
     resolve(d);
     if (!this.awaitingUser) this.emit.attention?.(false);
   }
@@ -2022,7 +2148,7 @@ export class LiveSession {
     this.undoing.add(snap.abs);
     try {
       // Re-check the path at undo time so a symlink swapped in since can't redirect the write.
-      const abs = this.workspace.assertWritablePath(snap.abs);
+      const abs = this.workspace.assertWritablePath(snap.abs, snap.abs);
       if (!force && snap.afterHash !== undefined && await this.currentHash(abs) !== snap.afterHash) return { changedSince: true };
       if (snap.existed) await fs.writeFile(abs, snap.content);
       else if (existsSync(abs)) await (this.services.trash ? this.services.trash(abs) : fs.unlink(abs));
@@ -2057,6 +2183,7 @@ export class LiveSession {
   close(waitForServer = false) {
     if (this.status === "closed") return Promise.resolve();
     this.keepWarmState?.dispose();
+    this.instructions?.close();
     this.preview?.close();
     this.dropCaptures();
     // Idle with nothing pending (an idle disconnect, or the user closing a finished conversation): peers are not woken.
@@ -2163,6 +2290,8 @@ export class LiveSession {
         }
         this.forkRequest = undefined;
         const reconnecting = this.status === "reconnecting";
+        // A transcript rebuild can reuse the same ID, but starts a new Claude Code session.
+        if (m.resumed !== "live" || m.sessionId !== this.meta.id) this.sessionGrants = new SessionGrants();
         this.meta.id = m.sessionId;
         this.meta.model = m.model;
         if (m.secret) this.resume = { sessionId: m.sessionId, secret: m.secret, serverUrl: this.serverIdentity };
@@ -2171,6 +2300,11 @@ export class LiveSession {
         this.serverMessageIds = m.capabilities?.userMessageIds === true;
         this.serverQueues = m.capabilities?.queuedMessages === true;
         this.serverCaps = m.capabilities ?? {};
+        if (this.instructions) {
+          this.instructions.supported = this.serverCaps.instructionsV1 === true;
+          this.instructions.indexSupported = this.serverCaps.instructionIndexV1 === true;
+          this.instructions.reset(!!m.resumed || !!this.cfg.fork);
+        }
         if (!this.serverCaps.subscriptionUsage) {
           this.subscription = undefined;
           if (this.cfg.authMode === "claude-login") this.emit.subscription?.(undefined);
@@ -2303,6 +2437,44 @@ export class LiveSession {
         this.clearPreparing(m.toolUseId);
         await this.onPermissionRequest(m);
         break;
+      case "instruction_worker": {
+        if (!this.instructions?.supported || !this.connected || !this.turnActive || this.interrupted) break;
+        const instructions = this.instructions.prepare(m.id,m.id,targetPaths(m.task));
+        send(this.ws,{type:"tool_result",id:m.id,text:"",instructions});
+        break;
+      }
+      case "instruction_ack":
+        this.instructions?.acknowledge(m.id,m.revision);
+        this.emitAux();
+        break;
+      case "memory_proof":{
+        const epoch=this.replayIds.get(m.messageId),key=m.lookup?m.messageId+":"+m.lookup:m.messageId;
+        const expected=this.proofs.get(key);
+        if(epoch!==undefined&&expected&&/^[a-f0-9]{64}$/.test(m.digest)){
+          this.proofs.delete(key);
+          this.services.replay?.append(this.meta,m.messageId,"ack",{stage:m.lookup?"lookup":"context",matched:m.digest===expected,digest:m.digest},epoch);
+        }
+        break;
+      }
+      case "memory_action":{
+        this.clearPreparing(m.id);
+        const turn=this.actionTurn,item=this.userItem(m.messageId),ws=this.ws;
+        const valid=()=>!!turn&&this.actionTurn===turn&&turn.socket===ws&&this.ws===ws&&turn.id===m.messageId&&
+          !turn.cancelled.has(m.id)&&this.connected&&this.turnActive&&!this.interrupted&&!this.meta.memoryOff&&
+          !!this.cfg.memoryEnabled?.()&&!!item?.memorySource&&item.delivery==="delivered";
+        let outcome="unavailable";
+        if(turn&&item&&valid()&&!turn.calls.has(m.id)&&this.services.act){
+          turn.calls.add(m.id);
+          try{outcome=await this.services.act(item,m.input,valid);}catch{outcome="unavailable";}
+        }
+        if(outcome==="saved"&&m.input.op==="forget"&&this.services.replay&&this.replayIds.has(m.messageId))
+          this.replayIds.set(m.messageId,this.services.replay.generation);
+        const epoch=this.replayIds.get(m.messageId);
+        if(epoch!==undefined)this.services.replay?.append(this.meta,m.messageId,"learning",{outcome,
+          operation:["remember","update","forget"].find(op=>op===m.input.op),scope:["personal","project"].find(v=>v===m.input.scope)},epoch);
+        if(ws===this.ws&&this.connected)try{send(ws,{type:"tool_result",id:m.id,text:outcome});}catch{this.dropConnection();}
+        break;
+      }
       case "tool_call":
         if ("projectReadGrant" in m) {
           this.clearPreparing(m.id);
@@ -2310,7 +2482,14 @@ export class LiveSession {
           if(!this.connected || !this.memoryChannel.enabled || !this.turnActive || this.interrupted)break;
           await this.memoryChannel.read(m,reply=>{
             if(this.connected && this.ws===socket){
-              try{send(socket,reply);return true;}catch{this.dropConnection();}
+              try{send(socket,reply);}catch{this.dropConnection();return false;}
+              const epoch=this.replayIds.get(m.messageId);
+              const digest=sha256(Buffer.from(reply.text));
+              if(epoch!==undefined)this.proofs.set(m.messageId+":"+m.id,digest);
+              if(epoch!==undefined)this.services.replay?.append(this.meta,m.messageId,"lookup",{digest,
+                tool:m.name,error:!!reply.isError,result:reply.text,candidates:this.memoryChannel.lookupAudit(m.id)
+              },epoch);
+              return true;
             }
             return false;
           },()=>{
@@ -2331,6 +2510,8 @@ export class LiveSession {
         break;
       case "turn_end": {
         const outcome=this.interrupted&&m.subtype==="success"?"interrupted":m.subtype;
+        for(const [id,epoch] of this.replayIds)this.services.replay?.append(this.meta,id,"end",{success:outcome==="success"},epoch);
+        this.actionTurn=undefined;this.replayIds.clear();this.proofs.clear();
         this.memoryChannel.finish();
         this.dropCaptures();
         this.interruptUnconfirmed = false;
@@ -2446,7 +2627,7 @@ export class LiveSession {
           if(this.replayTurnEnd==="success")this.replayTurnEnd=last.subtype;
         }
         // Issue #22: by code (auth failed, rate limited, overloaded, other); a frame without one shows the server's text.
-        this.push({ kind: "error", id: randomUUID(), message: errorFrameText(m) });
+        this.push({ kind: "error", id: randomUUID(), message: errorFrameText(m), ...this.diagnostic(m.code) });
         break;
       }
       case "transcript_warning":
@@ -2475,6 +2656,7 @@ export class LiveSession {
         break;
       }
       case "compaction":
+        if (m.state === "finished") this.instructions?.reset();
         this.onCompaction(m);
         break;
       case "tool_progress":
@@ -2500,7 +2682,12 @@ export class LiveSession {
         this.onModelState(m);
         break;
       case "session_title":
-        if(!this.memoryChannel.enabled)this.onAiTitle(m.title);
+        if (m.titleFor !== undefined) {
+          if (this.serverCaps.isolatedTitleV1 === true && m.titleFor === this.pendingTitleId) {
+            this.pendingTitleId = undefined;
+            this.onAiTitle(m.title);
+          }
+        } else if (!this.memoryChannel.enabled) this.onAiTitle(m.title);
         break;
       case "commands":
         // Display data for the composer's / menu: names and short texts only, re-checked here.
@@ -2517,6 +2704,7 @@ export class LiveSession {
 
   /** The server gave up on a call or request: withdraw its card, stop its command, and never answer it. */
   private onCancel(m: Extract<ServerMsg, { type: "cancel" }>) {
+    if(m.target==="tool_call"&&this.actionTurn?.calls.has(m.id)){this.actionTurn.cancelled.add(m.id);return;}
     if(m.target==="tool_call"&&this.memoryChannel.cancel(m.id))return;
     const tools = this.items.filter((i): i is ToolItem => i.kind === "tool");
     const item = m.target === "tool_call" ? tools.find((i) => i.id === m.id)
@@ -2604,7 +2792,7 @@ export class LiveSession {
       return;
     }
     // Issue #72 E: the preview made for the approval card is not computed again when the call arrives.
-    if (fileEdit && existing?.diff === undefined) item.diff = await this.previewDiff(name, input).catch(() => undefined);
+    if (fileEdit && existing?.diff === undefined) item.diff = await this.previewDiff(name, input, filePath).catch(() => undefined);
     if (turn !== this.turnFor(parentId)) {
       this.sendReply({ type: "tool_result", id, text: "This turn was interrupted or ended; the tool call was cancelled.", isError: true });
       return;
@@ -2645,6 +2833,17 @@ export class LiveSession {
     let verdict: Verdict = { ok: true, by: READ_ONLY.has(name) ? "readonly" : "native", reason: autoModeVerdict ? "Claude Code 放行" : item.reason };
     const missingApproval = !!existing?.permission && !approved;
     const sameCall = approved?.name === name && approved.input === canonicalJson(input) && approved.directoryVersion === directoryVersion && approved.modeVersion === modeVersion && approved.filePath === filePath;
+    const shell = name === "bash" || name === "monitor";
+    // Native Auto gets instruction updates with the result, never a second approval from the index.
+    const native = this.interactiveNativeAuto;
+    const check = shell && !native && this.instructions?.supported && !approved && !missingApproval
+      ? this.instructions.checkShell(id,parentId,input) : undefined;
+    if (check?.reason) {
+      this.update(item,{status:"denied",reason:check.reason});
+      this.sendReply({type:"tool_result",id,text:check.reason,isError:true,instructions:check.instructions});
+      this.emitAux();
+      return;
+    }
     const hardReason = await this.hardRule({ ...item, name, input }, peer?.hardReason);
     if (turn !== this.turnFor(parentId) || modeVersion !== this.modeVersion || this.interrupted) verdict = cancelled();
     else if (name === "schedule_task" && this.cfg.task) verdict = { ok: false, by: "rule", reason: "无人值守运行不能创建定时任务", message: "Unattended scheduled runs cannot create scheduled tasks." };
@@ -2657,7 +2856,7 @@ export class LiveSession {
     // Issue #67: outside Auto, Claude Code asks (canUseTool) before every call that is not one of the read-only tools,
     // edits under "自动编辑" included. A call that reaches the computer without that approval must match something
     // local: a tool the user granted for this session, or the mode's own allowance. Anything else asks here.
-    else if (this.mode !== "auto" && this.mode !== "bypass" && !READ_ONLY.has(name) && !this.sessionGrants.has(name) && !(this.mode === "acceptEdits" && editsFile(name))) {
+    else if (this.mode !== "auto" && this.mode !== "bypass" && !READ_ONLY.has(name) && !this.sessionGrants.has(name, input, directoryVersion, filePath) && !(this.mode === "acceptEdits" && editsFile(name))) {
       verdict = await this.askPermission(item, false, "服务器没有为这次调用请求审批，需要你确认", "rule");
     }
     if (turn !== this.turnFor(parentId) || modeVersion !== this.modeVersion || this.interrupted) verdict = cancelled();
@@ -2680,15 +2879,27 @@ export class LiveSession {
     this.update(item, { status: "running", decidedBy: verdict.by, reason: verdict.reason });
 
     let snap: Snapshot | undefined;
-    if (fileEdit) snap = await this.snapshot(String(input.path ?? ""), name === "write_file" ? Infinity : MAX_EDIT_FILE_BYTES).catch(() => undefined);
+    if (fileEdit) snap = await this.snapshot(String(input.path ?? ""), name === "write_file" ? Infinity : MAX_EDIT_FILE_BYTES, filePath).catch(() => undefined);
     if (turn !== this.turnFor(parentId) || directoryVersion !== this.workspace.directoryVersion || modeVersion !== this.modeVersion || this.interrupted) {
       this.update(item, { status: "denied", reason: "会话已中断或切换到计划模式" });
       this.sendReply({ type: "tool_result", id, text: "The call was cancelled. If plan mode is on, finish investigation and call ExitPlanMode.", isError: true });
       return;
     }
     if (this.markWithdrawn(item)) return;
+    const finalCheck = shell && !native && this.instructions?.supported
+      ? this.instructions.checkShell(id,parentId,input,approved?.scopeEvidence ?? check?.evidence) : undefined;
+    const targets = typeof input.path === "string" ? [input.path] : [];
+    const instructionUpdate = native ? undefined : shell ? finalCheck?.instructions : fileEdit || targets.length
+      ? this.instructions?.prepare(id,parentId,targets) : undefined;
+    if (finalCheck?.reason || (instructionUpdate && fileEdit && this.instructions?.needsRules(parentId,instructionUpdate))) {
+      const reason = finalCheck?.reason ?? (instructionUpdate?.incomplete ? "项目指令不完整，请在指令面板补齐或停用后重试" : "项目指令有更新，请核对新规则后重新决定操作");
+      this.update(item,{status:"denied",reason});
+      this.sendReply({type:"tool_result",id,text:reason,isError:true,instructions:instructionUpdate});
+      this.emitAux();
+      return;
+    }
     if (snap && !this.baselines.has(snap.abs)) this.baselines.set(snap.abs, snap);
-    let out: ToolResult;
+    let out: import("../../../src/client/tools").ToolOutcome;
     const abort = new AbortController();
     this.callAborts.set(id, abort);
     try {
@@ -2714,6 +2925,7 @@ export class LiveSession {
         out = { ...out, text: fitResult(out.text, "Ask for less at once (preview_console errors_only, a narrower preview_eval).", !!out.isError) };
       } else out = name === "schedule_wakeup" ? this.scheduleWakeup(input)
         : await this.workspace.run(name, input, {
+          nativeFileTarget: native ? filePath : undefined,
           allowPrivateHost: verdict.allowPrivateHost,
           signal: abort.signal,
           onOutput: name === "bash" && !input.run_in_background ? (text) => {
@@ -2747,14 +2959,25 @@ export class LiveSession {
     const withdrawn = this.withdrawnCalls.get(id);
     const stopped = withdrawn !== undefined && abort.signal.aborted && stoppable(name, input);
     this.update(item, { status: out.isError ? "error" : "done", result: clip(out.text, MAX_UI_RESULT), liveOutput: undefined,
+      ...(out.commandResult && { commandResult: { ...out.commandResult,
+        truncated: out.commandResult.truncated || out.text.length > MAX_UI_RESULT } }),
       resultImages: out.content?.filter((block) => block.type === "image").map(({ mimeType, width, height }) => ({ mimeType, width, height })), canUndo: changed,
+      workReceipt: name === "bash" ? classifyCheck(input) :
+        snap?.afterHash && snap.afterHash !== "?" && !out.isError
+          ? !snap.existed ? "created" : snap.afterHash === sha256(snap.content) ? "unchanged" : "modified"
+          : undefined,
       changedPath: snap && changed ? path.relative(this.workspace.root, snap.abs) : undefined,
       ...(stoppedByUser ? { stoppedByUser: true } : {}),
       ...(withdrawn !== undefined ? { delivery: stopped ? { state: "cancelled" as const, note: `${withdrawn}；命令已停止` }
         : { state: "undelivered" as const, note: `${withdrawn}；Claude 没有收到这次结果` } } : {}) });
     // The server discards a result it stopped waiting for; the row (and undo) still show what happened here.
     if (withdrawn !== undefined) { this.save(); return; }
-    this.sendReply({ type: "tool_result", id, ...out });
+    const switched = name === "enter_worktree" || name === "exit_worktree";
+    const refreshGuidance = native && (shell || fileEdit || targets.length > 0);
+    const instructions = switched || instructionUpdate || refreshGuidance
+      ? this.instructions?.prepare(id, parentId, refreshGuidance ? targets : []) : undefined;
+    this.sendReply({ type: "tool_result", id, ...out, ...(instructions ? {instructions} : {}) });
+    if (instructions || shell) this.emitAux();
   }
 
   /**
@@ -2786,18 +3009,27 @@ export class LiveSession {
   showPreview() { this.preview?.show(); }
   closePreview() { this.preview?.close(); }
 
+  private get interactiveNativeAuto() {
+    return this.mode === "auto" && this.nativeAuto && !this.cfg.task;
+  }
+
   /** Check before previews, snapshots or approval UI can read a forbidden target. */
   private preflightTool(name: string, input: Record<string, unknown>): string | undefined {
     assertLocalNetworkPolicy(name, input);
-    if (editsFile(name)) return this.workspace.assertWritablePath(String(input.path ?? ""));
+    const edit = editsFile(name);
+    if (!edit && name !== "read_file" && name !== "grep" && name !== "glob") return;
+    const requested = String(input.path ?? (edit ? "" : "."));
+    const pinned = this.interactiveNativeAuto ? this.workspace.nativeFileTarget(requested) : undefined;
+    if (edit) return this.workspace.assertWritablePath(requested, pinned);
     // Reads may also target the local skills folder (read-only; see Workspace.resolveForRead).
-    if (name === "read_file" || name === "grep" || name === "glob") return this.workspace.resolveForRead(String(input.path ?? "."));
+    return this.workspace.resolveForRead(requested, pinned);
     return undefined;
   }
 
   private preparePeer(item: ToolItem) {
     if (!isSessionPeerTool(item.name)) return;
     if (!this.services.peers) throw new Error("此客户端未提供跨对话服务");
+    if (item.name === "read_session" && !this.serverCaps.sessionRead) throw Error("服务器未协商会话读取");
     const peer = this.services.peers.prepare(this, item.name, item.input, item.parentId);
     if (item.peerApproval && canonicalJson(item.peerApproval) !== canonicalJson(peer.approval))
       throw new Error("目标对话或审批信息已改变，请重新发起并确认");
@@ -2823,7 +3055,7 @@ export class LiveSession {
         return isLoopbackHost(host) || this.previewHosts.has(host) ? undefined
           : `${PRIVATE_PREVIEW}内网地址 ${host}：批准后，这个对话里 Claude 可以在预览窗口查看和操作这台主机上的页面，不再询问`;
       }
-      if (this.mode === "auto" && this.nativeAuto && !this.cfg.task) return;
+      if (this.interactiveNativeAuto) return;
       const rule = judgeFetchUrl(url);
       return rule.verdict === "ask" ? rule.reason : undefined;
     }
@@ -2831,8 +3063,7 @@ export class LiveSession {
     // Auto; this computer does not ask again for commands, files or fetches Claude Code let through. Still asked here:
     // scheduled-task changes, fetches into the private network (Claude's own fetch cannot reach this computer's
     // network), and everything in unattended runs or when the server has no native Auto.
-    const claudeDecides = this.mode === "auto" && this.nativeAuto && !this.cfg.task;
-    if (claudeDecides && !isScheduleMutation(name)) {
+    if (this.interactiveNativeAuto && !isScheduleMutation(name)) {
       if (name !== "web_fetch") return;
       const net = await checkUrl(String(input.url ?? ""));
       return net.privateNet ? PRIVATE_FETCH + net.reason : undefined;
@@ -2861,23 +3092,6 @@ export class LiveSession {
       if (net.privateNet) return PRIVATE_FETCH + net.reason;
       const rule = judgeFetchUrl(url);
       if (rule.verdict === "ask") return rule.reason;
-    }
-  }
-
-  /**
-   * Issue #67: "本会话都允许" returns Claude Code's own suggestions, after which it stops asking for that tool. Only
-   * what this client can match exactly is remembered: a session rule for a whole local tool. A rule narrowed by content
-   * (a command prefix, a path) is not, so a later call it covers asks here once more instead of running unchecked.
-   */
-  private rememberGrant(suggestions: unknown) {
-    if (!Array.isArray(suggestions)) return;
-    for (const update of suggestions as Array<{ type?: unknown; behavior?: unknown; rules?: unknown }>) {
-      if (update?.type !== "addRules" || update.behavior !== "allow" || !Array.isArray(update.rules)) continue;
-      for (const rule of update.rules as Array<{ toolName?: unknown; ruleContent?: unknown }>) {
-        if (typeof rule?.toolName !== "string" || rule.ruleContent !== undefined) continue;
-        const tool = /^mcp__local__([a-z_]+)$/.exec(rule.toolName)?.[1] as ToolName | undefined;
-        if (tool) this.sessionGrants.add(tool);
-      }
     }
   }
 
@@ -2961,6 +3175,8 @@ export class LiveSession {
       return;
     }
     this.permissionCalls.add(id);
+    // A late decision must never grant access in a replacement session.
+    const grants = this.sessionGrants;
     const turn = this.turnFor(parentId), directoryVersion = this.workspace.directoryVersion, modeVersion = this.modeVersion;
     if (request.tool === "AskUserQuestion" || request.tool === "ExitPlanMode") return this.requestInput(request);
     const name = request.tool.replace(/^mcp__local__/, "") as ToolName;
@@ -2969,10 +3185,21 @@ export class LiveSession {
         suggestions: request.suggestions, classifierApprovable: request.classifierApprovable } };
     this.push(item);
     let verdict: Verdict;
-    let filePath: string | undefined, hardReason: string | undefined;
+    let grant: ReturnType<typeof proposedGrant>;
+    let filePath: string | undefined, hardReason: string | undefined, scopeEvidence:string|undefined;
     try {
       filePath = this.preflightTool(name, input);
-      if (editsFile(name)) this.update(item, { diff: await this.previewDiff(name, input).catch(() => undefined) });
+      if (!this.interactiveNativeAuto && (name==="bash" || name==="monitor") && this.instructions?.supported) {
+        const check=this.instructions.checkShell(request.id,parentId,input);
+        if (check.reason && this.instructions.indexSupported) {
+          this.update(item,{status:"denied",reason:check.reason});
+          this.sendReply({type:"permission_response",id:request.id,decision:"deny",message:check.reason,instructions:check.instructions});
+          this.emitAux();
+          return;
+        }
+        scopeEvidence=check.evidence;
+      }
+      if (editsFile(name)) this.update(item, { diff: await this.previewDiff(name, input, filePath).catch(() => undefined) });
       if (isScheduleMutation(name) && !(this.cfg.task && name === "schedule_task")) {
         if (!this.services.scheduler) throw new Error("此客户端未提供定时任务服务");
         const schedule = prepareScheduleMutation(this.services.scheduler, name, input, this.workspace.root, this.mode, this.meta.connectionId);
@@ -2987,11 +3214,16 @@ export class LiveSession {
       if (isLocalUiTool(name) && !(this.preview && this.localUiDeclared)) throw new Error(this.preview ? "“让 Claude 看界面”已在设置里关闭 (the user turned the preview and window capture tools off in the settings)" : "此客户端未提供预览和窗口截图服务");
       if (name === "window_screenshot") await this.prepareCapture(item);
       hardReason = await this.hardRule(item, this.preparePeer(item)?.hardReason);
+      if (!hardReason) grant = proposedGrant(name, request.suggestions, this.workspace, input, filePath);
+      if (item.permission && request.suggestions?.length) {
+        item.permission = { ...item.permission, remember: grant?.kind ?? "none",
+          rememberContents: grant?.kind === "scoped" ? [grant.content] : [] };
+      }
       if (turn !== this.turnFor(parentId) || modeVersion !== this.modeVersion || this.interrupted) verdict = cancelled();
       else if (name === "schedule_task" && this.cfg.task) verdict = { ok: false, by: "rule", reason: "无人值守运行不能创建定时任务", message: "Unattended scheduled runs cannot create scheduled tasks." };
       // Bypass: Claude Code should not ask at all; one that does anyway (an older server, a mode change in flight) is allowed.
       else if (this.mode === "bypass") verdict = { ok: true, by: "mode", reason: "Bypass 模式" };
-      else if (name === "list_sessions") verdict = { ok: true, by: "readonly" };
+      else if (name === "list_sessions" || name === "read_session") verdict = { ok: true, by: "readonly" };
       else if (hardReason) verdict = await this.askPermission(item, true, hardReason, "rule");
       else if (this.mode === "acceptEdits" && editsFile(name)) verdict = { ok: true, by: "mode", reason: "自动编辑（可撤销）" };
       else if (this.mode === "auto" && !this.nativeAuto) verdict = await this.fallbackPermission(item);
@@ -3002,8 +3234,8 @@ export class LiveSession {
     if (turn !== this.turnFor(parentId) || modeVersion !== this.modeVersion || this.interrupted) verdict = cancelled();
     else if (directoryVersion !== this.workspace.directoryVersion) verdict = { ok: false, by: "rule", reason: "工作目录已改变，请重新发起", message: "The working directory changed while this call was pending. Issue a new call." };
     if (this.markWithdrawn(item)) { this.scheduleCalls.delete(id); return; }
-    if (turn === this.turnFor(parentId)) this.approvedCalls.set(id, { name, input: canonicalJson(input), directoryVersion, modeVersion, filePath, hardReason, verdict });
-    if (verdict.ok && verdict.remember) this.rememberGrant(request.suggestions);
+    if (turn === this.turnFor(parentId)) this.approvedCalls.set(id, { scopeEvidence, name, input: canonicalJson(input), directoryVersion, modeVersion, filePath, hardReason, verdict });
+    if (verdict.ok && verdict.remember && grant) grants.add(name, grant);
     this.update(item, { status: verdict.ok ? "pending" : "denied", decidedBy: verdict.by, reason: verdict.reason ?? item.reason });
     this.sendReply({ type: "permission_response", id: request.id, decision: verdict.ok ? "allow" : "deny",
       ...(verdict.ok ? { remember: verdict.remember || undefined } : { message: verdict.message }) });
@@ -3062,9 +3294,9 @@ export class LiveSession {
     });
   }
 
-  private async previewDiff(name: ToolName, input: Record<string, unknown>): Promise<string> {
+  private async previewDiff(name: ToolName, input: Record<string, unknown>, filePath?: string): Promise<string> {
     const rel = String(input.path ?? "");
-    const abs = this.workspace.assertWritablePath(rel);
+    const abs = this.workspace.assertWritablePath(rel, this.interactiveNativeAuto ? filePath : undefined);
     // Issue #72 E: a file too large to diff is not read for the preview (write_file has no size limit of its own).
     if (name === "write_file" && (existsSync(abs) && (await fs.lstat(abs)).size > MAX_DIFF_INPUT_CHARS * 4 || String(input.content ?? "").length > MAX_DIFF_INPUT_CHARS)) return LARGE_DIFF;
     const bytes = existsSync(abs) ? await snapshotBytes(abs, name === "write_file" ? Infinity : MAX_EDIT_FILE_BYTES) : Buffer.alloc(0);
@@ -3088,8 +3320,8 @@ export class LiveSession {
     return boundedPatch(rel, before, after);
   }
 
-  private async snapshot(rel: string, maxBytes = Infinity): Promise<Snapshot> {
-    const abs = this.workspace.assertWritablePath(rel);
+  private async snapshot(rel: string, maxBytes = Infinity, filePath?: string): Promise<Snapshot> {
+    const abs = this.workspace.assertWritablePath(rel, this.interactiveNativeAuto ? filePath : undefined);
     const existed = existsSync(abs);
     return { abs, rel: this.workspace.rel(abs), existed, content: existed ? await snapshotBytes(abs, maxBytes) : Buffer.alloc(0) };
   }
@@ -3113,7 +3345,7 @@ export class LiveSession {
     const baseline = this.baselines.get(snap.abs);
     if (!baseline) return;
     try {
-      const absolute = this.workspace.resolve(snap.abs);
+      const absolute = this.workspace.assertWritablePath(snap.abs, snap.abs);
       const content = existsSync(absolute) ? await snapshotBytes(absolute, Infinity) : Buffer.alloc(0);
       const rel = path.relative(this.workspace.root, absolute);
       if (content.equals(baseline.content) && existsSync(absolute) === baseline.existed) { this.changes.delete(absolute); return; }
@@ -3137,10 +3369,12 @@ export class LiveSession {
   /** keepBackground (the main turn ended): a running background worker's calls and approvals go on. */
   private denyAllPending(keepBackground = false) {
     const hadPending = this.needsInput;
+    if (!keepBackground) this.pendingReferences.clear();
+    this.services.peers?.reader?.revoke(this);
     this.turn++;
-    // A start still negotiating its connection must not deliver an assignment after this turn ends.
+    // A start or resume still negotiating its connection must not deliver an assignment after this turn ends.
     for (const [id, controller] of this.callAborts) {
-      if (this.items.some(i => i.kind === "tool" && i.id === id && i.name === "start_session")) controller.abort();
+      if (this.items.some(i => i.kind === "tool" && i.id === id && (i.name === "start_session" || i.name === "send_to_session"))) controller.abort();
     }
     const kept = (id: string) => keepBackground && this.backgroundCall(this.items.find((i): i is ToolItem => i.kind === "tool" && i.id === id)?.parentId);
     // A stopped or replaced turn must not keep showing its last frame while the process group cleans up.
@@ -3190,6 +3424,17 @@ export class LiveSession {
 
   private now() { return this.services.now?.() ?? Date.now(); }
 
+  // Count each direct call once, including a permission row later reused for execution.
+  // A late completion must not replace a newer activity.
+  private agentActivity(item: ToolItem, added: boolean) {
+    if (!item.parentId || item.parentId === item.id) return;
+    const parent = this.items.find(i => i.id === item.parentId);
+    if (parent?.kind !== "tool" || !parent.agent || (!added && parent.agent.currentActivity?.id !== item.id)) return;
+    parent.agent = { ...parent.agent, toolCount: parent.agent.toolCount + Number(added),
+      currentActivity: { id: item.id, name: item.name, status: item.status } };
+    this.emit.item(parent);
+  }
+
   private push(item: ChatItem) {
     if (item.kind === "user") {
       this.awaitingSuggestion = false;
@@ -3198,6 +3443,22 @@ export class LiveSession {
     const index = this.items.findIndex((existing) => existing.id === item.id);
     // Issue #20: when the row appeared; a replacement keeps the original time.
     if (item.at === undefined) item.at = index < 0 ? this.now() : this.items[index].at ?? this.now();
+    if (item.kind === "tool") {
+      if (item.name === "agent") {
+        // Permission requests can arrive before the parent display frame.
+        const children = this.items.filter((child): child is ToolItem =>
+          child.kind === "tool" && child.parentId === item.id && child.id !== item.id);
+        const latest = children.at(-1);
+        item.agent = {
+          description: typeof item.input.description === "string" ? item.input.description : "",
+          subagent_type: typeof item.input.subagent_type === "string" ? item.input.subagent_type : undefined,
+          toolCount: children.length,
+          currentActivity: latest && { id: latest.id, name: latest.name, status: latest.status },
+        };
+      }
+      this.agentActivity(item, index < 0);
+    }
+    if(index<0||item.kind==="compaction")this.trace?.item(item,this.items);
     if (index < 0) this.items.push(item);
     else this.items[index] = item;
     this.emit.item(item);
@@ -3209,7 +3470,12 @@ export class LiveSession {
     const at = this.services.now?.() ?? Date.now();
     if (patch.status === "running" && item.startedAt === undefined) patch.startedAt = at;
     if (patch.status && FINAL_STATUS.has(patch.status) && item.endedAt === undefined) patch.endedAt = at;
+    const transition=patch.status&&patch.status!==item.status;
     Object.assign(item, patch);
+    if (transition) {
+      this.trace?.tool(item);
+      this.agentActivity(item, false);
+    }
     this.emit.item(item);
     // Issue #70: a call that finished, was decided or was withdrawn reaches the disk within TURN_SAVE_INTERVAL_MS.
     if (Object.keys(patch).some((key) => key !== "liveOutput")) this.saveSoon();
@@ -3225,6 +3491,10 @@ export class LiveSession {
 
   private setStatus(s: ConnStatus) {
     if (this.status === "closed") return;
+    if (s === "reconnecting") {
+      this.pendingReferences.clear();
+      this.services.peers?.reader?.revoke(this);
+    }
     if (s === "busy" && !this.turnActive) this.startTurn();
     else if (s !== "busy" && s !== "reconnecting") { this.turnStartedAt = undefined; this.turnSnapshot = undefined; }
     if (s !== "ready") this.awaitingSuggestion = false;

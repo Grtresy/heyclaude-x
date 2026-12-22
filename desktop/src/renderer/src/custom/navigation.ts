@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { shortcutKey } from "../host-ui";
 
 const query = "(max-width: 849px)";
 export function useNavigation() {
@@ -30,8 +29,7 @@ export function useNavigation() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
-      if (shortcutKey(e) && !e.altKey && e.key.toLowerCase() === "k" && !document.querySelector(".overlay,dialog[open]")) open();
-      if (drawer && e.key === "Escape" && !document.querySelector(".sidebar :is(.session-menu, .overlay, .sidebar-search-wrap)")) {
+      if (drawer && e.key === "Escape" && !document.querySelector(".sidebar :is(.session-menu, .account-menu, .overlay, .sidebar-search-wrap)")) {
         e.preventDefault();
         closeDrawer();
       }

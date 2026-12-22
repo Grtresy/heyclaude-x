@@ -23,10 +23,10 @@ for(const edited of [false,true]){
     await t("add-project").click();
     await page.getByLabel("项目名称").fill("模拟计划");
     await t("confirm-project").click();
-    await page.getByText("范围和权限",{exact:true}).click();
+    await page.getByTestId("settings-tab").click();
     await t("access-full").click();
     await page.locator('[data-testid="access-full"][aria-pressed="true"]').waitFor();
-    await t("open-project-code").click();
+    await t("open-project").click();
     await t("mode-menu").click();
     await t("mode-acceptEdits").click();
     const text="最初一稿",next=edited?"经核对的新稿":text;
@@ -50,7 +50,9 @@ for(const edited of [false,true]){
     assert.deepEqual(modes,["acceptEdits"]);
     assert(!lab.events.some(m=>m.type==="user_message"));
     await t("composer-input").press("Enter");
-    await page.waitForFunction(async()=>!!(await window.heyclaude.getView()).meta?.memoryOff,undefined,{timeout:5000});
+    // Session metadata can arrive before the mock has received the first user frame.
+    await page.locator(".assistant-msg").filter({hasText:"已收到。"}).waitFor();
+    assert.equal((await page.evaluate(()=>window.heyclaude.getView())).meta?.memoryOff,true);
     const messages=lab.events.filter(m=>m.type==="user_message");
     assert.deepEqual(modes,["acceptEdits","default"]);
     assert.equal(messages.length,1);

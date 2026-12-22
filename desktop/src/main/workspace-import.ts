@@ -2,6 +2,7 @@
 // current folder: its worktree when it is in one), so they can be referenced like any workspace file. Only the user's
 // drop and click start this; nothing the model or the server sends can.
 import { constants, promises as fs } from "node:fs";
+import { AttachmentStore } from "./custom/attachment-store";
 import path from "node:path";
 import { assertAllowedPath, isPathWithin } from "../../../src/client/workspace-safety";
 
@@ -21,7 +22,7 @@ export interface ImportTarget {
 interface Plan { source: string; directory: boolean; files: Array<{ from: string; rel: string }>; folders: string[] }
 
 /** Copies `sources` (absolute paths from the drop) into the workspace; returns the copies' workspace paths. */
-export async function importIntoWorkspace(sources: unknown, target: ImportTarget, safety: { userData?: string; home?: string } = {}): Promise<string[]> {
+export async function importIntoWorkspace(sources: unknown, target: ImportTarget, safety: { userData?: string; home?: string; attachments?:AttachmentStore } = {}): Promise<string[]> {
   if (!Array.isArray(sources) || !sources.length || sources.length > MAX_SOURCES) throw new Error("拖入的文件无效");
   const plans: Plan[] = [];
   let files = 0, bytes = 0;
@@ -56,14 +57,22 @@ export async function importIntoWorkspace(sources: unknown, target: ImportTarget
     if (bytes > MAX_IMPORT_BYTES) throw new Error("文件太大（合计超过 1 GB），没有复制。");
     plans.push(plan);
   }
+  const store=safety.attachments??(safety.userData?new AttachmentStore(path.join(safety.userData,"attachment-cache-v1")):undefined);
+  const copy=(source:string,destination:string)=>{
+    const check=()=>{
+      if(target.assertWritablePath(destination)!==destination)throw Error("工作区路径已变化");
+      assertAllowedPath(source,safety);
+    };
+    return store?store.copy(source,destination,check):fs.copyFile(source,destination,constants.COPYFILE_EXCL);
+  };
   const copied: string[] = [];
   for (const plan of plans) {
     const destination = await freeName(target, path.basename(plan.source), plan.directory);
     if (plan.directory) {
       await fs.mkdir(destination);
       for (const folder of plan.folders) await fs.mkdir(target.assertWritablePath(path.join(destination, folder)));
-      for (const file of plan.files) await fs.copyFile(file.from, target.assertWritablePath(path.join(destination, file.rel)), constants.COPYFILE_EXCL);
-    } else await fs.copyFile(plan.source, destination, constants.COPYFILE_EXCL);
+      for (const file of plan.files) await copy(file.from, target.assertWritablePath(path.join(destination, file.rel)));
+    } else await copy(plan.source, destination);
     copied.push(target.rel(destination));
   }
   return copied;

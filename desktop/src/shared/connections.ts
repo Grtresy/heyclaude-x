@@ -19,8 +19,10 @@ export const LEGACY_PREINSTALLED_ROOT = "/srv/slot/data/heyclaude";
  */
 export const IMAGE_PREINSTALLED_ROOTS: readonly string[] = [DEFAULT_PREINSTALLED_ROOT, LEGACY_PREINSTALLED_ROOT];
 
-/** What a server added in the settings starts as: a preinstalled (platform managed) one under the default data root. */
-export const NEW_SSH_SETTINGS = { ...MANAGED_SETTINGS, isolation: "preinstalled", preinstalledRoot: DEFAULT_PREINSTALLED_ROOT } as const;
+export const CUSTOM_ROOT = "/srv/slot/data/heyclaude-x";
+
+/** Reuse the preinstalled SSH bridge with a separate, desktop-managed service. */
+export const NEW_SSH_SETTINGS = { ...MANAGED_SETTINGS, isolation: "preinstalled", preinstalledRoot: CUSTOM_ROOT } as const;
 
 /**
  * A preinstalled server's data root: absolute, normalized, no whitespace, colon or control characters, short enough that
@@ -60,7 +62,7 @@ export function visibleRemoteState(states: RemoteState[], connectionId?: string)
 
 export function connectionSummary(profile: Connection) {
   return profile.kind === "direct" ? profile.serverUrl : [
-    profile.isolation === "container" ? "容器" : profile.isolation === "preinstalled" ? "预装服务器" : "直接运行",
+    profile.isolation === "container" ? "容器" : profile.preinstalledRoot === CUSTOM_ROOT ? "独立服务" : profile.isolation === "preinstalled" ? "预装服务器" : "直接运行",
     profile.egress === "relay" ? "中转" : "直连",
     profile.authMode === "api-key" ? "API key" : "Claude 登录",
   ].join(" · ");

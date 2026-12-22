@@ -3,11 +3,12 @@
 // closed, quitting). A draft is keyed by the session's ID as the session list knows it ("start": the start page).
 // Issue #83: a draft's images go to their own file in draft-images/ beside it (0600, written at once); the list says
 // which file is whose. At most DRAFT_MAX_IMAGE_SETS drafts keep images: older ones lose theirs, not their text.
+import { cloneFile } from "./custom/attachment-store";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { MAX_USER_IMAGES, MAX_USER_IMAGE_TOTAL_BYTES } from "../../../src/limits";
-import {codePrefix,storedCodeStart,type CodeStart} from "./custom/code-starts";
+import {codePrefix,storedOptions,storedCodeStart,type CodeStart} from "./custom/code-starts";
 import { isObject, readStateFile, reportStateWarning, writePrivateAtomic } from "./state-files";
 import {checkDraftLength,DRAFT_MAX_CHARS} from "../shared/draft-limits";
 
@@ -28,7 +29,7 @@ export interface DraftStoreOptions {
   imageDir?: string;
 }
 
-type Entry = { code?:CodeStart; memoryOff?:boolean; text: string; at: number; images?: string };
+type Entry = { folder?:string; preferences?:Omit<CodeStart["options"],"memoryOff">; code?:CodeStart; memoryOff?:boolean; text: string; at: number; images?: string };
 
 export class DraftStore {
   private drafts = new Map<string, Entry>();
@@ -47,6 +48,8 @@ export class DraftStore {
   private readonly write: (file: string, data: string) => void;
   private readonly now: () => number;
   private readonly imageDir: string;
+  // Only existing drafts can supply a clone. No second cache of unsent images.
+  private readonly imageHashes = new Map<string,string>();
 
   constructor(private options: DraftStoreOptions) {
     this.delayMs = options.delayMs ?? 800;
@@ -63,14 +66,16 @@ export class DraftStore {
     for (const [id, entry] of Object.entries(stored?.drafts ?? {})) {
       const firstCode=id.startsWith("first-code:");
       const code=firstCode&&isObject(entry)?storedCodeStart(entry.code):undefined;
-      if(!isObject(entry)||typeof entry.text!=="string"||!Number.isFinite(entry.at)||
+      const preferences=isObject(entry)?storedOptions(entry.preferences):undefined;
+      if(!isObject(entry)||entry.preferences!==undefined&&!preferences||typeof entry.text!=="string"||!Number.isFinite(entry.at)||
          entry.images!==undefined&&(typeof entry.images!=="string"||!IMAGE_FILE.test(entry.images))||
          entry.memoryOff!==undefined&&typeof entry.memoryOff!=="boolean"||firstCode&&!code){
         this.unreadable.push({id,entry});
         continue;
       }
       const {text,images,at}=entry;
-      if(text||images||entry.memoryOff===true)this.drafts.set(id,{code,text,at,
+      const folder=typeof entry.folder==="string"&&path.isAbsolute(entry.folder)&&!entry.folder.includes("\0")?entry.folder:undefined;
+      if(text||images||preferences||entry.memoryOff===true)this.drafts.set(id,{code,text,at,preferences,folder,
         ...(entry.memoryOff===true?{memoryOff:true}:{}),...(images?{images}:{})});
     }
     this.committed=this.imageNames();
@@ -108,11 +113,15 @@ export class DraftStore {
     if(current.save)current.save(text,images);
     else this.update(current.id,text,images);
   }
-  update(id:string,text?:string,images?:Uint8Array[]) {
+  update(id:string,text?:string,images?:Uint8Array[],folder?:string) {
     checkDraftLength(text);
     if(images!==undefined)this.setImages(id,images);
     if(text!==undefined)this.set(id,text);
+    this.noteFolder(id,folder);
     this.flushChecked();
+  }
+  imageReference(id:string) {
+    return this.drafts.get(id)?.images;
   }
   hasContent(id:string){
     const entry=this.drafts.get(id);
@@ -241,7 +250,7 @@ export class DraftStore {
   // Chat already has a stable draft ID. Its directory, body and images must survive a parked launch together.
   reserveChat(id:string,text:string,images:Uint8Array[]){
     if(!id||text.length>DRAFT_MAX_CHARS||!text.trim()&&!images.length)
-      throw Error("无法完整保存 Chat 首条消息，请检查消息长度");
+      throw Error("无法完整保存首条消息，请检查消息长度");
     this.update("chat:"+id,text,images);
   }
 
@@ -288,7 +297,7 @@ export class DraftStore {
 
   disableCode(key:string) {
     const entry=this.drafts.get(key);
-    if(!entry?.code||!this.pending.has(key))throw Error("找不到待发 Code 草稿");
+    if(!entry?.code||!this.pending.has(key))throw Error("找不到待发草稿");
     entry.code.options.memoryOff=true;
     entry.memoryOff=true;
     this.schedule();
@@ -297,7 +306,7 @@ export class DraftStore {
 
   parkCode(key:string,session:string){
     const code=this.drafts.get(key)?.code;
-    if(!code||!this.pending.has(key))throw Error("找不到待发 Code 草稿");
+    if(!code||!this.pending.has(key))throw Error("找不到待发草稿");
     code.waiting=session;
     this.schedule();
     this.flushChecked();
@@ -346,11 +355,14 @@ export class DraftStore {
     this.snapshot(key);
     const current=this.drafts.get(target);
     if(current&&(current.text||current.images)){
-      current.code={...entry.code,options:{model:"",mode:"ask",effort:null,memoryOff:current.memoryOff}};
+      current.code={...entry.code,options:this.preferences(target)??{model:"",mode:"ask",effort:null,memoryOff:current.memoryOff}};
       this.rename(target,key.slice(0,-36)+randomUUID());
     }
     // Older parked follow-ups retained the opt-out only in their launch options.
     if(entry.code.options.memoryOff)entry.memoryOff=true;
+    const {model,mode,effort}=entry.code.options;
+    entry.preferences={model,mode,effort};
+    if(!entry.code.projectId)entry.folder=entry.code.workspace;
     delete entry.code;
     this.rename(key,target);
     this.flushChecked();
@@ -363,15 +375,46 @@ export class DraftStore {
     this.flush();
   }
 
+  // The path is only a local discovery hint. Recompute the key from the active endpoint before listing it.
+  private noteFolder(id:string,folder?:string) {
+    const row=this.drafts.get(id);
+    if(row&&folder&&row.folder!==folder){row.folder=folder;this.schedule();}
+  }
+
+  folderDrafts(keyFor:(folder:string)=>string) {
+    const found=new Map<string,number>();
+    for(const [key,row] of this.drafts){
+      if(!row.folder||!this.hasContent(key))continue;
+      const target=keyFor(row.folder);
+      if(key===target||key.startsWith(scoped(target,"welcome")))
+        found.set(row.folder,Math.max(found.get(row.folder)??0,row.at));
+    }
+    return [...found].sort((a,b)=>b[1]-a[1]).map(([folder])=>folder);
+  }
+
   entriesWithPrefix(prefix:string) {
     return [...this.drafts].filter(([key])=>key.startsWith(prefix))
       .map(([key,entry])=>({id:key.slice(prefix.length),updatedAt:entry.at})).sort((a,b)=>b.updatedAt-a.updatedAt);
   }
 
+  // Keep opt-out on the entry itself so pending messages and editor settings cannot disagree.
+  preferences(id:string) {
+    const entry=this.drafts.get(id);
+    return entry?.preferences && {...entry.preferences,...(entry.memoryOff?{memoryOff:true}:{})};
+  }
+
+  savePreferences(id:string,value:CodeStart["options"]) {
+    const options=storedOptions(value);
+    if(!options)throw Error("无效的草稿选项");
+    const {memoryOff,...preferences}=options;
+    this.put(id,{text:"",...this.drafts.get(id),preferences,memoryOff,at:this.now()});
+    this.flushChecked();
+  }
+
   memoryOff(id:string,off?:boolean) {
     const current=this.drafts.get(id);
     if(off===undefined)return current?.memoryOff===true;
-    if(!off&&!current?.images&&!current?.text)this.delete(id);
+    if(!off&&!current?.images&&!current?.text&&!current?.preferences)this.delete(id);
     else this.put(id,{text:"",...current,memoryOff:off||undefined,at:this.now()});
     this.flush();
     if(this.dirty)throw new Error("未能保存记忆选项，本次仅在内存中生效，请检查磁盘空间");
@@ -390,7 +433,7 @@ export class DraftStore {
     const entry = this.drafts.get(id);
     if (!value.trim()) {
       if (!entry?.text) return;
-      if (entry.images || entry.memoryOff) { entry.text = ""; this.schedule(); } else this.delete(id);
+      if (entry.images || entry.memoryOff || entry.preferences) { entry.text = ""; this.schedule(); } else this.delete(id);
       return;
     }
     if (entry?.text === value) return;
@@ -407,7 +450,9 @@ export class DraftStore {
     const name = this.drafts.get(id)?.images;
     if (!name) return [];
     try {
-      const value: unknown = JSON.parse(fs.readFileSync(path.join(this.imageDir, name), "utf8"));
+      const raw=fs.readFileSync(path.join(this.imageDir,name),"utf8");
+      const value: unknown = JSON.parse(raw);
+      if(cloneFile)this.imageHashes.set(name,createHash("sha256").update(raw).digest("hex"));
       if (!isObject(value) || !Array.isArray(value.images) || !value.images.length ||
           value.images.length>MAX_USER_IMAGES || !value.images.every(b=>typeof b==="string"))throw Error();
       const decoded=value.images.map(b=>Buffer.from(b,"base64"));
@@ -428,14 +473,31 @@ export class DraftStore {
       if (!entry?.images) return;
       this.removeImageFile(entry.images);
       delete entry.images;
-      if (!entry.text && !entry.memoryOff) this.drafts.delete(id);
+      if (!entry.text && !entry.memoryOff && !entry.preferences) this.drafts.delete(id);
       this.schedule();
       return;
     }
     if (images.length > MAX_USER_IMAGES || images.reduce((n, i) => n + i.byteLength, 0) > MAX_USER_IMAGE_TOTAL_BYTES) throw new Error("草稿里的图片超出一条消息的上限");
     this.checkPosition(id,true);
     const name = randomBytes(16).toString("hex") + ".json";
-    writePrivateAtomic(path.join(this.imageDir, name), JSON.stringify({ id, images: images.map(i => Buffer.from(i).toString("base64")) }));
+    const raw=JSON.stringify({images:images.map(i=>Buffer.from(i).toString("base64"))});
+    const hash=createHash("sha256").update(raw).digest("hex");
+    writePrivateAtomic(path.join(this.imageDir,name),raw,tmp=>{
+      if(!cloneFile)return false;
+      for(const [candidate,key] of this.imageHashes){
+        if(key!==hash)continue;
+        let fd:number|undefined;
+        try{
+          fd=fs.openSync(path.join(this.imageDir,candidate),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+          const st=fs.fstatSync(fd);
+          if(st.isFile()&&st.nlink===1&&st.size===raw.length&&fs.readFileSync(fd,"utf8")===raw)
+            return cloneFile(fd,tmp,0o600);
+        }catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
+        finally{if(fd!==undefined)fs.closeSync(fd);}
+      }
+      return false;
+    });
+    if(cloneFile)this.imageHashes.set(name,hash);
     if (entry?.images && entry.images !== name) this.removeImageFile(entry.images);
     this.put(id, { ...entry, text: entry?.text ?? "", at: this.now(), images: name });
     const withImages = [...this.drafts].filter(([, e]) => e.images);
@@ -461,6 +523,7 @@ export class DraftStore {
   private imageNames(){return new Set([...this.drafts.values()].flatMap(e=>e.images?[e.images]:[]));}
 
   private removeImageFile(name: string) {
+    this.imageHashes.delete(name);
     if(this.committed.has(name))return;
     try { fs.unlinkSync(path.join(this.imageDir, name)); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error("未能删除草稿图片"); }
@@ -479,13 +542,37 @@ export class DraftStore {
     for (const name of names) if (IMAGE_FILE.test(name) && !used.has(name)) this.removeImageFile(name);
   }
 
-  moveIntoEmpty(from:string,to:string) {
-    if(!this.hasContent(from))return "empty";
+  // Preserve an occupied destination as a separate, cycleable draft. Publish both changes together.
+  beginContinuation(id:string,link:string,off:boolean,folder?:string) {
+    const previous=this.drafts.get(id);
+    const backup=scoped(id,"welcome")+randomUUID();
+    if(!previous||this.hasContent(id))this.checkRoom(false);
+    if(this.drafts.size>=DRAFT_MAX_SESSIONS&&(!previous||this.hasContent(id)))
+      throw Error("草稿已满，请先处理旧稿");
+    if(this.hasContent(id))this.rename(id,backup);
+    this.put(id,{folder,text:link,at:this.now(),memoryOff:off||previous?.memoryOff||undefined});
+    try {this.flushChecked();}
+    catch(error){
+      this.drafts.delete(id);
+      this.drafts.delete(backup);
+      if(previous)this.drafts.set(id,previous);
+      throw error;
+    }
+  }
+
+  moveIntoEmpty(from:string,to:string,folder?:string) {
+    if(!this.drafts.has(from))return "empty";
     if(this.hasContent(to))return "conflict";
     const empty=this.drafts.get(to);
     this.rename(from,to);
+    const moved=this.drafts.get(to)!;
+    const original=moved.memoryOff,oldFolder=moved.folder;
+    moved.folder=folder;
+    if(empty?.memoryOff)moved.memoryOff=true;
     try {this.flushChecked();}
     catch(error){
+      moved.memoryOff=original;
+      moved.folder=oldFolder;
       this.rename(to,from);
       if(empty)this.drafts.set(to,empty);
       throw error;

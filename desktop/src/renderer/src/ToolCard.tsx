@@ -5,13 +5,14 @@ import { ReviewSession, PermissionDetails, PlanCard, QuestionCard, TodoUpdate } 
 import { hasAwaitingTool, type ToolGroup, cleanAgentResult } from "./toolGroups";
 import { scheduleApprovalLabels, scheduleApprovalRows } from "../../shared/schedule-display";
 import { CallDuration } from "./CallDuration";
-import { diffCounts, callTimeLine, canStopCommand, jsonSummary, rememberScope, STOP_AFTER_MS } from "./presentation";
+import { outsideWorkspace, diffCounts, callTimeLine, canStopCommand, jsonSummary, rememberScope, STOP_AFTER_MS } from "./presentation";
 import { useRevealed } from "./find";
 import { TOOL_LABEL } from "../../shared/tool-labels";
 import { visibleControls } from "../../shared/visible-text";
 
 import { PeerApprovalDetails } from "./PeerApprovalDetails";
 import { ToolThumbnail } from "./ToolThumbnail";
+import { StatusIcon, KindIcon, ExitChip, stepState, stepVerb, outputSummary, agentSummary, BackgroundStates } from "./activity";
 
 const LABEL = TOOL_LABEL;
 const BY: Record<DecidedBy, string> = {
@@ -26,7 +27,7 @@ function brief(item: ToolItem): string {
   if (item.name === "exit_worktree") return i.keep ? "保留工作树" : i.discard ? "丢弃修改并移除" : "移除干净工作树";
   if (item.name === "edit_file" && Array.isArray(i.edits)) return `${i.path ?? ""} · ${i.edits.length} 处修改`;
   if (item.name === "notebook_edit") return `${i.path ?? ""} · 单元格 ${i.cell_id ?? i.cell_index ?? "末尾"} · ${({ replace: "替换", insert: "插入", delete: "删除" } as Record<string, string>)[String(i.edit_mode)] ?? ""}`;
-  if (item.name === "lsp") return `${({ definition: "定义", references: "引用", hover: "悬浮信息", document_symbols: "文档符号", workspace_symbols: "工作区符号", diagnostics: "诊断" } as Record<string, string>)[String(i.operation)] ?? "查询"} · ${i.path ?? i.query ?? ""}`;
+  if (item.name === "lsp") return `${({ definition: "定义", references: "引用", hover: "悬浮信息", document_symbols: "文档符号", workspace_symbols: "全部符号", diagnostics: "诊断" } as Record<string, string>)[String(i.operation)] ?? "查询"} · ${i.path ?? i.query ?? ""}`;
   if (item.name === "web_search") return String(i.query ?? "");
   if (item.name === "task_output" || item.name === "task_stop") return String(i.id ?? "");
   if (item.name === "schedule_wakeup") return `${Math.round(Number(i.delay_seconds) / 60) || "<1"} 分钟后 · ${i.reason ?? ""}`;
@@ -102,11 +103,12 @@ function HistoryCard({ item, live, onError, showDuration, showInput }: Props) {
   const title = item.name === "ask_user" ? "向你提问" : item.name === "exit_plan_mode" ? "工作计划" : LABEL[item.name] ?? "操作";
   return <section className={`tool call-row interaction-history ${awaiting ? "awaiting" : item.status}`}>
     <button className="tool-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <StatusIcon state={stepState(item, live)} /><KindIcon item={item} />
       <span className="tool-name">{title}</span>
-      <span className="tool-brief">{item.peerApproval?.title ?? (awaiting ? "在输入框上方处理" : item.reason ?? (item.status === "done" ? "已完成" : "已结束"))}</span>
+      <span className={`tool-brief${awaiting ? " waiting-note" : ""}`}>{item.peerApproval?.title ?? (awaiting ? "在下方处理" : item.reason ?? (item.status === "done" ? "已完成" : "已结束"))}</span>
+      <span className="step-meta"><CallDuration item={item} live={live} visible={!awaiting} /></span>
       <span className="row-chevron" aria-hidden="true">›</span>
-      <CallDuration item={item} live={live} visible={open || !!showDuration} />
-      {awaiting && <span className="badge user">需要确认</span>}
+      {awaiting && <span className="sr-only">需要确认</span>}
     </button>
     {open && <div className="history-details">
       {showInput && <StepInput item={item} />}
@@ -134,7 +136,7 @@ function ScheduleCard({ item, live, onError, presentation, showDuration }: Props
   }
   return <section className={`tool schedule-card ${presentation === "history" ? "call-row" : ""} ${item.status}`} aria-label={labels.title}>
     <button className="tool-head" onClick={() => setOpen(!open)} aria-expanded={expanded}>
-      {presentation !== "history" && <span className={`glyph ${item.status}`} aria-hidden="true">{glyph(item)}</span>}
+      <StatusIcon state={stepState(item, live)} /><KindIcon item={item} />
       <span className="tool-name">{labels.title}</span>
       <span className="tool-brief">{approval.after?.title ?? approval.before?.title}</span>
       {presentation === "history" && <span className="row-chevron" aria-hidden="true">›</span>}
@@ -167,41 +169,50 @@ function ScheduleCard({ item, live, onError, presentation, showDuration }: Props
 
 function AgentCard({ item, tools, live, onError, presentation, showDuration }: Props & { tools: ToolGroup[] }) {
   const [open, setOpen] = useState(false);
-  const [toolsOpen, setToolsOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState<boolean | null>(null);
   const awaiting = live && hasAwaitingTool(tools);
   // Issue #20: find opens the card (and its call list) when it or a call inside holds a match.
   const revealed = useRevealed(item.id);
   const revealedTools = useRevealed(...flatIds(tools));
   const expanded = open || awaiting || revealed;
-  const showTools = toolsOpen || awaiting || revealedTools;
+  const outcome = useContext(BackgroundStates).get(item.id);
+  const background = !!outcome || item.input.run_in_background === true;
+  const state = awaiting ? "waiting" : outcome ?? stepState(item, live);
+  // A running agent shows its steps by default; a finished one folds them until asked.
+  const showTools = (toolsOpen ?? state === "running") || awaiting || revealedTools;
   const timing = callTimeLine(item);
-  const description = String(item.input.description || "未命名");
-  const status = awaiting ? "需要确认" : item.status === "done" ? "已完成" : item.status === "error" || item.status === "denied" ? "已结束" : "运行中";
+  const info = agentSummary(item, tools);
+  const result = item.result != null ? cleanAgentResult(item.result) : undefined;
   return (
-    <section className={`tool agent-card ${presentation === "history" ? "call-row" : ""} ${item.status} ${awaiting ? "awaiting" : ""}`} aria-label={`子任务：${description}`}>
+    <section className={`tool agent-card ${presentation === "history" ? "call-row" : ""} ${item.status} ${awaiting ? "awaiting" : ""}`} aria-label={`子代理：${info.description}`}>
       <button className="tool-head agent-head" onClick={() => setOpen(!open)} aria-expanded={expanded}>
-        <span className="tool-name">子任务</span><span className="tool-brief">{description}</span>
+        <StatusIcon state={state} /><KindIcon item={item} />
+        <span className="tool-name">{background ? "后台子代理" : "子代理"}</span><span className="tool-brief">{info.description}</span>
+        {/* The agent type (local-task …) is only in the expanded details below. */}
+        <span className="step-meta">
+          {info.toolCount > 0 && <span>{info.toolCount} 步</span>}
+          {presentation === "history" && <CallDuration item={item} live={live} visible />}
+        </span>
         <span className="row-chevron" aria-hidden="true">›</span>
-        {presentation === "history" && <CallDuration item={item} live={live} visible={expanded || !!showDuration} />}
-        <span className={`badge ${awaiting ? "user" : "muted"}`}>{status}</span>
       </button>
+      {!expanded && (state === "running" || awaiting) && (info.now || background) && <div className={`agent-now${awaiting ? " waiting-note" : ""}`} data-testid="agent-now">{awaiting ? "有一步等你确认 · 在下方处理" : info.now ?? "在后台运行"}</div>}
       {expanded && <div className="agent-body">
-        {item.input.subagent_type != null && <div className="why">类型：{String(item.input.subagent_type)}</div>}
-        {timing && <div className="why call-times">{timing}</div>}
-        <div className="agent-label">任务说明</div>
-        <pre className="agent-prompt">{String(item.input.prompt ?? "未收到任务说明")}</pre>
+        <dl className="agent-fields">
+          {info.type && <><dt>类型</dt><dd className="mono">{info.type}</dd></>}
+          {timing && <><dt>时间</dt><dd>{timing}</dd></>}
+          {state === "running" && info.now && <><dt>当前</dt><dd>{info.now}</dd></>}
+        </dl>
+        <details className="agent-brief"><summary>任务说明</summary>
+          <pre className="agent-prompt">{String(item.input.prompt ?? "未收到任务说明")}</pre></details>
         {tools.length > 0 && <div className="agent-tools">
-          <button className="agent-tools-head" onClick={() => setToolsOpen(!toolsOpen)} aria-expanded={showTools}>
-            工具调用（{tools.length}）<span>{showTools ? "收起" : "展开"}</span>
+          <button className="agent-tools-head" onClick={() => setToolsOpen(!showTools)} aria-expanded={showTools}>
+            步骤（{tools.length}）<span>{showTools ? "收起" : "展开"}</span>
           </button>
           {showTools && <div className="agent-tools-list">
             {tools.map(({ item: tool, children }) => <ToolCard key={tool.id} item={tool} tools={children} showDuration live={live} onError={onError} presentation={presentation} />)}
           </div>}
         </div>}
-        {item.result != null && (() => {
-          const r = cleanAgentResult(item.result);
-          return <><div className="agent-label">结果{r.meta && <span className="why"> · {r.meta}</span>}</div><pre className="agent-result">{r.text || "（子任务没有返回内容）"}</pre></>;
-        })()}
+        {result && <><div className="agent-label">结果{result.meta && <span className="why"> · {result.meta}</span>}</div><pre className="agent-result">{result.text || "（子代理没有返回内容）"}</pre></>}
       </div>}
     </section>
   );
@@ -228,32 +239,39 @@ function ExecutionCard({ item, live, onError, history, showDuration, showInput }
   const cmd = commandTool ? String((item.input as any).command ?? "") : "";
   const summary = !history && item.result ? jsonSummary(item.result) : undefined;
   const timing = callTimeLine(item);
+  // C10: the command is written once. While the body shows it in full, the head carries only its own description.
+  const bodyCommand = expanded && !!cmd && !showInput;
+  const headBrief = item.peerApproval?.title ?? summary ?? (bodyCommand ? undefined : brief(item));
 
   return (
     <div className={`tool ${history ? "call-row" : ""} ${item.status} ${awaiting ? "awaiting" : ""}`}>
       <div className="call-line">
         <button className="tool-head" onClick={() => setOpen(!open)} aria-expanded={expanded} title={history ? visibleControls(cmd || brief(item) || "") : undefined}>
           {history ? <>
-            {!description && <span className="tool-name">{LABEL[item.name] ?? item.name}</span>}
-            <span className={`tool-brief${description ? " description" : ""}`}>{toolSummary(item)}</span>
-            {item.diff && (item.name === "edit_file" || item.name === "write_file") && <DiffCount diff={item.diff} />}
-            <CallDuration item={item} live={live} visible={expanded || !!showDuration} />
+            <StatusIcon state={stepState(item, live)} /><KindIcon item={item} />
+            <span className="tool-name">{stepVerb(item)}</span>
+            <span className={`tool-brief${description ? " description" : " object"}`}>{toolSummary(item)}</span>
+            <span className="step-meta">
+              {item.diff && (item.name === "edit_file" || item.name === "write_file") && <DiffCount diff={item.diff} />}
+              <ExitChip item={item} />
+              {item.status === "error" && !item.stoppedByUser && !item.commandResult && <span className="step-chip bad">未成功</span>}
+              <CallDuration item={item} live={live} visible={!awaiting} />
+            </span>
             <span className="row-chevron" aria-hidden="true">›</span>
-            {(item.status === "running" || item.status === "pending") && <span className="running-state">进行中</span>}
-            {item.status === "error" && !item.stoppedByUser && <span className="badge deny">未成功</span>}
             {item.name === "read_file" && item.resultImages?.length && typeof item.input.path === "string" ?
               <ToolThumbnail path={item.input.path} /> : null}
           </> : <>
-            <span className={`glyph ${item.status}`}>{glyph(item)}</span>
+            <StatusIcon state={stepState(item, live)} /><KindIcon item={item} />
             <span className="tool-name">{LABEL[item.name] ?? item.name}</span>
-            <code className="tool-brief">{visibleControls(item.peerApproval?.title ?? summary ?? brief(item) ?? "")}</code>
+            {headBrief !== undefined ? <code className="tool-brief">{visibleControls(headBrief)}</code>
+              : <span className="tool-brief description">{visibleControls(commandDescription(item))}</span>}
           </>}
           <span className="tool-meta">
             {item.name === "bash" && (item.input as any).run_in_background && <span className="badge muted">后台</span>}
             {item.undone && <span className="badge muted">已撤销</span>}
             {item.stoppedByUser && <span className="badge muted" data-testid="stopped-badge">已终止</span>}
             {item.delivery && <span className="badge muted" data-testid="delivery-badge" title={item.delivery.note}>{DELIVERY[item.delivery.state]}</span>}
-            {item.status === "denied" && !item.delivery && <span className="badge deny">已拒绝</span>}
+            {item.status === "denied" && !item.delivery && <span className="badge deny">{outsideWorkspace(item)?"超出文件夹":"已拒绝"}</span>}
             {item.decidedBy && item.status !== "denied" && item.decidedBy !== "readonly" && <span className={`badge ${item.decidedBy}`} title={item.reason}>{BY[item.decidedBy]}</span>}
             {item.status === "pending" && item.reason && <span className="badge muted">{item.reason}</span>}
           </span>
@@ -265,20 +283,23 @@ function ExecutionCard({ item, live, onError, history, showDuration, showInput }
         <div className="tool-body">
           {awaiting && (
             <div className="ask">
-              <div className="ask-title">{item.hardAsk && item.name === "preview_open" && !!item.reason?.includes("不再询问") ? "需要你确认" : item.hardAsk ? "需要逐次确认" : item.permission && item.decidedBy !== "rule" ? "Claude Code 请求确认" : "需要你确认"}{item.reason && item.reason !== item.permission?.reason ? `：${item.reason}` : ""}</div>
+              {/* C10: one title for every approval; why it is asked goes on its own line. */}
+              <div className="ask-title">需要你确认</div>
+              {item.reason && item.reason !== item.permission?.reason && <div className="ask-reason">{visibleControls(item.reason)}</div>}
             </div>
           )}
           <PermissionDetails item={item} />
           {showInput && <StepInput item={item} />}
           {cmd && !showInput && <pre className="cmd">{visibleControls(cmd)}</pre>}
           {item.peerApproval && <PeerApprovalDetails approval={item.peerApproval} />}
-          {awaiting && !item.peerApproval && item.name !== "bash" && item.name !== "notify_user" && <pre className="request-input">{visibleControls(item.name === "web_fetch" ? String(item.input.url ?? "") : JSON.stringify(item.input, null, 2))}</pre>}
+          {awaiting && !item.peerApproval && <RequestPreview item={item} />}
           {timing && <div className="why call-times" data-testid="call-times">{timing}</div>}
           {item.diff ? <Diff text={item.diff} /> : null}
           {awaiting && item.name === "window_screenshot" && item.capture && <div className="why" data-testid="capture-title">窗口：{visibleControls(item.capture.title)}{item.capture.matches > 1 ? `（有 ${item.capture.matches} 个窗口的标题匹配，截的是最前面的一个）` : ""}</div>}
           {SCREENSHOT_TOOLS.has(item.name) && (awaiting ? !!item.capture : item.status === "done" || item.status === "error") && <ToolImage item={item} pending={awaiting} />}
           {item.name === "notify_user" && <div className="notification-preview"><strong>{visibleControls(String(item.input.title ?? ""))}</strong><p>{visibleControls(String(item.input.body ?? ""))}</p></div>}
           {!awaiting && <ExecutionOutput item={item} />}
+          {outsideWorkspace(item)&&<div className="why">可将文件添加为附件，或从文件所在项目新建对话。</div>}
           {!awaiting && item.reason && item.decidedBy && item.decidedBy !== "readonly" && !(item.delivery?.state === "cancelled" && item.status === "denied") && <div className="why">{item.status === "denied" ? "未执行" : BY[item.decidedBy]}：{item.reason}</div>}
           {!awaiting && <DeliveryNote item={item} />}
           {awaiting && (
@@ -287,7 +308,7 @@ function ExecutionCard({ item, live, onError, history, showDuration, showInput }
               <button data-testid="approval-allow" className="primary" disabled={sending} onClick={() => decide("allow")}>允许</button>
               {canRemember && <button data-testid="approval-always" className="secondary" disabled={sending} title={scope} onClick={() => decide("always")}>本会话都允许</button>}
               <button data-testid="approval-deny" className="danger" disabled={sending} onClick={() => decide("deny")}>拒绝</button>
-              {canRemember && scope && <span className="remember-scope" data-testid="remember-scope">“本会话都允许”的{scope}</span>}
+              {canRemember && scope && <span className="remember-scope" data-testid="remember-scope">选「本会话都允许」：{scope}</span>}
             </div>
           )}
         </div>
@@ -298,6 +319,35 @@ function ExecutionCard({ item, live, onError, history, showDuration, showInput }
       )}
     </div>
   );
+}
+
+/** How many lines of a new file the approval card shows before the rest (the whole input stays under 原始参数). */
+const PREVIEW_LINES = 12;
+
+/**
+ * E3: what an approval card asks about, in readable form. A file edit shows its diff (drawn below by the card), a new
+ * file its first lines, a fetch its address; the raw input then folds into 原始参数. A tool with no readable form keeps
+ * its input in view: nothing the user approves is hidden by default.
+ */
+function RequestPreview({ item }: { item: ToolItem }) {
+  const input = item.input as Record<string, unknown>;
+  const json = visibleControls(JSON.stringify(item.input, null, 2));
+  const raw = <details className="raw-input" data-testid="raw-input"><summary>原始参数</summary><pre className="request-input">{json}</pre></details>;
+  if (item.name === "bash" || item.name === "notify_user") return null;
+  if (item.name === "monitor") return raw;
+  if (item.name === "web_fetch") return <pre className="request-input">{visibleControls(String(input.url ?? ""))}</pre>;
+  if (item.name === "write_file") {
+    if (item.diff) return raw;
+    const lines = String(input.content ?? "").split("\n");
+    const more = lines.length - PREVIEW_LINES;
+    return <>
+      <pre className="request-input request-content" data-testid="request-content">{visibleControls(lines.slice(0, PREVIEW_LINES).join("\n")) || "（空文件）"}</pre>
+      {more > 0 && <div className="why">只显示前 {PREVIEW_LINES} 行，还有 {more} 行在「原始参数」里</div>}
+      {raw}
+    </>;
+  }
+  if ((item.name === "edit_file" || item.name === "notebook_edit") && item.diff) return raw;
+  return <pre className="request-input">{json}</pre>;
 }
 
 function StepInput({ item }: { item: ToolItem }) {
@@ -341,7 +391,9 @@ export function ExecutionOutput({ item }: { item: ToolItem }) {
     <div className="live-output-label">实时输出<span>最近输出</span></div>
     <pre ref={output} className="live-output" data-testid="command-live-output" aria-label="命令实时输出">{item.liveOutput}</pre>
   </div> : null;
+  const summary = outputSummary(item);
   return <>
+    {summary && <div className="output-summary" data-testid="output-summary">{summary}</div>}
     {item.resultImages?.map((image, index) => <div className="image-result" key={index}>
       图片{image.width && image.height ? ` ${image.width}×${image.height}` : ""}<span>{image.mimeType}</span>
     </div>)}
@@ -355,16 +407,6 @@ const DELIVERY = { cancelled: "已取消", undelivered: "未送达" } as const;
 function DeliveryNote({ item }: { item: ToolItem }) {
   if (!item.delivery) return null;
   return <div className="why" data-testid="delivery-note">{DELIVERY[item.delivery.state]}：{item.delivery.note}</div>;
-}
-
-function glyph(item: ToolItem) {
-  switch (item.status) {
-    case "pending": case "running": return "◌";
-    case "awaiting": return "?";
-    case "done": return "✓";
-    case "error": return "✗";
-    case "denied": return "⊘";
-  }
 }
 
 function Result({ text }: { text: string }) {

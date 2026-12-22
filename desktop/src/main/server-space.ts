@@ -4,6 +4,8 @@ import { serverKey } from "../../../src/client/server-key";
 import { ProcessRegistry } from "../../../src/client/process-registry";
 import { CredentialReminder } from "./credential-reminder";
 import { DraftStore } from "./drafts";
+import {MemoryReplay} from "./custom/memory/replay";
+import {AgentLog} from "./agent-log";
 import { ConnectionLog, connectionLogFile } from "./remote/connection-log";
 import { reportStateWarning, tightenStatePermissions, writePrivateAtomic } from "./state-files";
 import { TranscriptStore } from "./transcript-store";
@@ -54,6 +56,8 @@ export class ServerSpace {
   readonly transcripts;
   readonly drafts;
   readonly log;
+  readonly agent;
+  readonly replay;
   readonly reminders;
   readonly processes;
   constructor(root: string, readonly id: string) {
@@ -64,6 +68,8 @@ export class ServerSpace {
     this.transcripts = new TranscriptStore(this.paths.sessions);
     this.drafts = new DraftStore({ file: this.paths.drafts });
     this.log = new ConnectionLog(this.paths.log);
+    this.replay = new MemoryReplay(this.paths.directory,()=>reportStateWarning("memory-replay","本机记忆回放记录不完整，请检查磁盘。"));
+    this.agent = new AgentLog(path.join(path.dirname(this.paths.log),"agent.jsonl"));
     this.reminders = new CredentialReminder(this.paths.reminders);
     this.processes = new ProcessRegistry({ file: this.paths.processes, write: writePrivateAtomic });
   }

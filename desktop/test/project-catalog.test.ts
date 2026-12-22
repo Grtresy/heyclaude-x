@@ -200,3 +200,40 @@ test("Windows path policy precedes filesystem access at selection, restore and n
     }
   } finally { Object.defineProperty(process,"platform",platform); }
 });
+
+test("persistent grants require the original directory, owner, epoch and destination",t=>{
+  const {catalog,open,scope,profiles}=projectLab(t);
+  const initial=catalog.allow(scope.id,"A","full",undefined,true)!;
+  catalog.rememberPolicy(initial,"b".repeat(64));
+  const next=open();
+  assert(!next.access(scope.id,"A"));
+  assert.equal(next.restore("B").length,0);
+  const [restored]=next.restore("A");
+  assert(restored.auth.persistent);
+  assert.notEqual(initial.id,restored.auth.id);
+  assert.equal(restored.policy,"b".repeat(64));
+  profiles.set("A","changed");
+  assert(!next.valid(restored.auth));
+  profiles.set("A","first");
+  const reopened=open();
+  assert.equal(reopened.restore("A").length,0);
+  reopened.allow(scope.id,"A","full",undefined,true);
+  reopened.allow(scope.id,"A","local");
+  assert.equal(open().restore("A").length,0);
+  reopened.allow(scope.id,"A","full",undefined,true);
+  reopened.configure(scope.id,{exclude:"demo.md"});
+  assert.equal(open().restore("A").length,0);
+});
+
+test("Code can discover only an exact persistently trusted project for its own connection",t=>{
+  const {catalog,scope,profiles}=projectLab(t);
+  const find=()=>catalog.codeProject(scope.root,"A");
+  catalog.allow(scope.id,"A","full");
+  assert.equal(find(),undefined);
+  catalog.allow(scope.id,"A","full",undefined,true);
+  assert.equal(find(),scope.id);
+  assert.equal(catalog.codeProject(scope.root,"B"),undefined);
+  assert.equal(catalog.codeProject(path.join(scope.root,"child"),"A"),undefined);
+  profiles.set("A","different");
+  assert.equal(find(),undefined);
+});

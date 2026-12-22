@@ -1,6 +1,4 @@
 import { THEME_CHOICES, type ThemeChoice } from "../../shared/types";
-import { Icon } from "./Icon";
-import { SettingsToggle } from "./SettingsToggle";
 
 const themeLabels = { system: "跟随系统", light: "浅色", dark: "深色" };
 
@@ -13,13 +11,15 @@ function ThemeSample({ scheme }: { scheme: "light" | "dark" }) {
   </span>;
 }
 
-function DensitySample({ compact, selected }: { compact: boolean; selected: boolean }) {
-  return <div className={`density-sample ${compact ? "dense" : "standard"}${selected ? " selected" : ""}`}>
-    <div className="density-label">{compact ? "紧凑" : "标准"}{selected && <Icon name="check" size={14} />}</div>
-    <div className="density-chat"><p>今天改了哪些内容？</p><small>思考 · 2 秒</small>
-      <p>完成了两项调整。</p><ul><li>更新问候语</li><li>补充使用示例</li></ul>
-      <small>后台任务已完成</small></div>
-  </div>;
+/** One density card: a radio choice like the theme cards (the whole card is its label). */
+function DensityCard({ compact, selected, onChoose }: { compact: boolean; selected: boolean; onChoose: () => void }) {
+  return <label className={`density-sample ${compact ? "dense" : "standard"}${selected ? " selected" : ""}`}>
+    <span className="density-label"><input type="radio" name="density" value={compact ? "compact" : "standard"}
+      data-testid={compact ? "density-compact" : "density-standard"} checked={selected} onChange={onChoose} />{compact ? "紧凑" : "标准"}</span>
+    <span className="density-chat" aria-hidden="true"><span>今天改了哪些内容？</span><small>思考 · 2 秒</small>
+      <span>完成了两项调整。</span><ul><li>更新问候语</li><li>补充使用示例</li></ul>
+      <small>后台任务已完成</small></span>
+  </label>;
 }
 
 export function AppearanceSettings({ theme, onTheme, saving, compact, onCompact }: {
@@ -35,10 +35,11 @@ export function AppearanceSettings({ theme, onTheme, saving, compact, onCompact 
         <span className="theme-caption"><input type="radio" name="theme" value={choice} data-testid={`theme-${choice}`}
           checked={theme === choice} disabled={saving && theme !== choice} onChange={() => onTheme(choice)} />{themeLabels[choice]}</span>
       </label>)}</div>
-    <SettingsToggle label="紧凑对话" hint="缩小段落和列表间距，收起后台事件的留白。" checked={compact}
-      testId="compact-chat-toggle" onChange={onCompact} />
-    <div className="density-previews" aria-hidden="true">
-      <DensitySample compact={false} selected={!compact} /><DensitySample compact selected={compact} />
+    <h4 id="settings-density">对话密度</h4>
+    <p className="hint density-hint">紧凑会缩小段落和列表间距，收起后台事件的留白。</p>
+    <div className="density-previews" role="radiogroup" aria-labelledby="settings-density" data-testid="compact-chat-choice">
+      <DensityCard compact={false} selected={!compact} onChoose={() => onCompact(false)} />
+      <DensityCard compact selected={compact} onChoose={() => onCompact(true)} />
     </div>
   </>;
 }

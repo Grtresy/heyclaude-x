@@ -229,6 +229,7 @@ async function preinstalledStatus(method='GET'){
   if(!rootReady())return null;
   try{safe('run',true,false);safe('token',false,false);}catch(e){if(e.message==='unsafe_path')throw e;return null;}
   const socket=preinstalledSocket();
+  try{safe('run/server.sock',false,false);}catch(e){if(e.message==='unsafe_path')throw e;return null;}
   const status=await statusAt({socket},method);
   if(!status||method!=='GET')return status;
   if(status.socket!==socket)return null;
@@ -274,8 +275,11 @@ export function probeScript(config?: SshConnection): string {
   `)}; fi`;
 }
 export function statusScript(): string { return nodeCommand(`process.stdout.write(JSON.stringify(await requestStatus()));`); }
-export function tokenScript(): string { return nodeCommand(`
+export function tokenScript(root?: string): string {
+  if (root !== undefined && !root.endsWith("/heyclaude-x")) throw Error("隔离目录无效");
+  return nodeCommand(`
   const dest = safe('token');
+  if (fs.existsSync(dest) && (!fs.lstatSync(dest).isFile() || fs.lstatSync(dest).nlink!==1)) throw Error('unsafe_path');
   let existing=null; try { existing=fs.readFileSync(dest,'utf8'); } catch(e) { if(e.code!=='ENOENT') throw e; }
   // Issue #72 F: written in full to a private temp file first, then linked into place only if still absent. Creating the
   // token in place left an empty file when the disk was full, and every later connection failed on it. Such an empty
@@ -291,7 +295,48 @@ export function tokenScript(): string { return nodeCommand(`
   }
   fs.chmodSync(dest,0o600); const token=fs.readFileSync(dest,'utf8').trim(); if(!/^[a-f0-9]{64}$/.test(token)) throw Error('invalid_managed_token');
   process.stdout.write(JSON.stringify({token}));
-`); }
+`,root); }
+
+/** The platform only supervises its own image. Start our bundle on demand, under a separate lock.
+ * Never consult the managed-container discovery code or the official launcher's run file. */
+export function isolatedStartScript(root: string, version: string, hash: string): string {
+  if (!root.endsWith("/heyclaude-x") || !/^[a-zA-Z0-9][\w.+-]{0,127}$/.test(version) || !/^[a-f0-9]{64}$/.test(hash))
+    throw Error("隔离服务配置无效");
+  return nodeCommand(`
+    await withStartLock(async()=>{
+      const version=${JSON.stringify(version)}, hash=${JSON.stringify(hash)};
+      const ready = async () => {
+        const running=await preinstalledStatus();
+        if(!running)return false;
+        if(running.configHash!==hash || running.version!==version)throw Error('config_changed');
+        process.stdout.write(JSON.stringify(running));
+        return true;
+      };
+      if(await ready())return false;
+      const config=require('node:util').parseEnv(fs.readFileSync(safe('server.env',false,false),'utf8'));
+      if(config.HEYCLAUDE_CONFIG_HASH!==hash || config.HEYCLAUDE_AUTH_MODE!=='claude-login' ||
+         dataCurrent()!==version || !bundleIntact('server/'+version).intact)throw Error('config_changed');
+      const entry=safe('server/'+version+'/server.mjs',false,false);
+      const env={PATH:process.env.PATH,LANG:'C.UTF-8',HOME:safe('home',true),TMPDIR:safe('tmp',true),
+        XDG_CACHE_HOME:safe('cache',true),HEYCLAUDE_MANAGED:'1',HEYCLAUDE_IN_CONTAINER:'1',HEYCLAUDE_EGRESS:'direct',
+        HEYCLAUDE_AUTH_MODE:'claude-login',HEYCLAUDE_NATIVE_AUTO:config.HEYCLAUDE_NATIVE_AUTO,HEYCLAUDE_CONFIG_HASH:hash,
+        HEYCLAUDE_SOCKET:preinstalledSocket(),HEYCLAUDE_RUN_FILE:safe('run/server.json'),
+        HEYCLAUDE_DATA_DIR:safe('sessions',true),HEYCLAUDE_EVENT_LOG:safe('logs/server-events.log'),
+        CLAUDE_CONFIG_DIR:safe('claude-config',true),HEYCLAUDE_SHARED_AUTH_PARENT:path.dirname(root),
+        HEYCLAUDE_TOKEN:fs.readFileSync(safe('token',false,false),'utf8').trim()};
+      safe('run/server.sock');
+      const child=require('node:child_process').spawn(process.execPath,[entry],{cwd:root,env,detached:true,stdio:'ignore'});
+      await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
+      child.unref();
+      for(let i=0;i<120;i++){
+        await new Promise(resolve=>setTimeout(resolve,100));
+        if(await ready())return false;
+        if(child.exitCode!==null || child.signalCode)break;
+      }
+      throw Error('isolated_start_failed');
+    });
+  `,root);
+}
 
 export function imageScript(): string { return nodeCommand(`
   const runtime=await detectRuntime(true);await inspectContainer(runtime,true);
@@ -945,7 +990,9 @@ function relayAuthScript(action: "status" | "logout", isolation: Isolation, vers
   `);
 }
 
-export function authScript(action: "status" | "login" | "logout", isolation: Isolation = "none", version?: string, config?: SshConnection): string {
+export function authScript(action: "status" | "login" | "logout", isolation: Isolation = "none", version?: string, config?: SshConnection, shared = false): string {
+  if (shared && (action !== "status" || isolation !== "preinstalled" || !config?.preinstalledRoot?.endsWith("/heyclaude-x")))
+    throw Error("请在官方 heyClaude 管理 Claude 登录");
   if (version !== undefined && !/^[A-Za-z0-9][\w.+-]{0,127}$/.test(version)) throw new Error("服务器版本无效");
   if (config?.egress === "relay") {
     if (action === "login") return "printf 'HEYCLAUDE_LOGIN_FAILED relay_unsupported\\n'";
@@ -965,8 +1012,10 @@ export function authScript(action: "status" | "login" | "logout", isolation: Iso
       let entry=null;
       const current=dataCurrent();
       if(current) { try { const file=safe('server/'+current+'/'+cli,false,false); if(fs.lstatSync(file).isFile()) entry=file; } catch {} }
+      ${shared ? "if(!entry)throw Error('preinstalled_cli_missing');" : ""}
       if(!entry) { entry=path.join(serverDir,cli); try { if(!fs.statSync(entry).isFile())throw Error(); } catch { throw Error('preinstalled_cli_missing'); } }
       const env={PATH:process.env.PATH,HOME:safe('auth-home',true),LANG:'C.UTF-8',TMPDIR:safe('tmp',true),XDG_CACHE_HOME:safe('auth-home/cache',true),XDG_CONFIG_HOME:safe('auth-home/config',true),XDG_DATA_HOME:safe('auth-home/data',true),CLAUDE_CONFIG_DIR:safe('claude-config',true),CLAUDE_SECURESTORAGE_CONFIG_DIR:safe('claude-config',true),BROWSER:'/bin/true'};
+      ${shared ? "env.HEYCLAUDE_SHARED_AUTH_PARENT=path.dirname(root);" : ""}
       const child=require('node:child_process').spawn(process.execPath,['--input-type=commonjs','-e',${JSON.stringify(authWorker)},${JSON.stringify(action)},entry],{env,stdio:'pipe',cwd:root});
       ` : `
       const parent=safe('server',true), link=${version ? JSON.stringify(version + (isolation === "container" ? "-c" : "")) : "fs.readlinkSync(path.join(parent,'current'))"}; if(!/^[A-Za-z0-9][\\w.+-]{0,129}$/.test(link)) throw Error('unsafe_path');

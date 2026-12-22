@@ -16,7 +16,7 @@ const day=(at:number)=>{
 };
 
 /** Keep complete statements only. Build replacement links after packing, so they never name absent records. */
-export function packBrief(data:BriefSelection,ref:()=>string,view?:BriefView) {
+export function packBrief(data:BriefSelection,ref:()=>string,view?:BriefView,budget=MAX_OVERVIEW) {
   const items:BriefItem[]=[],refs:LocalEvidence[]=[];
   const links=new Map<string,string>();
   let partial=!!(data.partial||data.changed);
@@ -26,7 +26,7 @@ export function packBrief(data:BriefSelection,ref:()=>string,view?:BriefView) {
     const row:BriefItem={...item,ref:ref(),section,...(local.record?{recordedOn:day(recordedAt??local.observedAt)}:{})};
     const cost=view?size([...items,row])+128+32*(links.size+1):size({items:[...items,row],partial:false});
     if(size(row)+(supersedes&&view==="decisions"?32:0)>MAX_EVIDENCE||
-        cost>(view?MAX_PROJECT_RESULT:MAX_OVERVIEW)){partial=true;continue;}
+        cost>(view?MAX_PROJECT_RESULT:budget)){partial=true;continue;}
     if(supersedes&&view==="decisions")links.set(row.ref,supersedes);
     items.push(row);
     refs.push({...local,ref:row.ref,section,overview:!view,limited:item.limited,conflict:item.conflict,status:item.status,asOf:item.asOf});

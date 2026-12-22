@@ -18,8 +18,9 @@ try {
     return window.heyclaude.createProject(choice!.ticket,"多语种材料",["txt"]);
   });
   await tid("projects").click();
+  await tid("sources-tab").click();
   await tid("source-entry").first().waitFor();
-  await page.getByText("范围和权限",{exact:true}).click();
+  await page.getByTestId("settings-tab").click();
   assert(await tid("enable-vector").isDisabled());
   await page.locator(".library-model > summary").click();
   await pick(folder);

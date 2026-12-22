@@ -1,3 +1,4 @@
+import {openIndexedProject} from "./fixtures/indexed-project";
 import assert from "node:assert/strict";
 import {readFileSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
@@ -36,11 +37,10 @@ try{
   await lab.shot("review-settings");
   await page.keyboard.press("Escape");
   await t("projects").click();
-  await t("add-project").click();
-  await page.getByLabel("项目名称").fill(name);
-  await t("confirm-project").click();
+  await openIndexedProject(page,name);
+  await t("sources-tab").click();
   await t("source-entry").first().waitFor();
-  await t("open-project-chat").click();
+  await t("open-project").click();
   await t("project-chip").waitFor();
   for(const user of [why,privacy]){
     await t("composer-input").fill(user);
@@ -54,6 +54,7 @@ try{
   const records=()=>page.evaluate(async p=>(await window.heyclaude.projectDecisions(p.id)).records,p);
   const review=()=>page.evaluate(p=>window.heyclaude.projectReview("local",p.id),p);
   await t("project-chip").click();
+  await t("longterm-tab").click();
   await t("history-tab").click();
   await t("include-history").click();
   await t("review-stop").waitFor();

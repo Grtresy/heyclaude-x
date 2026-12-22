@@ -8,7 +8,7 @@ import path from "node:path";
  * `kind` separates sources: "ssh" (RemoteManager) and "session" (each LiveSession's WebSocket, issue #22).
  * Lines are capped at CONNECTION_LOG_LINE_MAX bytes.
  */
-export type ConnectionLogKind = "ssh" | "session";
+export type ConnectionLogKind = "ssh" | "session" | "agent";
 export type ConnectionLogValue = string | number | boolean | null | undefined;
 export interface ConnectionLogRecord { connection?: string; event: string; [field: string]: ConnectionLogValue }
 
@@ -72,7 +72,7 @@ export class ConnectionLog {
       let size = 0;
       try {
         const current = fs.lstatSync(this.file);
-        if (!current.isFile()) return;
+        if (!current.isFile() || current.nlink!==1) return;
         size = current.size;
       } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") return; }
       if (size > 0 && size + Buffer.byteLength(line) > this.maxBytes) fs.renameSync(this.file, `${this.file}.1`);

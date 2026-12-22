@@ -1,0 +1,184 @@
+/*
+ * 阅读与打磨：正文排版、表格、代码块、公式、思考、错误、长对话导航、动效（方向 C）。
+ * 只在桌面端引入，规则见 theme/DESIGN.md；styles.css 与手机页共用，不在那里改。
+ */
+
+/* ---------- 正文 ---------- */
+.app .assistant-msg { font-size: var(--text-prose); line-height: 1.75; color: var(--color-ink-1); }
+.app .assistant-msg p { margin: .6em 0; }
+.app .assistant-msg :is(h1, h2, h3, h4) { color: var(--color-ink-1); letter-spacing: -.005em; line-height: 1.35; }
+.app .assistant-msg h1 { font-size: 1.4em; font-weight: 650; margin: 1.3em 0 .5em; }
+.app .assistant-msg h2 { font-size: 1.2em; font-weight: 650; margin: 1.3em 0 .45em; }
+.app .assistant-msg h3 { font-size: 1.06em; font-weight: 600; margin: 1.1em 0 .35em; }
+.app .assistant-msg h4 { font-size: 1em; font-weight: 600; margin: 1em 0 .3em; color: var(--color-ink-2); }
+.app .assistant-msg strong { font-weight: 600; }
+.app .assistant-msg :is(ul, ol) { padding-left: 1.35em; margin: .5em 0; }
+.app .assistant-msg li { margin: .2em 0; }
+.app .assistant-msg li::marker { color: var(--color-ink-3); }
+.app .assistant-msg blockquote { margin: .8em 0; padding: .1em 0 .1em 1em; border-left: 2px solid var(--color-line-2); color: var(--color-ink-2); }
+.app .assistant-msg hr { border: 0; border-top: 1px solid var(--color-line-1); margin: 1.6em 0; }
+.app .assistant-msg a { color: var(--color-brand); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--color-brand) 35%, transparent); text-underline-offset: 3px; }
+.app .assistant-msg a:hover { text-decoration-color: var(--color-brand); }
+.app .assistant-msg :not(pre) > code, .app .assistant-msg .file-link.inline-code { padding: 1px 5px; border-radius: 5px; font-size: .86em;
+  background: var(--color-sidebar); box-shadow: inset 0 0 0 1px var(--color-line-1); }
+.app.compact-chat .messages .assistant-msg { line-height: 1.5; }
+
+/* 表格：只用横线，表头是次要文字，数字等宽 */
+.app .assistant-msg table { margin: .9em 0; font-size: var(--text-control); font-variant-numeric: tabular-nums; border-collapse: collapse; }
+.app .assistant-msg th, .app .assistant-msg td { border: 0; border-bottom: 1px solid var(--color-line-1); padding: 7px 18px 7px 0; text-align: left; vertical-align: top; }
+.app .assistant-msg th { background: none; color: var(--color-ink-2); font-size: var(--text-small); font-weight: 600; border-bottom-color: var(--color-line-2); }
+.app .assistant-msg tr:last-child td { border-bottom-color: var(--color-line-1); }
+.app .assistant-msg :is(th, td)[align="right"] { text-align: right; padding: 7px 0 7px 18px; }
+
+/* 代码块：轻标题栏，正文在卡片里 */
+.app .code-block { border-color: var(--color-line-1); border-radius: var(--radius-md); background: var(--color-surface); margin: .9em 0; }
+.app .code-toolbar { background: transparent; border-bottom-color: var(--color-line-1); padding: var(--space-4) var(--space-6) var(--space-4) var(--space-12); color: var(--color-ink-3); }
+.app .code-toolbar .copy-button { color: var(--color-ink-3); padding: var(--space-2) var(--space-6); border-radius: var(--radius-sm); }
+.app .code-toolbar .copy-button:hover { background: var(--color-hover); color: var(--color-ink-1); }
+.app .code-block .code-scroll { padding: var(--space-12) var(--space-16); }
+
+/* 公式 */
+.app .assistant-msg .katex { font-size: 1.06em; }
+.app .assistant-msg .katex-display { margin: .9em 0; }
+
+/* 消息下方的时间与复制 */
+.app .message-time, .app .message-copy { font-size: var(--text-caption); }
+.app .message-copy { padding: var(--space-2) var(--space-6); border-radius: var(--radius-sm); background: transparent; }
+.app .message-copy:hover { background: var(--color-hover); }
+
+/* ---------- 思考：和步骤行同一种轻量写法 ---------- */
+.app .thinking-msg { font-size: var(--text-control); color: var(--color-ink-3); }
+.app .thinking-head { align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-8); margin-left: calc(-1 * var(--space-8)); border-radius: var(--radius-md); color: var(--color-ink-3); }
+.app .thinking-head:hover { background: var(--color-hover); color: var(--color-ink-2); }
+.app .thinking-icon { flex: none; display: inline-grid; place-items: center; width: 15px; color: var(--color-ink-3); }
+.app .thinking-label { font-weight: 500; color: var(--color-ink-2); }
+.app .thinking-head.streaming .thinking-label { background: linear-gradient(90deg, var(--color-ink-3) 0%, var(--color-ink-1) 45%, var(--color-ink-3) 90%) 0 0 / 220% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: hcx-shimmer 2.4s linear infinite; }
+.app .thinking-first { font-style: normal; color: var(--color-ink-3); }
+.app .thinking-toggle { font-size: var(--text-caption); }
+.app .thinking-body { margin: var(--space-2) 0 var(--space-8) 7px; padding: var(--space-2) 0 var(--space-2) 22px; border-left: 1px solid var(--color-line-1);
+  font-size: var(--text-small); line-height: 1.65; color: var(--color-ink-2); }
+
+/* ---------- 错误：一张安静的卡片，不是整块红底 ---------- */
+.app .error-msg { display: flex; align-items: flex-start; gap: var(--space-10); padding: var(--space-10) var(--space-12); border-radius: var(--radius-md);
+  background: var(--color-bad-soft); border: 1px solid color-mix(in srgb, var(--color-bad) 22%, transparent); color: var(--color-ink-1); font-size: var(--text-control); line-height: 1.6; }
+.app .error-msg > svg { flex: none; margin-top: 2px; color: var(--color-bad); }
+.app .notice-msg { background: transparent; border: 1px solid var(--color-line-1); color: var(--color-ink-2); }
+
+/* ---------- 长对话导航 ---------- */
+.app .turn-block[data-rail-reveal] { content-visibility: visible; }
+.app .turn-rail { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 3; display: flex; flex-direction: column; gap: 3px;
+  max-height: 60%; padding: var(--space-6) var(--space-4); border-radius: var(--radius-pill); }
+.app .turn-rail button { position: relative; display: block; flex: 1 1 0; min-height: 3px; max-height: 14px; width: 18px; padding: 0; background: none; }
+.app .turn-rail button::before { content: ""; position: absolute; right: 2px; top: 50%; width: 8px; height: 2px; margin-top: -1px; border-radius: 1px;
+  background: var(--color-line-2); transition: width var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out); }
+.app .turn-rail button:hover::before, .app .turn-rail button:focus-visible::before { width: 14px; background: var(--color-ink-2); }
+.app .turn-rail button.current::before { width: 14px; background: var(--color-ink-1); }
+.app .turn-tip { display: none; position: absolute; right: 24px; top: 50%; transform: translateY(-50%); width: max-content; max-width: 280px; padding: var(--space-6) var(--space-10);
+  border: 1px solid var(--color-line-1); border-radius: var(--radius-md); background: var(--color-surface); box-shadow: var(--float-shadow);
+  font-size: var(--text-small); color: var(--color-ink-1); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.app .turn-tip b { margin-right: var(--space-8); color: var(--color-ink-3); font-weight: 500; font-variant-numeric: tabular-nums; }
+.app .turn-rail button:is(:hover, :focus-visible) .turn-tip { display: block; animation: hcx-fade var(--duration-fast) var(--ease-out); }
+.app .conversation-main:has(.side-pane) .turn-rail { right: 4px; }
+
+/* ---------- 设置：选中项不用品牌色 ---------- */
+.app .settings-nav button[aria-selected="true"] { background: var(--color-hover); color: var(--color-ink-1); }
+.app .settings-nav button svg { color: var(--color-ink-3); }
+.app .settings-nav button[aria-selected="true"] svg { color: var(--color-ink-1); }
+
+/* ---------- 动效：出现时轻轻淡入，位移不超过 4px ---------- */
+@keyframes hcx-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes hcx-drop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes hcx-slide { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
+@keyframes hcx-rise { from { opacity: 0; transform: translateY(6px) scale(.985); } to { opacity: 1; transform: none; } }
+.app .header-menu:popover-open, .app .session-menu, .app .file-menu { animation: hcx-drop var(--duration-base) var(--ease-out); }
+.app :is(.mode-options, .context-popover, .file-picker, .environment-menu, .fork-popover), .app .cost-details:popover-open { animation: hcx-pop var(--duration-base) var(--ease-out); }
+.app .side-pane { animation: hcx-slide var(--duration-slow) var(--ease-out); }
+.app .overlay { animation: hcx-fade var(--duration-base) var(--ease-out); }
+.app .overlay > :is(.dialog, section, .pending-review) { animation: hcx-rise var(--duration-slow) var(--ease-out); }
+.app .operation-card, .app .agent-body, .app .call-row .tool-body, .app .thinking-body { animation: hcx-fade var(--duration-base) var(--ease-out); }
+.app .toast { animation: hcx-rise var(--duration-base) var(--ease-out); }
+.app :is(.icon-button, .title-trigger, .session-row, .sidebar-primary button, .tool-head, .operation-summary, .thinking-head, .account-trigger) {
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out); }
+.app [aria-expanded="true"] > .row-chevron { transition: transform var(--duration-fast) var(--ease-out); }
+.app .user-msg[data-user-turn] { scroll-margin-top: 16px; }
+
+/* 设置：改动即时生效，底栏只有保存状态和「完成」 */
+.app .connection-dialog > .dialog-actions .save-status { margin-right: auto; color: var(--color-ink-3); }
+
+/* ---------- 走查修正（2026-12） ---------- */
+/* 侧栏开关：展开是常态，不画成按下 */
+.app .surface-bar .nav-toggle[aria-expanded="true"]:not(:hover) { background: transparent; }
+/* 选中项用中性色，不借品牌色：模式菜单、服务器列表、文件预览切换、主题与密度卡片、提问选项 */
+.app .mode-options button.on { background: var(--color-hover); color: var(--color-ink-1); }
+.app .connection-choice.selected { background: var(--color-hover); color: var(--color-ink-1); }
+.app .file-modes button[aria-pressed="true"] { background: var(--color-hover); color: var(--color-ink-1); }
+.app .dialog .theme-card:has(:checked), .app .density-sample.selected { border-color: var(--color-ink-2); box-shadow: inset 0 0 0 1px var(--color-ink-2); }
+.app .density-sample.selected .density-label { background: var(--color-hover); color: var(--color-ink-1); }
+.app .theme-caption input { accent-color: var(--color-ink-1); }
+.app .question-option.selected { background: var(--color-hover); border-color: var(--color-ink-2); }
+.app .question-option input { accent-color: var(--color-ink-1); }
+/* 输入框工具条：模型、模式、上下文同一层级（全部放行仍用红色） */
+.app .composer-options :is(.composer-model, .model-trigger, .mode-trigger:not(.bypass)) { font-size: var(--text-small); font-weight: 400; color: var(--color-ink-2); }
+/* 不小于 11px */
+.app .icon-button small, .app .step-chip.mono, .app .next-queue-head, .app kbd { font-size: var(--text-caption); }
+/* 点击区域：外观不变，可点范围至少 24px 高 */
+.app .sidebar .group-heading { min-height: 24px; padding: 2px var(--space-4); margin-left: calc(-1 * var(--space-2)); border-radius: var(--radius-sm); }
+.app .sidebar .group-heading:hover { background: var(--color-hover); }
+.app .surface-bar .project-chip > button:last-child { display: grid; place-items: center; min-width: 24px; min-height: 24px; }
+.app .code-toolbar .copy-button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 24px; }
+.app .context-meter { min-width: 28px; min-height: 24px; justify-content: center; }
+.app .next-queue-delete { width: 24px; height: 24px; }
+.app .agent-brief summary { display: inline-flex; align-items: center; min-height: 24px; }
+.app .delivery-note .link, .app .next-queue-actions .link { display: inline-flex; align-items: center; min-height: 24px; }
+/* 待发队列的操作：中性文字按钮，不用品牌色链接 */
+.app .next-queue-actions .link { padding: 0 var(--space-6); border-radius: var(--radius-sm); color: var(--color-ink-2); text-decoration: none; }
+.app .next-queue-actions .link:hover:enabled { background: var(--color-hover); color: var(--color-ink-1); }
+/* 标识 */
+.app .welcome-title svg { width: 40px; height: 40px; }
+.app .conversation-empty .mark { display: grid; place-items: center; color: var(--color-brand-mark); }
+.app .account-avatar { color: light-dark(#9c4526, var(--color-brand)); }
+.app .session-cost > button { display: inline-grid; place-items: center; min-width: 24px; min-height: 24px; }
+
+/* ---------- 可读性改版（2026-12）：对话页 ---------- */
+/* D4：错误卡、通知卡上默认折叠的「诊断信息」 */
+.app .error-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.app .diagnostic { white-space: normal; font-size: var(--text-small); color: var(--color-ink-2); }
+.app .diagnostic summary { width: fit-content; line-height: 24px; cursor: pointer; color: var(--color-ink-2); }
+.app .diagnostic summary:hover { color: var(--color-ink-1); }
+.app .diagnostic pre { margin: var(--space-4) 0 0; padding: var(--space-8) var(--space-12); border-radius: var(--radius-sm); background: var(--color-surface);
+  font: var(--text-small)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-ink-1); }
+.app .notice-msg .diagnostic { margin-top: var(--space-4); }
+/* B1、B2：本轮资料。引用编号用中性色；原文已不可查看的条目不可点 */
+.app .evidence-mark { color: var(--color-ink-2); background: var(--color-hover); }
+.app button.evidence-mark:hover { color: var(--color-ink-1); background: var(--color-line-2); }
+.app .evidence-mark.gone { color: var(--color-ink-2); background: transparent; box-shadow: inset 0 0 0 1px var(--color-line-2); cursor: default; }
+.app .evidence-tools button { min-height: 28px; }
+.app .evidence-tools .evidence-toggle svg:first-child { color: var(--color-ink-2); }
+.app .evidence-row > span:first-child { color: var(--color-ink-2); }
+.app .evidence-row.gone { cursor: default; color: var(--color-ink-2); }
+.app .evidence-row.gone:hover { background: transparent; }
+.app .evidence-list .evidence-heading { display: block; margin-bottom: var(--space-4); font-weight: 600; color: var(--color-ink-1); }
+.app .evidence-check-row { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-8); line-height: 1.5; color: var(--color-ink-2); }
+.app .evidence-check-row span:first-child { flex: 1; color: var(--color-ink-1); }
+.app .evidence-check .caution span:last-of-type { color: var(--color-warn); }
+/* D7：费用明细里缓存相关的数据默认折叠 */
+.app .cost-details small { display: block; font-size: var(--text-caption); }
+.app .cost-cache summary { width: fit-content; line-height: 24px; cursor: pointer; font-size: var(--text-small); color: var(--color-ink-2); }
+.app .cost-cache summary:hover { color: var(--color-ink-1); }
+.app .cost-cache dl { margin: var(--space-4) 0; }
+.app .cost-cache small { margin-top: var(--space-4); }
+.app .readonly-bar .link { display: inline-flex; align-items: center; min-height: 24px; }
+.app .message-copy { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; }
+/* E2、E11：菜单里的对勾用图标；手填型号收进「其他型号…」 */
+.app .mode-options button > span { display: inline-flex; align-items: center; gap: var(--space-4); }
+.app .model-options .model-other { font-size: var(--text-small); color: var(--color-ink-2); }
+.app .model-options .model-other:hover { color: var(--color-ink-1); }
+/* E5：位置对话框（挂在 body 下，不在 .app 里） */
+.location-dialog .location-title { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
+.location-dialog .location-back { display: inline-flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-8) var(--space-4) var(--space-4); }
+.location-dialog .location-back svg { transform: scaleX(-1); }
+.location-dialog .location-inline { display: inline-flex; align-items: center; width: auto; min-height: 24px; margin-left: var(--space-8); padding: 0 var(--space-8); font-size: var(--text-control); vertical-align: baseline; }
+/* 回答里的引用编号很小，把可点击范围向外扩到约 24px，外观不变 */
+.app button.evidence-mark { position: relative; }
+.app button.evidence-mark::after { content: ""; position: absolute; inset: -3px; }

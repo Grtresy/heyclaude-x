@@ -18,7 +18,7 @@ export function withSideCommand(commands: SessionAux["commands"], view: Pick<Ses
  * session's running totals, which the next turn's line reports (and marks, see turnSideQuestionsText).
  */
 export const SIDE_COST_NOTE = "这次请求的费用计入本会话，记在下一轮的用量里";
-const SIDE_COST_TITLE = "旁路问题由本会话的 Claude Code 进程向模型多发一次请求（带着目前的对话，能用上提示缓存）。Claude Code 不单独报这次请求的 token 数，只加进会话累计，所以它显示在下一轮结束时的费用和 token 里。";
+const SIDE_COST_TITLE = "「顺便问一句」由本会话的 Claude Code 向模型多发一次请求（带着目前的对话，能用上提示缓存）。Claude Code 不单独报这次请求的 token 数，只加进会话累计，所以它显示在下一轮结束时的费用和 token 里。";
 
 /**
  * The card: the question, “正在回答…”, then the answer (Markdown, as a reply is rendered), with 复制 and 关闭. Esc closes
@@ -30,10 +30,10 @@ export function SideQuestionCard({ card, localId, onError }: { card: SideCard; l
   useEffect(() => { if (copied) { const timer = setTimeout(() => setCopied(false), 1800); return () => clearTimeout(timer); } }, [copied]);
   useEffect(() => { setCopied(false); }, [card.id]);
   const close = () => { void api.dismissSide(localId).catch(onError); };
-  return <section className={`side-question ${card.state}`} data-testid="side-question" aria-label="旁路问题" tabIndex={-1}
+  return <section className={`side-question ${card.state}`} data-testid="side-question" aria-label="顺便问一句" tabIndex={-1}
     onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }}>
     <header>
-      <span className="side-question-label">旁路快问 · 不进入对话上下文</span>
+      <span className="side-question-label">顺便问一句（不进入对话）</span>
       {card.state === "done" && <button className="link" data-testid="side-question-copy"
         onClick={() => { void navigator.clipboard.writeText(card.answer).then(() => setCopied(true)).catch(onError); }}>{copied ? "已复制" : "复制"}</button>}
       <button className="link muted" data-testid="side-question-close" onClick={close}>关闭</button>

@@ -57,7 +57,8 @@ try {
   await shot("s1-catchup-session");
 
   // 2. unattended run that needs approval
-  await page.getByLabel("侧栏服务器").selectOption(":tasks");
+  await page.getByTestId("account-trigger").click();
+  await page.getByRole("menuitem", { name: "定时任务" }).click();
   await page.locator(".task-row", { hasText: "上传报告" }).getByRole("button", { name: "立即运行" }).click();
   await waitFor("needs_input", () => task("t-upload")?.lastStatus === "needs_input", 30_000);
   await page.click(".tasks-dialog >> text=关闭");
@@ -74,7 +75,8 @@ try {
   await shot("s3-after-away");
 
   // 3. create a task through the form
-  await page.getByLabel("侧栏服务器").selectOption(":tasks");
+  await page.getByTestId("account-trigger").click();
+  await page.getByRole("menuitem", { name: "定时任务" }).click();
   await page.click("text=＋ 新建任务");
   await page.fill(".task-form input >> nth=0", "每 15 分钟检查");
   await page.fill(".task-form textarea", "看一下有没有新文件");

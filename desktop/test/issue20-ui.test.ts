@@ -60,7 +60,7 @@ test("working line describes the active calls and keeps thinking between them re
     ["edit_file", { path: "a.ts" }, "正在编辑 a.ts…"], ["write_file", { path: "b.ts" }, "正在编辑 b.ts…"],
     ["notebook_edit", { path: "a.ipynb" }, "正在编辑 a.ipynb…"], ["grep", { pattern: "foo" }, "正在搜索 “foo”…"],
     ["glob", { pattern: "*.ts" }, "正在搜索 “*.ts”…"], ["web_search", { query: "foo" }, "正在搜索 “foo”…"],
-    ["web_fetch", { url: "https://example.com/a?q=b" }, "正在抓取 example.com…"], ["agent", { description: "审查" }, "子任务：审查"],
+    ["web_fetch", { url: "https://example.com/a?q=b" }, "正在抓取 example.com…"], ["agent", { description: "审查" }, "子代理：审查"],
     ["monitor", { command: "tail log" }, "正在运行 tail log…"], ["lsp", {}, "正在查询代码…"],
   ];
   for (const [name, input, expected] of cases) assert.equal(label([{ ...bash, name, input }]), expected);
@@ -144,14 +144,14 @@ test("settings show one switch per notification kind; the sidebar offers groupin
     selectedConnectionId: "c", notifications: { done: false } } as Settings;
   Object.defineProperty(window, "sessionStorage", { configurable: true, value: { getItem: () => "notifications" } });
   t.after(() => Reflect.deleteProperty(window, "sessionStorage"));
-  const html = renderToStaticMarkup(createElement(SettingsDialog, { settings, onClose: fail, onSave: async () => {} }));
+  const html = renderToStaticMarkup(createElement(SettingsDialog, { settings, onClose: fail }));
   for (const id of ["done", "failed", "approval", "question", "scheduled", "connection"]) assert.match(html, new RegExp(`data-testid="notify-${id}"`));
   assert.match(html, /<input[^>]*type="checkbox"[^>]*data-testid="notify-done"\/>/, "off as saved");
   assert.match(html, /<input[^>]*type="checkbox"[^>]*data-testid="notify-failed" checked=""\/>/);
   const sidebar = renderToStaticMarkup(createElement(Sidebar, { sessions: [session("a", "/w/alpha", 1000)], ready: true, searchRef: { current: null },
     onStart: fail, onSettings: fail, onTasks: fail, onError: fail, prefs: { groupBy: "project", pinnedSessions: [], pinnedProjects: ["/w/alpha"] }, onPrefs: fail }));
   assert.match(sidebar, /aria-label="分组方式"/);
-  assert.match(sidebar, /aria-label="取消置顶项目：alpha"/);
+  assert.match(sidebar, /aria-label="取消置顶文件夹：alpha"/);
 });
 
 test("notification switches and sidebar preferences are read back cleaned", () => {
@@ -186,8 +186,8 @@ test("collapsed groups are read independently per server and the footer exposes 
       onStart: fail, onSettings: fail, onTasks: fail, onError: fail }));
     assert.match(html("one"), /class="group-heading" aria-expanded="false"/);
     assert.doesNotMatch(html("one"), /管理会话：会话 child/);
-    assert.match(html("one"), /aria-label="查看其他服务器待确认的会话">2</);
+    assert.match(html("one"), /aria-label="查看其他服务器上等你处理的会话"[^>]*>2</);
     assert.match(html("two"), /管理会话：会话 child/);
-    assert.doesNotMatch(html("two"), /查看其他服务器待确认的会话/);
+    assert.doesNotMatch(html("two"), /查看其他服务器上等你处理的会话/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

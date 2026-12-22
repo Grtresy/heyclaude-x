@@ -1,8 +1,9 @@
-// Formulas: the remark and rehype plugins that turn `$$…$$` and ```math blocks into KaTeX markup. This module (and
+// Formulas: the remark and rehype plugins that render inline and display formulas with KaTeX. This module (and
 // KaTeX with it) is imported only when a message or a previewed file holds a formula; see math-loader.ts.
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import type { Options } from "react-markdown";
+import { INLINE_MATH, isNumberOnly } from "./math-loader";
 
 type Plugins = NonNullable<Options["remarkPlugins"]>;
 
@@ -29,6 +30,53 @@ function displayMathAlone() {
     });
   };
   return (tree: MdNode) => visit(tree);
+}
+
+interface Position { start: { offset?: number }; end: { offset?: number } }
+const unescape = (raw: string) => raw.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+const inlineMathNode = (value: string): MdNode => ({ type: "inlineMath", value,
+  data: { hName: "code", hProperties: { className: ["language-math", "math-inline"] }, hChildren: [{ type: "text", value }] } });
+
+/**
+ * Strict inline `$…$` (see INLINE_MATH). Markdown has already removed backslash escapes from a text node, which LaTeX
+ * needs (`\{`); so the source of the node is used whenever it differs from the text only by those escapes.
+ */
+function inlineDollarMath() {
+  return (tree: MdNode, file: { value?: unknown }) => {
+    const source = typeof file?.value === "string" ? file.value : undefined;
+    const split = (node: MdNode): MdNode[] | undefined => {
+      const parsed = node.value ?? "";
+      if (!parsed.includes("$")) return undefined;
+      const pos = node.position as Position | undefined;
+      const raw = source !== undefined && pos?.start.offset !== undefined && pos.end.offset !== undefined ? source.slice(pos.start.offset, pos.end.offset) : undefined;
+      const fromRaw = raw !== undefined && raw !== parsed && unescape(raw) === parsed;
+      const text = fromRaw ? raw! : parsed;
+      const plain = (t: string): MdNode => ({ type: "text", value: fromRaw ? unescape(t) : t });
+      const parts: MdNode[] = [];
+      let at = 0;
+      for (const m of text.matchAll(INLINE_MATH)) {
+        if (isNumberOnly(m[1])) continue;
+        if (m.index! > at) parts.push(plain(text.slice(at, m.index)));
+        parts.push(inlineMathNode(m[1]));
+        at = m.index! + m[0].length;
+      }
+      if (!parts.length) return undefined;
+      if (at < text.length) parts.push(plain(text.slice(at)));
+      return parts;
+    };
+    const visit = (node: MdNode) => {
+      const children = node.children;
+      if (!children) return;
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (child.type === "text") {
+          const parts = split(child);
+          if (parts) { children.splice(i, 1, ...parts); i += parts.length - 1; }
+        } else if (child.type !== "inlineCode" && child.type !== "code" && child.type !== "math" && child.type !== "inlineMath" && child.type !== "html") visit(child);
+      }
+    };
+    visit(tree);
+  };
 }
 
 interface HtmlNode { type: string; tagName?: string; value?: string; properties?: { className?: unknown }; children?: HtmlNode[] }
@@ -76,6 +124,9 @@ function katexOnce() {
 /** How many formulas are kept, for the tests. */
 export const renderedFormulas = () => rendered.size;
 
-/** A single `$` is never math: shell variables and prices are everywhere in these conversations. */
-export const remarkMathPlugins: Plugins = [[remarkMath, { singleDollarTextMath: false }], displayMathAlone];
+/**
+ * remark-math's own single `$` stays off: it would read “$5 和 $10” as a formula. Inline `$…$` comes from the stricter
+ * inlineDollarMath instead, after displayMathAlone so a lone `$x$` paragraph stays inline.
+ */
+export const remarkMathPlugins: Plugins = [[remarkMath, { singleDollarTextMath: false }], displayMathAlone, inlineDollarMath];
 export const rehypeMathPlugins: Plugins = [katexOnce];

@@ -14,8 +14,7 @@ function off(text:string) {
   if(!entry)return false;
   const [key,row]=entry;
   if(row.code)return row.memoryOff===true&&row.code.options.memoryOff===true;
-  const file=JSON.parse(readFileSync(path.join(storage,"chat-workspaces.json"),"utf8"));
-  return file.rows.some((r:{draftId:string;options?:{memoryOff?:boolean}})=>key==="chat:"+r.draftId&&r.options?.memoryOff);
+  return key.startsWith("chat:")&&row.memoryOff===true;
 }
 const row=(text:string)=>all().find(r=>r.text===text);
 const wait=async(f:()=>boolean)=>{

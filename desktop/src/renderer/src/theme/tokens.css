@@ -1,0 +1,70 @@
+/*
+ * HCX 设计 token（桌面端单一真源）。规则见同目录 DESIGN.md。
+ *
+ * 只定义 styles.css 还没有的东西：按职责命名的颜色、状态色、遮罩、动效和布局尺寸。
+ * 字号（--text-*）、间距（--space-*）、圆角（--radius-*）、阴影（--*-shadow）沿用 styles.css :root，
+ * 因为手机页也引入 styles.css，那里的值不能只在桌面端改。
+ * 新代码只用这里的 --color-* 名称；--bg、--ink、--accent 等旧名由 custom/desktop.css 映射到这里，逐步淘汰。
+ */
+:root {
+  /* 表面：从底到顶 */
+  --color-bg: light-dark(#faf9f6, #242422);          /* 主区背景 */
+  --color-sidebar: light-dark(#f3f2ed, #1d1d1b);     /* 侧栏、次级面板 */
+  --color-surface: light-dark(#fffefa, #30302e);     /* 卡片、输入框、浮层 */
+  --color-hover: light-dark(#eae9e2, #393934);       /* 悬停与选中底色 */
+
+  /* 文字 */
+  --color-ink-1: light-dark(#292925, #edece9);       /* 正文、标题 */
+  --color-ink-2: light-dark(#605f58, #c4c2bd);       /* 次要文字、图标 */
+  --color-ink-3: light-dark(#67655c, #aba99f);       /* 说明、时间、占位（浅色在侧栏、选中行上也 ≥ 4.5:1） */
+
+  /* 线 */
+  --color-line-1: light-dark(#e5e4dc, #3f3f39);      /* 分隔线、卡片边 */
+  --color-line-2: light-dark(#d9d7ce, #53534e);      /* 输入框边、强调边 */
+  --color-line-focus: light-dark(#b6b2a6, #767367);  /* 输入框获得焦点 */
+
+  /* 品牌（赭陶）：只给主操作、品牌标识和未读提示，不表达“需要处理” */
+  --color-brand: light-dark(#b35231, #e88b69);
+  --color-brand-strong: light-dark(#bd5939, #bd5939); /* 实心品牌按钮底色，上面放白字 */
+  --color-brand-mark: light-dark(#b35231, #e88b69);   /* 标识「交汇」 */
+  --color-brand-ink: light-dark(#ffffff, #241a16);    /* 品牌色上的文字 */
+  --color-brand-soft: light-dark(#f9eee9, #4a3226);
+
+  /* 语义 */
+  --color-attn: light-dark(#8f5400, #e7aa4e);        /* 需要你处理：审批、提问、待确认（浅色在各种底上 ≥ 5:1） */
+  --color-attn-soft: light-dark(#fcf1dd, #352b1a);
+  --color-attn-line: light-dark(#eacb92, #6a5326);
+  --color-ok: light-dark(#3c7a4f, #7fbf8f);
+  --color-ok-soft: light-dark(#e4f0e6, #2c3b30);
+  --color-warn: light-dark(#855b0e, #e0b45a);   /* 浅色在各种底上 ≥ 5:1 */
+  --color-warn-soft: light-dark(#fbf0d8, #43391f);
+  --color-bad: light-dark(#b23a32, #e98078);
+  --color-bad-soft: light-dark(#f8e1df, #4a2b28);
+  --color-bad-text: light-dark(#a03725, #ff9c87);    /* 浅底上的危险文字 */
+  --color-confirmed: light-dark(#2a6b48, #abdcc6);   /* 已确认的记录 */
+  --color-confirmed-soft: light-dark(#e5efe9, #223931);
+  --color-focus: light-dark(#357fc2, #79ace4);       /* 键盘焦点环 */
+
+  /* 会话状态点（侧栏） */
+  --color-status-waiting: #e8833a;                   /* 等你回复 */
+  --color-status-unread: #3b82f6;                    /* 已完成未查看 */
+
+  /* 遮罩与阴影 */
+  --color-scrim: rgb(20 18 14 / .32);                /* 所有模态的背景遮罩 */
+  --shadow-composer-top: 0 -3px 15px #29211204;
+  --shadow-composer-bottom: 0 9px 17px -12px #29190922;
+  --shadow-dialog-large: 0 20px 88px #17150d32, 0 2px 14px #17150d12;
+  --shadow-sheet: 0 16px 70px #0002;
+  --shadow-hairline: 0 1px 2px #0000000c;
+
+  /* 动效：状态切换用 fast，面板和浮层用 base，大块位移用 slow */
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 260ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --ease-in-out: cubic-bezier(.4, 0, .2, 1);
+
+  /* 布局 */
+  --layout-sidebar: 248px;
+  --layout-reading: 760px;
+}

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { expireSavedPeerMessages } from "../shared/peer-messages";
 import path from "node:path";
 import { resolveSessionConnection, sessionConnectionMeta } from "./session-connection";
@@ -40,6 +40,7 @@ export class TranscriptStore {
   private entries?: Map<string, IndexEntry>;
   private indexTimer?: NodeJS.Timeout;
   private indexDirty = false;
+  private listed = false;
   private indexDelayMs: number;
 
   constructor(readonly directory: string, options: { indexDelayMs?: number } = {}) {
@@ -73,6 +74,38 @@ export class TranscriptStore {
     }) ?? null;
   }
 
+  /** Single-link preview. Never walk unrelated transcripts to render a chip. */
+  metadata(id: string, connections: Connection[]): SessionMeta | undefined {
+    if (!idOk(id) || !existsSync(this.directory)) return;
+    const file = path.join(this.directory, id + ".json");
+    const stat = statSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile()) return;
+    let entry = this.index().get(id);
+    if (!entry || entry.mtimeMs !== stat.mtimeMs || entry.size !== stat.size) {
+      const saved = this.load(id);
+      if (!saved || !validMeta(saved.meta, id)) return;
+      this.remember(saved, file);
+      entry = this.index().get(id);
+    }
+    if (!entry) return;
+    const { meta, serverIdentity } = entry;
+    return sessionConnectionMeta(meta, resolveSessionConnection(connections, meta.connectionId, serverIdentity, meta.connectionName));
+  }
+
+  /** Inventory for an explicit memory preview. Never repair the sidebar index or open another project's transcript.
+   * A matching index entry only allows a candidate to be checked. The original must still pass the scope checks. */
+  memoryInventory(): SessionMeta[] {
+    const rows:SessionMeta[]=[];
+    for(const [id,entry] of this.index()){
+      try {
+        const stat=lstatSync(path.join(this.directory,id+".json"));
+        if(stat.isFile()&&stat.nlink===1&&stat.size===entry.size&&stat.mtimeMs===entry.mtimeMs)
+          rows.push({...entry.meta});
+      } catch { /* Missing and inaccessible items cannot be enrolled. */ }
+    }
+    return rows;
+  }
+
   list(connections?: Connection[]): SessionMeta[] {
     if (!existsSync(this.directory)) return [];
     const entries = this.index();
@@ -96,6 +129,17 @@ export class TranscriptStore {
     }
     for (const id of [...entries.keys()]) if (!seen.has(id)) { entries.delete(id); changed = true; }
     if (changed) this.scheduleIndexWrite();
+    this.listed = true;
+    return this.indexRows(connections);
+  }
+
+  /** Reuse the sidebar inventory while typing. The search worker rechecks each file and owner. */
+  searchInventory(connections: Connection[]) {
+    return this.listed ? this.indexRows(connections) : this.list(connections);
+  }
+
+  private indexRows(connections?: Connection[]): SessionMeta[] {
+    const entries = this.index();
     return [...entries.values()].map(({ meta, serverIdentity }) => connections
       ? sessionConnectionMeta(meta, resolveSessionConnection(connections, meta.connectionId, serverIdentity, meta.connectionName)) : { ...meta }).sort((a, b) => b.updatedAt - a.updatedAt);
   }

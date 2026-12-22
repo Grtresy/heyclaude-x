@@ -3,16 +3,17 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import path from "node:path";
 import { assertWorkspaceAllowed, isPathWithin } from "../../../../src/client/workspace-safety";
 import { serverKey } from "../../../../src/client/server-key";
-import type { ChatDraft, ConversationScope, DraftOptions, RetainedWorkspace } from "../../shared/types";
+import type { DraftSummary, ChatDraft, ConversationScope, DraftOptions, RetainedWorkspace } from "../../shared/types";
+import { DraftStore } from "../drafts";
 import { writePrivateAtomic } from "../state-files";
 
 export const uuid = (s: unknown): s is string =>
   typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(s);
 
-export function managedRoots(userData: string, testing = false): [string, string] {
+export function managedRoots(userData: string, testing = false): [string, string, ...string[]] {
   // Never use a real profile or another test's root in isolated desktop tests.
   const base = testing ? userData + "-Chat" : path.join(path.dirname(userData), "HeyWorkspace");
-  return [base, base + "-dev"];
+  return [base, base + "-dev", ...(!testing&&path.basename(userData)==="heyClaude X"?[userData+"-Chat"]:[])];
 }
 
 type Allocation = {
@@ -32,7 +33,7 @@ type Allocation = {
 };
 
 export type ChatLaunch = { workspace: string; scope: ConversationScope; park: (sessionId: string) => void; optOut: (options: DraftOptions) => void; cancel: (deleting?:boolean) => void; seal: () => void };
-const invalid = "独立目录不存在或身份已改变，保留原对话。请恢复原目录或新建 Chat。";
+const invalid = "独立目录不存在或身份已改变，保留原对话。请恢复原目录或新建对话。";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 function checkDirectory(file: string, create = false) {
@@ -54,7 +55,8 @@ export class ChatWorkspaces {
   private readonly launches = new Map<string, { requestId: string; promise: Promise<void> }>();
 
   constructor(private readonly owner: string, private readonly file: string, private readonly root: string,
-    private readonly userData: string, private readonly endpoint: () => string) {
+    private readonly userData: string, private readonly endpoint: () => string,
+    private readonly drafts:DraftStore) {
     this.parent = path.join(root, digest(serverKey(owner)).slice(0, 32));
     const data = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { version: 1, rows: [] };
     if (data.version !== 1 || !Array.isArray(data.rows) || !data.rows.every((r: Allocation) =>
@@ -74,6 +76,17 @@ export class ChatWorkspaces {
     }
     // A send is impossible before seal() has durably changed 'starting' to 'sent'.
     for (const row of this.rows) if (row.state === "starting") row.state = row.holders.length ? "sent" : "draft";
+    // Publish each migration before dropping its legacy source. Retry after interruption is idempotent.
+    if(this.rows.some(r=>r.options)){
+      for(const row of this.rows){
+        if(!row.options||row.state==="sent"||row.state==="discarded")continue;
+        const key="chat:"+row.draftId;
+        if(!drafts.preferences(key))drafts.savePreferences(key,{...row.options,
+          memoryOff:row.options.memoryOff||drafts.memoryOff(key)});
+      }
+      drafts.flushChecked();
+      this.write(rows=>rows.map(({options,...row})=>row));
+    }
   }
 
   recoverInterrupted(move:(from:string,to:string,later:()=>string)=>boolean) {
@@ -82,11 +95,12 @@ export class ChatWorkspaces {
       const allocate=()=>{
         if(!this.current(row))throw new Error("原连接已变化，无法继续保存这份草稿");
         const sibling=this.prepare(row.projectId,new Set(),true);
-        if(row.options)this.setOptions(sibling.draftId,{...row.options,mode:row.options.mode==="bypass"?"ask":row.options.mode});
+        const options=this.drafts.preferences("chat:"+row.draftId);
+        if(options)this.setOptions(sibling.draftId,options);
         return "chat:"+sibling.draftId;
       };
       const sibling=allocate();
-      if (!move(row.pendingSession,sibling,allocate)) this.discard(sibling.slice(5));
+      if (!move(row.pendingSession,sibling,allocate)) { this.discard(sibling.slice(5)); this.drafts.delete(sibling); }
       this.update(row,{pendingSession:undefined});
     }
   }
@@ -160,15 +174,64 @@ export class ChatWorkspaces {
     });
     return { files, imports: files.map(f => f.name), revision };
   }
+  private draftGroups(active: Allocation, skip: Set<string>) {
+    const groups = new Map<string, { summary: DraftSummary; ids: string[] }>();
+    for (const row of this.candidates(active.projectId,skip)) {
+      if (row.pendingSession) continue;
+      const key = "chat:"+row.draftId;
+      const text = this.drafts.get(key);
+      const image = this.drafts.imageReference(key);
+      // Inspect only the top level. Never read image bytes or traverse other drafts' trees.
+      let names: string[] = [];
+      let unavailable = false;
+      if (row.fingerprint) {
+        try { names = readdirSync(this.checked(row)).sort(); }
+        catch { unavailable = true; }
+      }
+      const title = text.trim().replace(/\s+/g," ");
+      if (!title && !image && !names.length && !unavailable) continue;
+      const preview = [title && Array.from(title.slice(0,160)).slice(0,80).join(""),
+        image && "图片", unavailable ? "目录不可用" : names.length && (names.length===1 ? names[0] : names.length+" 个文件")
+      ].filter(Boolean).join(" · ");
+      // Only plain text can be compared without inspecting attachment contents.
+      const unique = image || names.length || unavailable ? row.draftId : undefined;
+      const signature = digest(JSON.stringify([text,this.drafts.preferences(key),this.drafts.memoryOff(key),
+        unique,image,names,unavailable]));
+      const group = groups.get(signature);
+      if (group) {
+        group.ids.push(row.draftId);
+        group.summary.copies++;
+      } else {
+        groups.set(signature,{ids:[row.draftId],summary:{
+          id:row.draftId,updatedAt:row.updatedAt,preview,copies:1,version:""
+        }});
+      }
+    }
+    for (const [signature,{summary,ids}] of groups) summary.version=digest(JSON.stringify([signature,ids]));
+    return [...groups.values()].filter(group=>!group.ids.includes(active.draftId));
+  }
+
+  discardOther(activeId:string, expected:DraftSummary, skip:Set<string>) {
+    const active=this.draft(activeId);
+    const group=this.draftGroups(active,skip).find(({summary}) =>
+      summary.id===expected.id && summary.version===expected.version && summary.copies===expected.copies);
+    if (!group || skip.has(activeId) || group.ids.some(id=>this.busy.has(id)))
+      throw new Error("草稿已变化或正在使用，请重新打开后确认");
+    const ids=new Set(group.ids);
+    this.write(rows=>rows.filter(r=>!ids.has(r.draftId)||r.fingerprint).map(r=>
+      ids.has(r.draftId)?{...r,state:"discarded",updatedAt:Date.now()}:r));
+    for (const id of ids) this.drafts.delete("chat:"+id);
+    this.drafts.confirmDeletion();
+  }
+
   info(id: string, skip = new Set<string>()): ChatDraft {
     const r = this.draft(id);
-    const other = this.candidates(r.projectId,skip).filter(row => row !== r);
-    const base = { draftId:id, connectionId:this.owner, projectId:r.projectId, options:r.options,
-      others:other.map(row => ({id:row.draftId,updatedAt:row.updatedAt})) };
+    const base = { draftId:id, connectionId:this.owner, projectId:r.projectId, options:this.drafts.preferences("chat:"+id),
+      others:this.draftGroups(r,skip).map(group=>group.summary) };
     try { return { ...base, ...this.listing(r) }; }
     catch { return { ...base, files:[], imports:[], unavailable:true, revision:"" }; }
   }
-  setOptions(id:string, options:DraftOptions) { this.update(this.draft(id),{options}); }
+  setOptions(id:string, options:DraftOptions) { this.draft(id); this.drafts.savePreferences("chat:"+id,options); }
   verify(id:string, revision:string) {
     if (this.listing(this.draft(id)).revision !== revision) throw new Error("草稿文件有变化，请检查更新后的清单再发送。");
   }
@@ -208,13 +271,17 @@ export class ChatWorkspaces {
     return this.update(r, { fingerprint: this.fingerprint(r.workspaceId), state: "draft" });
   }
   private checked(r: Allocation) {
-    try {
-      const file = this.directory(r.workspaceId);
-      if (r.fingerprint && this.fingerprint(r.workspaceId) === r.fingerprint && this.current(r)) {
-        assertWorkspaceAllowed(file, { userData: this.userData });
-        return realpathSync.native(file);
+    const [primary,,legacy]=managedRoots(this.userData);
+    const roots=legacy&&this.root===primary&&r.state==="sent"?[primary,legacy]:[this.root];
+    for(const root of roots)try {
+      const parent=path.join(root,path.basename(this.parent));
+      const file=path.join(parent,r.workspaceId);
+      if(r.fingerprint&&[root,parent,file].map(p=>checkDirectory(p)).join("/")===r.fingerprint&&
+        this.current(r)&&realpathSync.native(file)===file){
+        assertWorkspaceAllowed(file,{userData:this.userData});
+        return file;
       }
-    } catch { /* generic error, including a removed directory */ }
+    }catch{ /* Only the original registered directory can match. */ }
     throw new Error(invalid);
   }
   validate(workspace: string, scope: ConversationScope) {
@@ -257,8 +324,8 @@ export class ChatWorkspaces {
             parked = true;
           },
           optOut: options => {
-            if (sealed || r.options?.memoryOff) return;
-            r=this.update(r,{options:{...options,memoryOff:true,mode:options.mode==="bypass"?"ask":options.mode}});
+            if (sealed || this.drafts.memoryOff("chat:"+id)) return;
+            this.drafts.savePreferences("chat:"+id,{...options,memoryOff:true});
           },
           cancel: deleting => {
             if (!parked || sealed) return;

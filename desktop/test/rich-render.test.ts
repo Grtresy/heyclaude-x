@@ -8,22 +8,22 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { Message } from "../src/renderer/src/Message";
-import { loadMath, mayHaveMath } from "../src/renderer/src/math-loader";
+import { INLINE_MATH, isNumberOnly, loadMath, mayHaveMath } from "../src/renderer/src/math-loader";
 import { KATEX_OPTIONS, renderedFormulas } from "../src/renderer/src/math";
 import { DIAGRAM_ID, FIT_SCALE, LOCKED, MAX_DIAGRAM_CHARS, createDiagramRenderer, diagramSvg, diagramWidth, fenceClosed, mermaidConfig, nextDiagramId, type MermaidLike } from "../src/renderer/src/diagram";
 
 const html = (text: string, props: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(Message, { text, tools: false, ...props }));
 const count = (text: string, part: string) => text.split(part).length - 1;
 
-test("a text without $$ or a math block never asks for the math plugins", () => {
-  for (const text of ["价格 $5，路径 $HOME/bin，行内 $x$ 和 `$PATH`", "```bash\necho $1 $2\n```", "", "mathematics\n```mathematica\nx\n```"]) assert.equal(mayHaveMath(text), false, text);
+test("prices, shell variables and plain text do not load the math plugins", () => {
+  for (const text of ["价格 $5，路径 $HOME/bin 和 `$PATH`", "```bash\necho $1 $2\n```", "", "mathematics\n```mathematica\nx\n```"]) assert.equal(mayHaveMath(text), false, text);
   for (const text of ["设 $$x$$", "```math\nx\n```", "> ```math\n> x\n> ```", "~~~ math\nx\n~~~", "1. 步骤\n   ```math\n   x\n   ```"]) assert.equal(mayHaveMath(text), true, text);
   // Before the plugins are loaded the source is what is shown (the same as when they fail to load).
   const before = html("设 $$a^2$$。");
   assert.ok(before.includes("$$a^2$$") && !before.includes("katex"));
 });
 
-test("$$…$$ renders with KaTeX, inline and display; a single $ is left alone", async () => {
+test("$$…$$ renders with KaTeX, inline and display", async () => {
   await loadMath();
   const inline = html("勾股定理 $$a^2+b^2=c^2$$ 成立。");
   assert.equal(count(inline, 'class="katex"'), 1);
@@ -39,11 +39,60 @@ test("$$…$$ renders with KaTeX, inline and display; a single $ is left alone",
     assert.ok(!out.includes("<pre") && !out.includes("$$"), display);
   }
 
-  const dollars = html("价格 $5 到 $10，变量 $HOME 和 $x$ 都照原样；只有 $$y$$ 是公式。");
-  assert.equal(count(dollars, 'class="katex"'), 1);
-  assert.ok(dollars.includes("价格 $5 到 $10，变量 $HOME 和 $x$ 都照原样；只有 "));
-  const none = html("运行 `echo $PATH`，花了 $3.50，$a$ 不变。");
-  assert.ok(!none.includes("katex") && none.includes("花了 $3.50，$a$ 不变。"));
+});
+
+test("strict inline dollars match and render only formulas", async () => {
+  await loadMath();
+  const cases: [string, string[]][] = [
+    ["$x$", ["x"]],
+    ["公式示例 $E=mc^2$", ["E=mc^2"]],
+    ["速率常数 $k = A e^{-E_a/RT}$", ["k = A e^{-E_a/RT}"]],
+    ["between $a$ and $b$", ["a", "b"]],
+    [String.raw`$\alpha + \beta$`, [String.raw`\alpha + \beta`]],
+    ["US$5 or $x$", ["x"]],
+    ["$T_{max}$=420 K", ["T_{max}"]],
+    [String.raw`($\Delta H$)`, [String.raw`\Delta H`]],
+    [String.raw`集合 $\{x \mid x>0\}$`, [String.raw`\{x \mid x>0\}`]],
+    ["价格 $5 和 $10", []],
+    ["costs $5, then $6.", []],
+    ["$5/$10", []],
+    ["echo $HOME and $PATH", []],
+    ["总计 $100$ 元", []],
+    ["$ 5 $", []],
+    ["$x$s", []],
+    ["钱 $1,000 到 $2,000", []],
+    ["令$x$满足条件", ["x"]],
+    ["($x + y$)", ["x + y"]],
+    ["$a$ 与 $b$", ["a", "b"]],
+    [String.raw`$\frac{a}{b}$`, [String.raw`\frac{a}{b}`]],
+    [String.raw`$\{x\}$`, [String.raw`\{x\}`]],
+    ["$5 和 $10", []],
+    ["$HOME/$PATH", []],
+    ["$100$", []],
+    ["$1,000.50$", []],
+    [String.raw`\$x\$`, []],
+    ["$ x$", []],
+    ["$x $", []],
+    ["a$x$", []],
+    ["$x$2", []],
+    ["$x\ny$", []],
+    ["$$x$$", []],
+  ];
+  for (const [text, expected] of cases) {
+    const matches = Array.from(text.matchAll(INLINE_MATH), m => m[1]).filter(value => !isNumberOnly(value));
+    assert.deepEqual(matches, expected, text);
+    assert.equal(mayHaveMath(text), !!expected.length || text.includes("$$"), text);
+    const out = html(text);
+    assert.equal(count(out, 'class="katex"') - count(out, 'class="katex-display"'), expected.length, text);
+    for (const value of expected) assert.ok(out.includes(`<annotation encoding="application/x-tex">${value.replaceAll(">", "&gt;")}</annotation>`), text);
+  }
+  const mixed = html("价格 $5 到 $10，变量 $HOME 和公式 $x$、$$y$$。行内代码 `$z$`。");
+  assert.equal(count(mixed, 'class="katex"'), 2);
+  assert.ok(mixed.includes("价格 $5 到 $10，变量 $HOME 和公式 ") && mixed.includes("<code>$z$</code>"));
+  const user = html("$x$", { role: "user", messageId: "q-1" });
+  assert.ok(user.includes('data-user-turn="q-1"') && user.includes('data-message-id="q-1"'));
+  const answer = html("$x$", { role: "assistant", messageId: "a-1" });
+  assert.ok(answer.includes('data-message-id="a-1"') && !answer.includes('data-user-turn='));
 });
 
 test("$$ inside code stays code; other blocks keep their renderer", async () => {

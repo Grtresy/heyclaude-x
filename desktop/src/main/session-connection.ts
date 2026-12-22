@@ -57,3 +57,10 @@ export function connectionScope(profile: Connection) {
   return JSON.stringify([connectionIdentity(profile), serverPlace(profile), profile.authMode, profile.apiBaseUrl,
     ...profile.kind==="ssh"&&profile.sshTarget?[profile.sshTarget]:[]]);
 }
+
+// A relay is an additional recipient. Do not change the original resume or workspace identity.
+export function memoryDestination(profile:Connection) {
+  const scope=connectionScope(profile);
+  return profile.kind==="ssh"&&profile.egress==="relay"?
+    JSON.stringify([scope,"relay",profile.relay?.client,profile.relay?.config]):scope;
+}

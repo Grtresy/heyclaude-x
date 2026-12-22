@@ -138,7 +138,8 @@ function PluginManager() {
       <button type="button" className="primary small plugin-create" disabled={busy} onClick={() => void createPlugin()}><Icon name="plus" size={14} />创建插件</button>
       <button type="button" className="secondary small" disabled={busy} onClick={() => void action("openFolder")} title={list.directory}>打开插件目录</button>
       {/* Also clears confirmations that safe mode is not running, so it stays available whenever plugins exist. */}
-      <button type="button" className="link plugin-disable-all" disabled={busy || plugins.length === 0} onClick={() => void action("disableAll")}>停用全部插件</button>
+      <button type="button" className="link plugin-disable-all" disabled={busy || plugins.length === 0}
+        onClick={() => { if (window.confirm("停用全部插件？保热也会关闭，重新启用时要逐个确认。")) void action("disableAll"); }}>停用全部插件…</button>
     </div>
     {error && <p className="plugin-callout bad" role="alert">{error}</p>}
     <h4 className="plugin-group">官方插件</h4>
@@ -146,8 +147,8 @@ function PluginManager() {
       <span className="plugin-official-mark"><FlameIcon size={22} /></span>
       <div className="plugin-official-body">
         <div className="plugin-official-title"><strong>保热</strong><span className="plugin-official-badge">官方</span></div>
-        <p>对话空闲时，在提示缓存过期前自动续上，回来接着聊不用重新付写缓存的钱。打开后，每个已启动的对话下方（输入框下面）会出现「保热」按钮，点一下只对那个对话生效。</p>
-        <small>续热用的是旁路问题，不会出现在对话里；离开后保持多久由你在对话里选，最长 24 小时。</small>
+        <p>对话空闲时自动保温，回来继续聊更快、更省。</p>
+        <small>打开后，对话输入框下方会出现「保热」按钮，点一下只对那个对话生效；保温不会出现在对话里，最长保持 24 小时。</small>
       </div>
       <button type="button" role="switch" aria-checked={!!list.official?.keepWarm} aria-label={list.official?.keepWarm ? "关闭保热" : "打开保热"}
         className={`plugin-toggle${list.official?.keepWarm ? " on" : ""}`} disabled={busy || list.safe} onClick={() => void setOfficial(!list.official?.keepWarm)}><span /></button>

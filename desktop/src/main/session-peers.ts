@@ -19,8 +19,10 @@ export interface PeerSession {
 }
 
 interface PeerHost {
+  reader?: import("./session-reader").SessionReader;
   live(owner: string): PeerSession[];
   records(owner: string): SessionMeta[];
+  resume?(owner: string, meta: SessionMeta, signal: AbortSignal): Promise<PeerSession>;
   open(owner: string, workspace: string, options: PeerSession["peerStartOptions"], signal: AbortSignal, source: PeerSession): Promise<PeerSession>;
   quitting(): boolean;
 }
@@ -31,6 +33,7 @@ interface PreparedCall {
   execute(signal: AbortSignal): string | Promise<string>;
 }
 export interface SessionPeers {
+  readonly reader?: import("./session-reader").SessionReader;
   prepare(source: PeerSession, name: SessionPeerTool, input: Record<string, unknown>, parentId?: string): PreparedCall;
   /** quiet: the closing session was idle with nothing pending, so nobody is waiting on it and its peers are not woken. */
   closed(source: PeerSession, quiet?: boolean): void;
@@ -72,6 +75,7 @@ export class PeerDirectory implements SessionPeers {
   private sent = new WeakMap<PeerSession, number[]>();
   constructor(private host: PeerHost, private now = Date.now) {}
 
+  get reader() { return this.host.reader; }
   private link(a: PeerSession, b: PeerSession) {
     for (const [source, target] of [[a, b], [b, a]]) {
       const peers = this.links.get(source) ?? new Set();
@@ -120,6 +124,11 @@ export class PeerDirectory implements SessionPeers {
     if (source.meta.taskId && name !== "list_sessions") throw new Error("无人值守运行不能发送消息或启动对话");
     const owner = source.meta.connectionId;
     if (!owner || !online(source)) throw new Error("发起方不在线");
+    if (name === "read_session") {
+      const reader = this.reader;
+      if (!reader) throw Error("此客户端不支持会话引用");
+      return { execute: signal => reader.read(source, input, signal) };
+    }
     if (name === "list_sessions") return { execute: () => this.list(source, owner) };
     if (name === "start_session") return this.start(source, owner, input);
     return this.send(source, owner, input);
@@ -179,28 +188,54 @@ export class PeerDirectory implements SessionPeers {
     const target = this.host.live(owner).find(s => this.sameServer(source,s.meta) && (s.meta.localId === id || s.meta.id === id));
     if (target === source) throw new Error("不能给本对话发送消息");
     if (target?.meta.taskId) throw new Error("无人值守运行不能接收跨对话消息");
-    if (!target && !this.host.records(owner).some(m => this.sameServer(source,m) && (m.id === id || m.localId === id))) throw new Error("在这台服务器上找不到目标对话");
-    if (!target || !online(target)) throw new Error("目标对话不在线，请在窗口中继续它，或用 start_session 启动新对话");
     this.recentSends(source);
-    return { approval: { action: "send", targetId: target.meta.localId, title: peerTitle(target.meta.title), mode: target.peerMode,
-        ...(isBypassPeer(target) && isBypassPeer(source) ? { directToBypass: true } : {}),
-        ...(afterPlan(target) ? { afterPlan: afterPlan(target) } : {}), workspace: target.cwd, text: message },
-      hardReason: this.links.get(source)?.has(target) ? undefined : "首次连通两个对话",
-      execute: () => {
-        const recent = this.recentSends(source);
-        const state = status(target);
-        if (!online(source) || !online(target) || !this.sameServer(source,target.meta)) throw new Error("会话已断开");
-        const bypass = isBypassPeer(target);
-        // Only messages into the Bypass class from another class wait for the user (owner's decision 2026-11-30).
-        const hold = bypass && !isBypassPeer(source);
-        const from = identity(source);
-        if (hold) target.holdPeer({ ...from, mode: source.peerMode, afterPlan: afterPlan(source) }, message);
-        else target.receivePeer(peerEvent("message", from, message));
-        this.sent.set(source, [...recent, this.now()]);
-        this.link(source, target);
-        if (hold) return "消息已送到对方那里，对方处于 Bypass 档，等用户在那个对话里放行。放行前对方的 Claude 看不到消息。";
-        return state === "在等用户" || target.peerWaiting ? "消息已排队，对方在等用户。" : state === "在线忙" || target.queueAhead !== undefined
-          ? "消息已排队，对方忙完再看。" : "消息已投递，对方空闲，会立即处理。";
+    if (target && online(target)) {
+      return { approval: { action: "send", targetId: target.meta.localId, title: peerTitle(target.meta.title), mode: target.peerMode,
+          ...(isBypassPeer(target) && isBypassPeer(source) ? { directToBypass: true } : {}),
+          ...(afterPlan(target) ? { afterPlan: afterPlan(target) } : {}), workspace: target.cwd, text: message },
+        hardReason: this.links.get(source)?.has(target) ? undefined : "首次连通两个对话",
+        execute: signal => { signal.throwIfAborted(); return this.deliver(source, target, message); } };
+    }
+    const saved = this.host.records(owner).find(m => this.sameServer(source,m) && (m.id === id || m.localId === id));
+    if (!saved) throw new Error("在这台服务器上找不到目标对话");
+    if (saved.id === source.meta.id) throw new Error("不能给本对话发送消息");
+    if (saved.taskId) throw new Error("无人值守运行不能接收跨对话消息");
+    if (!this.host.resume) throw new Error("此客户端无法恢复离线对话");
+    const mode = saved.modeChoice?.mode ?? "ask";
+    const after = mode === "plan" ? saved.modeChoice?.afterPlan : undefined;
+    const workspace = saved.worktree?.path ?? saved.workspace;
+    const title = peerTitle(saved.title);
+    return { approval: { action: "send", resume: true, targetId: saved.id, title, mode, workspace, text: message,
+        ...(after ? { afterPlan: after } : {}),
+        ...(bypassTier(mode,after) && isBypassPeer(source) ? { directToBypass: true } : {}) },
+      hardReason: "恢复离线对话并发送消息",
+      execute: async signal => {
+        signal.throwIfAborted();
+        if (!online(source) || this.host.quitting()) throw new Error("发起方已断开");
+        this.recentSends(source);
+        const resumed = await this.host.resume!(owner, saved, signal);
+        signal.throwIfAborted();
+        if (resumed === source || resumed.meta.id !== saved.id || resumed.meta.taskId || resumed.peerMode !== mode ||
+            afterPlan(resumed) !== after || resumed.cwd !== workspace || peerTitle(resumed.meta.title) !== title)
+          throw new Error("目标对话或审批信息已改变，消息未发送，请重新确认");
+        return "目标对话已恢复。" + this.deliver(source, resumed, message);
       } };
+  }
+
+  private deliver(source: PeerSession, target: PeerSession, message: string) {
+    const recent = this.recentSends(source);
+    const state = status(target);
+    if (this.host.quitting() || !online(source) || !online(target) || !this.sameServer(source,target.meta)) throw new Error("会话已断开");
+    const bypass = isBypassPeer(target);
+    // Only messages into the Bypass class from another class wait for the user (owner's decision 2026-11-30).
+    const hold = bypass && !isBypassPeer(source);
+    const from = identity(source);
+    if (hold) target.holdPeer({ ...from, mode: source.peerMode, afterPlan: afterPlan(source) }, message);
+    else target.receivePeer(peerEvent("message", from, message));
+    this.sent.set(source, [...recent, this.now()]);
+    this.link(source, target);
+    if (hold) return "消息已送到对方那里，对方处于 Bypass 档，等用户在那个对话里放行。放行前对方的 Claude 看不到消息。";
+    return state === "在等用户" || target.peerWaiting ? "消息已排队，对方在等用户。" : state === "在线忙" || target.needsInput || target.queueAhead !== undefined
+      ? "消息已排队，对方忙完再看。" : "消息已投递，对方空闲，会立即处理。";
   }
 }

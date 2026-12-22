@@ -99,3 +99,18 @@ html, body { overflow: hidden; overscroll-behavior: none; }
   .phone-bottom:has(.phone-dock) .phone-composer { display: flex; align-items: center; }
   .session-head { padding-block: 0; }
 }
+
+/* Timeline rows share markup with the desktop, but use the phone's palette. */
+.phone-history .step-status { flex: none; width: 15px; height: 15px; display: inline-grid; place-items: center; color: var(--ink-2); }
+.phone-history .step-status.done { color: var(--ok); }
+.phone-history :is(.step-status.failed, .step-chip.bad) { color: var(--bad); }
+.phone-history .step-status .step-dot { width: 8px; height: 8px; background: var(--activity); }
+.phone-history :is(.step-spinner,.step-ring) { width: 12px; height: 12px; border-radius: 50%; border: 2px dashed currentColor; }
+.phone-history .step-spinner { border-style: solid; border-right-color: transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .phone-history .step-spinner { animation: phone-step-spin 1s linear infinite; }
+}
+@keyframes phone-step-spin { to { transform: rotate(360deg); } }
+.phone-history .step-kind, .phone-history .step-chip.mono { display: none; }
+.phone-history .step-meta { flex: none; display: flex; gap: 4px; font-size: var(--text-caption); }
+.phone-history :is(.agent-now,.operation-text) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

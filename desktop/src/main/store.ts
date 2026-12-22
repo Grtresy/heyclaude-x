@@ -211,6 +211,10 @@ export function saveSettings(patch: SettingsPatch & { lastWorkspace?: string }):
   if (typeof patch.autoResume === "boolean") next.autoResume = patch.autoResume;
   if (typeof patch.autoArchive === "boolean") { if (patch.autoArchive) delete next.autoArchive; else next.autoArchive = false; }
   if (typeof patch.allowBroadWorkspace === "boolean") next.allowBroadWorkspace = patch.allowBroadWorkspace;
+  if (typeof patch.personalInstructions === "string") {
+    if (Buffer.byteLength(patch.personalInstructions) > 16384) throw new Error("个人指令最多 16 KiB");
+    next.personalInstructions = patch.personalInstructions;
+  }
   if (typeof patch.localSkills === "boolean") next.localSkills = patch.localSkills;
   if (typeof patch.localUi === "boolean") next.localUi = patch.localUi;
   if (typeof patch.localUiAutoVerify === "boolean") next.localUiAutoVerify = patch.localUiAutoVerify;

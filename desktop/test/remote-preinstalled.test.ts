@@ -132,7 +132,7 @@ fs.appendFileSync(${JSON.stringify(installs)},'install\\n');
   t.after(async () => {
     for (const manager of managers) await manager.dispose();
     for (const child of launchers) await stopLauncher(child);
-    for (const dir of [dataRoot, path.join(root, "data", "cruntime")]) {
+    for (const dir of [dataRoot, path.join(root,"data","heyclaude-x"), path.join(root, "data", "cruntime")]) {
       for (const info of await lines(path.join(dir, "sessions", "starts.jsonl"))) try { process.kill(info.pid, "SIGTERM"); } catch { /* gone */ }
     }
     await pause(100);
@@ -696,4 +696,74 @@ test("preinstalled data root move (2026-11-24): an old-layout slot still connect
   assert.equal(await readlink(oldRoot), path.join(elsewhere, "data"), "the link is untouched");
   assert.ok(existsSync(path.join(newRoot, "token")), "a fresh root was made instead");
   assert.deepEqual(await f.forbiddenCalls(), []);
+});
+
+test("custom isolation: separate service, read-only official login, independent upgrade", { timeout: 90000 }, async t => {
+  const f = await fixture(t, { npm: "fake" });
+  f.startLauncher();
+  const official = path.join(f.dataRoot,"run/server.json");
+  await until(() => existsSync(official), "official service started");
+  const before = await readFile(official,"utf8");
+  const isolatedRoot = path.join(f.root,"data/heyclaude-x");
+  const config = {...f.profile(), preinstalledRoot:isolatedRoot};
+  const {manager} = f.manager({isolatedRoot});
+  await assert.rejects(manager.connect(f.profile()), /阻止/);
+  await assert.rejects(manager.connect({...config,isolation:"container"}), /阻止/);
+  await assert.rejects(manager.authLogin(config), /只读/);
+  await assert.rejects(manager.authLogout(config), /只读/);
+  await symlink(f.dataRoot, isolatedRoot);
+  await assert.rejects(manager.connect(config), /不安全/);
+  await rm(isolatedRoot);
+  const src = path.join(f.dataRoot,"claude-config/heyclaude-oauth-token");
+  const token = "sk-ant-" + "oat01-" + randomBytes(32).toString("hex");
+  await writeFile(src, token, {mode:0o600});
+  const endpoint = await manager.connectWithAuth(config);
+  assert.equal(endpoint.authStatus,"logged-in");
+  assert.notEqual(endpoint.token,(await readFile(path.join(f.dataRoot,"token"),"utf8")).trim());
+  const status = JSON.parse((await request(endpoint.getUrl(),endpoint.token)).body.toString());
+  assert.equal(status.socket,path.join(isolatedRoot,"run/server.sock"));
+  assert.equal(status.claudeConfig,path.join(isolatedRoot,"claude-config"));
+  assert.equal(status.home,path.join(isolatedRoot,"home"));
+  assert.equal(existsSync(path.join(isolatedRoot,"claude-config/heyclaude-oauth-token")),false);
+  assert.equal(await readFile(src,"utf8"), token);
+  await rm(src);
+  assert.equal(await manager.authStatus(config),"logged-out");
+  await writeFile(src,token,{mode:0o600});
+  const next = f.manager({isolatedRoot,bundleDir:f.newBundle}).manager;
+  const updated = await next.connectWithAuth(config);
+  assert.equal(updated.authStatus,"logged-in");
+  assert.equal(updated.token,endpoint.token);
+  assert.equal(JSON.parse((await request(updated.getUrl(),updated.token)).body.toString()).version,NEW_VERSION);
+  assert.equal(await readFile(official,"utf8"),before);
+  assert.equal((await f.starts()).length,1);
+  assert.equal(existsSync(path.join(f.dataRoot,"server")),false);
+  assert.equal(existsSync(path.join(f.dataRoot,"server.env")),false);
+  assert.deepEqual(await f.forbiddenCalls(),[]);
+});
+
+test("custom isolation: actual bundled server starts and restarts without the platform launcher", {timeout:60000}, async t => {
+  const f = await fixture(t,{npm:"fake"});
+  const isolatedRoot = path.join(f.root,"data/heyclaude-x");
+  await offlineBundle(f.bundle);
+  // Resolve the installed dependencies offline. No CLI or model request is needed for /status.
+  await writeFile(path.join(f.bin,"npm"),'#!/usr/bin/env node\nrequire("node:fs").symlinkSync(' +
+    JSON.stringify(path.join(repo,"node_modules")) + ',"node_modules");\n');
+  const {manager} = f.manager({isolatedRoot});
+  const config = {...f.profile(),preinstalledRoot:isolatedRoot};
+  const runFile = path.join(isolatedRoot,"run/server.json");
+  for (let i=0;i<2;i++) {
+    if (i) await manager.reconnect(config.id); // drive the health check immediately
+    const endpoint = await manager.connect(config);
+    try {
+      const status = JSON.parse((await request(endpoint.getUrl(),endpoint.token)).body.toString());
+      assert.equal(status.socket,path.join(isolatedRoot,"run/server.sock"));
+      assert.equal(status.authMode,"claude-login");
+      assert.equal(status.sessions,0);
+      assert.ok(existsSync(path.join(isolatedRoot,"sessions")));
+      assert.ok(!existsSync(f.dataRoot));
+    } finally {
+      await request(endpoint.getUrl(),endpoint.token,"POST","/shutdown");
+      await until(()=>!existsSync(runFile),"custom service stopped");
+    }
+  }
 });

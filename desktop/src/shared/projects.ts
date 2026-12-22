@@ -2,11 +2,13 @@
 export const formats = ["md", "txt", "docx", "pdf"] as const;
 export type Format = typeof formats[number];
 export type AccessLevel = "local" | "excerpts" | "full";
+/** Empty formats means a workspace without document indexing. Existing projects keep their allowlist. */
 export type ProjectScope = { id: string; name: string; root: string; semantic?:boolean; rerank?:boolean; formats: Format[] };
 export interface Project extends ProjectScope {
   enabled: boolean;
   excluded: string[];
   access: AccessLevel;
+  persistent?:boolean;
   accessFolder?:string;
   unavailable?: boolean;
 }
@@ -27,6 +29,7 @@ export type Passage = { part:number; limited?:boolean; through?:number; locator:
 export type Match = Passage & { source:Source };
 export type SemanticProgress={state:"off"|"pending"|"ready"|"limited"|"failed";done:number;total:number};
 export interface Coverage {
+  unindexed?:true;
   semantic?:SemanticProgress;
   total: number; complete: number; partial: number; skipped: number; failed: number; pending: number;
   ignored: number; clipped: boolean; scanning: boolean; lastScan?:number; error?:string;
@@ -41,9 +44,9 @@ export interface ProjectApi {
   installProjectModel():Promise<void>;
   deleteProjectModel():Promise<void>;
   pickProject():Promise<{root:string;ticket:string}|undefined>;
-  createProject(ticket:string,name:string,formats:Format[]):Promise<string>;
+  createProject(ticket:string,name:string,formats?:Format[]):Promise<string>;
   configureProject(id:string,patch:{semantic?:boolean;enabled?:boolean;formats?:Format[];exclude?:string;include?:string}|"remove"|"rebuild"):Promise<void>;
-  allowProject(id:string,owner:string,level:AccessLevel,pickFolder?:boolean):Promise<void>;
+  allowProject(id:string,owner:string,level:AccessLevel,pickFolder?:boolean,persistent?:boolean):Promise<void>;
   setProjectRanking(id:string,enabled:boolean):Promise<void>;
   refreshProject(id:string):Promise<void>;
   projectSources(id:string,offset?:number,limit?:number):Promise<SourcePage>;
@@ -55,7 +58,8 @@ export interface ProjectApi {
 /** Local citation metadata. Do not persist extracted text or send this structure over the wire. */
 export type LocalEvidence={
   ref:string;
-  kind:import("../../../src/project-context").EvidenceKind;
+  kind:import("../../../src/project-context").EvidenceKind|"memory";
+  memoryV2?:{id:string;version?:number;kind:"overview"|"topic"|"experience"|"event"|"recent"|"declaration"|"source"};
   citation?:Citation;
   section?:import("../../../src/project-context").BriefItem["section"];
   overview?:boolean;
@@ -80,6 +84,8 @@ export type EvidenceReceipt={
   preferences?:boolean;
   overviewUnsupported?:true;
   overview?:{count:number;partial:boolean;bytes:number};
+  personalCount?:number;
+  memoryV2?:{count:number;partial:boolean;bytes:number};
   coverage?:"complete"|"partial"|"unavailable";
   changed?:boolean;
   refs:LocalEvidence[];

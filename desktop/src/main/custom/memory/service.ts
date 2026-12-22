@@ -2,7 +2,7 @@ import { lstatSync } from "node:fs";
 import { installed, modelHome, removeModel } from "./model-files";
 import { randomUUID } from "node:crypto";
 import type { UtilityProcess } from "electron";
-import type { AccessLevel, Citation, Format } from "../../../shared/projects";
+import type { AccessLevel, Citation, Coverage, Format } from "../../../shared/projects";
 import { ProjectCatalog, type Authorization } from "./catalog";
 import { type Safety, type Scope, type Folder } from "./paths";
 import type { Method, Operations, Request, Response } from "./rpc";
@@ -10,6 +10,8 @@ import type { Method, Operations, Request, Response } from "./rpc";
 export type ProjectChange={semantic?:boolean;enabled?:boolean;formats?:Format[];exclude?:string;include?:string};
 type Pending={project:string;done:(value:unknown)=>void;fail:(e:Error)=>void;timer:NodeJS.Timeout};
 const unavailable=()=>new Error("本机资料暂不可用，请刷新项目或重新打开应用");
+const noDocuments=():Coverage=>({unindexed:true,total:0,complete:0,partial:0,skipped:0,failed:0,
+  pending:0,ignored:0,clipped:false,scanning:false});
 export class Projects {
   readonly catalog:ProjectCatalog;
   private next=1;
@@ -53,13 +55,13 @@ export class Projects {
     this.selections.set(ticket,{...chosen,expires:Date.now()+300_000});
     return {root:chosen.root,ticket};
   }
-  async add(ticket:string,name:string,formats:Format[]) {
+  async add(ticket:string,name:string,formats?:Format[]) {
     const selection=this.selections.get(ticket);
     this.selections.delete(ticket);
     if(!selection || selection.expires<Date.now()) throw new Error("请重新选择项目目录");
     const p=this.catalog.add(selection.root,selection.identity,name,formats);
     this.changed(p.id);
-    await this.ensure(p);
+    if(p.formats.length)await this.ensure(p);
     return p.id;
   }
   private process() {
@@ -98,7 +100,7 @@ export class Projects {
       this.watching.clear();
       this.starting.clear();
       this.cancel();
-      this.catalog.revoke();
+      this.catalog.revokeIndexed();
       if(!this.closed) this.changed("");
       if(restart && !this.closed) queueMicrotask(()=>this.startAll());
     });
@@ -113,7 +115,7 @@ export class Projects {
     this.watching.clear();
     this.starting.clear();
     this.cancel();
-    this.catalog.revoke();
+    this.catalog.revokeIndexed();
     this.changed("");
     this.terminate(proc);
   }
@@ -154,6 +156,7 @@ export class Projects {
     });
   }
   private ensure(scope:Scope) {
+    if(!scope.formats.length)throw new Error("此项目不使用文档索引");
     const current=this.starting.get(scope.id);
     if(current?.epoch===scope.epoch) return current.ready;
     const ready=this.call(scope,"start",{scope,safety:this.safety});
@@ -172,7 +175,7 @@ export class Projects {
   }
   startAll(wake=false) {
     if(this.closed||this.retiring)return;
-    for(const p of this.catalog.all) if(p.enabled && !this.changing.has(p.id)) {
+    for(const p of this.catalog.all) if(p.enabled && p.formats.length && !this.changing.has(p.id)) {
       try { void (wake?this.refresh(p.id):this.ensure(this.catalog.get(p.id))).catch(()=>this.changed(p.id)); }
       catch { this.changed(p.id); }
     }
@@ -180,6 +183,13 @@ export class Projects {
   async configure(id:string,patch:ProjectChange|"remove"|"rebuild",beforeRemoval?:()=>void) {
     if(this.changing.has(id)) throw unavailable();
     const scope=this.catalog.get(id,true);
+    if(!scope.formats.length) {
+      if(patch!=="remove")throw new Error("此项目不使用文档索引");
+      beforeRemoval?.();
+      this.catalog.remove(id);
+      this.changed(id);
+      return;
+    }
     if(typeof patch==="object" && patch.semantic===true) {
       if(this.removing || !await installed(this.safety.userData))throw new Error("请先导入校验通过的模型");
       if(this.removing || this.changing.has(id) || scope.epoch!==this.catalog.get(id,true).epoch)throw unavailable();
@@ -212,28 +222,39 @@ export class Projects {
     }
     if(patch!=="remove" && this.catalog.get(id,true).enabled) await this.ensure(this.catalog.get(id));
   }
-  allow(id:string,owner:string,level:AccessLevel,folder?:Folder) {
-    if(level!=="local" && (this.closed||this.retiring||this.changing.has(id)))throw unavailable();
-    this.catalog.allow(id,owner,level,folder);
+  allow(id:string,owner:string,level:AccessLevel,folder?:Folder,persistent=false) {
+    if(level!=="local" && (this.closed||this.changing.has(id)||this.retiring&&this.catalog.get(id).formats.length))throw unavailable();
+    this.catalog.allow(id,owner,level,folder,persistent);
     this.changed(id);
   }
   /** Desktop-only local search. Outbound requests must go through a separate checked grant. */
   refresh(id:string) {return this.request(id,"refresh",{retry:true});}
-  list(id:string,offset?:number,limit?:number,folder?:string,readable?:string) {return this.request(id,"list",{offset,limit,folder,readable});}
+  async list(id:string,offset?:number,limit?:number,folder?:string,readable?:string):Promise<Operations["list"][1]> {
+    const p=this.catalog.get(id);
+    if(!p.formats.length)return {stamp:p.epoch,sources:[],total:0,coverage:noDocuments()};
+    return this.request(id,"list",{offset,limit,folder,readable});
+  }
   setRanking(id:string,enabled:boolean) {
     if(this.changing.has(id))throw unavailable();
     this.catalog.setRanking(id,enabled);
     this.changed(id);
   }
-  outline(id:string,folder?:string) {return this.request(id,"outline",{folder});}
-  async search(id:string,q:string,limit?:number,folder?:string) {
-    const {rerank}=this.catalog.get(id);
+  async outline(id:string,folder?:string):Promise<Operations["outline"][1]> {
+    if(!this.catalog.get(id).formats.length)return {matches:[],method:"unindexed",coverage:noDocuments()};
+    return this.request(id,"outline",{folder});
+  }
+  async search(id:string,q:string,limit?:number,folder?:string):Promise<Operations["search"][1]> {
+    const {rerank,formats}=this.catalog.get(id);
+    if(!formats.length)return {matches:[],method:"unindexed",coverage:noDocuments()};
     const result=await this.request(id,"search",{q,limit,folder,rerank});
     if(!!this.catalog.get(id).rerank!==!!rerank)throw unavailable();
     return result;
   }
   read(id:string,c:Citation,limit?:number,folder?:string) {return this.request(id,"read",{id:c.id,version:c.version,start:c.part,limit,folder});}
-  validate(id:string,refs:Pick<Citation,"id"|"version">[],folder?:string) {return this.request(id,"validate",{refs,folder});}
+  async validate(id:string,refs:Pick<Citation,"id"|"version">[],folder?:string) {
+    if(!refs.length&&!this.catalog.get(id).formats.length)return;
+    return this.request(id,"validate",{refs,folder});
+  }
   authorize(a:Authorization) {if(!this.catalog.valid(a)) throw unavailable();}
   stop() {
     this.closed=true;

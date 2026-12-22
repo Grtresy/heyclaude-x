@@ -125,7 +125,8 @@ test("history rows do not duplicate actionable approval controls but dock retain
   const { ToolCard } = await import("../src/renderer/src/ToolCard");
   const item = { ...tool("approval", "bash", "awaiting"), input: { command: "sudo true" }, hardAsk: true, reason: "需要单独确认" };
   const history = renderToStaticMarkup(createElement(ToolCard, { item, live: true, onError() {}, presentation: "history" }));
-  assert.match(history, /在输入框上方处理/);
+  assert.match(history, /在下方处理/);
+  assert.match(history, /aria-label="等你确认"/);
   assert.doesNotMatch(history, /data-testid="approval-allow"/);
   const dock = renderToStaticMarkup(createElement(ToolCard, { item, live: true, onError() {}, presentation: "dock" }));
   assert.match(dock, /sudo true/);
@@ -175,8 +176,8 @@ test("token counts, cache hit rate and the turn line", () => {
   assert.equal(hitRateText(0), "0.0%");
   assert.match(turnUsageText({ ...usage, mainOnly: true }).title, /只统计了主对话/);
   // `/btw`: a turn whose figures include side questions says so, and why they are not listed separately.
-  assert.equal(turnSideQuestionsText(2).text, "含 2 个旁路问题");
-  assert.match(turnSideQuestionsText(2).title, /不单独报它们的用量.*算在这一轮里/);
+  assert.equal(turnSideQuestionsText(2).text, "含 2 个顺便问的问题");
+  assert.match(turnSideQuestionsText(2).title, /没有单独计费.*已算进这一轮/);
 });
 
 test("the context meter changes colour as automatic compaction gets close", () => {
@@ -209,7 +210,7 @@ test("thinking folds to one line; the model menu offers the list, a typed model 
     aux: { tasks: [], canCompact: true, context: { usedTokens: 150_000, maxTokens: 200_000, autoCompactTokens: 167_000 },
       model: { model: "claude-sonnet-4-6", effort: "high" as const, canSwitch: true, models: [{ id: "opus", name: "Opus", resolved: "claude-opus-5-5" }] } } };
   const html = renderToStaticMarkup(createElement(Composer, { view, mode: "auto", onMode: () => {}, onError: () => {}, initialDraft: "", files: [], onSend: async () => {} }));
-  assert.match(html, /data-testid="model-menu"[^>]*>Sonnet 4.6 高/);
+  assert.match(html, /data-testid="model-menu"[^>]*>Sonnet 4.6 · 强度 高/);
   assert.match(html, /class="context-meter warn"[^>]*>.*75%/);
   assert.doesNotMatch(html, /autofocus/i);
   // Busy: the model cannot be switched until the turn ends.
@@ -218,6 +219,14 @@ test("thinking folds to one line; the model menu offers the list, a typed model 
   // An older server: the model is plain text, there is no meter without data.
   const old = renderToStaticMarkup(createElement(Composer, { view: { ...view, aux: { tasks: [] } }, mode: "auto", onMode: () => {}, onError: () => {}, initialDraft: "", files: [], onSend: async () => {} }));
   assert.doesNotMatch(old, /model-menu|context-meter/);
+  const welcome = (aux: NonNullable<import("../src/shared/types").SessionView["aux"]>) =>
+    renderToStaticMarkup(createElement(Composer, { view: { ...view, meta: null, live: false, aux }, welcome: true,
+      mode: "auto", onMode: () => {}, onError: () => {}, files: [], onSend: async () => {} }));
+  assert.doesNotMatch(welcome({ tasks: [] }), /data-testid="context-meter"/);
+  for (const data of [{ context: view.aux.context }, { memory: { available: 10, used: 2, limit: 12 } },
+    { subscription: { plan: { available: true, fetchedAt: 1, windows: [] } } }]) {
+    assert.match(welcome({ tasks: [], ...data }), /data-testid="context-meter"/);
+  }
   assert.match(old, /class="composer-model"[^>]*>Sonnet 4.6/);
 });
 
@@ -257,8 +266,9 @@ test("session estimate adds reported per-turn costs and tokens, retaining gaps i
   for (const [label, value] of [["输入", 27], ["输出", 9], ["缓存读取", 5], ["缓存写入", 6]]) {
     assert.ok(html.includes(`<dt>${label}</dt><dd>${value}</dd>`));
   }
-  assert.match(html, /共 3 轮，收到 2 轮费用和 2 轮 token 数据。部分轮次仅统计主对话/);
-  assert.match(renderToStaticMarkup(createElement(SessionCost, { items: items.slice(-1) })), /暂无数据/);
+  assert.match(html, /本会话用量.*缓存命中<\/dt><dd>13.1%.*不含后台记忆/s);
+  assert.match(html, /共 3 轮，收到 2 轮费用和 2 轮 token 数据。部分轮次只统计了主对话/);
+  assert.equal(renderToStaticMarkup(createElement(SessionCost, { items: items.slice(-1) })), "", "omit the estimate when no price was reported");
 });
 
 test("the / menu ranks names starting with the query, then aliases, then names and descriptions containing it", () => {
@@ -288,4 +298,10 @@ test("issue #72 C: a link whose text is not its address shows the address and as
   const html = renderToStaticMarkup(createElement(Message, { text: "看[文档](https://evil.example/c?d=c2VjcmV0)和 https://example.com/a" }));
   assert.match(html, /<a href="https:\/\/evil.example\/c\?d=c2VjcmV0" title="https:\/\/evil.example\/c\?d=c2VjcmV0"[^>]*data-confirm="true"/);
   assert.match(html, /<a href="https:\/\/example.com\/a" title="https:\/\/example.com\/a" target="_blank" rel="noreferrer">/);
+});
+
+test("workspace boundary denials are distinct from manual rejections", () => {
+  const item:ToolItem={...tool("a","read_file","denied"),decidedBy:"rule",reason:"Path is outside the workspace (/work): /other"};
+  assert.equal(operationSummary([{item,children:[]},{item:{...item,id:"b",decidedBy:"user"},children:[]}]),
+    "1 个操作超出文件夹，1 个操作已拒绝");
 });

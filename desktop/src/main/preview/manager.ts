@@ -115,6 +115,7 @@ class Preview implements PreviewHandle {
   }
 
   show() {
+    if (this.manager.hidden) return;
     const win = this.win;
     if (!win || win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();
@@ -168,7 +169,7 @@ class Preview implements PreviewHandle {
       this.lockDown(ses);
       const win = new BrowserWindow({
         show: false, useContentSize: true, width: width ?? PREVIEW_DEFAULT_SIZE.width, height: height ?? PREVIEW_DEFAULT_SIZE.height, minWidth: 200, minHeight: 150,
-        title: this.windowTitle(), autoHideMenuBar: true, focusable: !this.manager.testing,
+        title: this.windowTitle(), autoHideMenuBar: true, focusable: !this.manager.testing && !this.manager.hidden,
         webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, plugins: false, webviewTag: false,
           disableDialogs: true, backgroundThrottling: false, spellcheck: false },
       });
@@ -193,7 +194,7 @@ class Preview implements PreviewHandle {
       wc.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame) { this.retitle(url); this.options.changed(); } });
       wc.debugger.on("message", (_event, method, params) => this.onProtocolEvent(method, params));
       // Shown without activating it: the user's keys keep going where they were.
-      win.showInactive();
+      if (!this.manager.hidden) win.showInactive();
       return win;
     } catch (error) {
       this.manager.release(this);
@@ -504,7 +505,11 @@ class Preview implements PreviewHandle {
 export class PreviewManager {
   private open = new Set<Preview>();
   readonly testing: boolean;
-  constructor(options: { testing?: boolean } = {}) { this.testing = options.testing === true; }
+  readonly hidden: boolean;
+  constructor(options: { testing?: boolean; hidden?: boolean } = {}) {
+    this.testing = options.testing === true;
+    this.hidden = options.hidden === true;
+  }
 
   create: PreviewFactory = (options) => new Preview(this, options);
 

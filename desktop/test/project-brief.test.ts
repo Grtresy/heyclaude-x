@@ -177,7 +177,10 @@ test("B2 scope, revocation, opt-out and old peers never substitute another proje
   assert(!begin(" /compact"));
   profiles.set("B","2");
   assert(!begin("你好",{connectionId:"B"}));
-  for(const job of [begin("你好",{surface:"code"},open())!,begin("你好",{},open(),false)!]) {
+  const code=begin("你好",{surface:"code"},open())!;
+  assert((await code.prepare())?.contextV1.overview);
+  code.end();
+  for(const job of [begin("你好",{surface:"code"},open(),false)!,begin("你好",{},open(),false)!]) {
     const p=(await job.prepare())!;
     assert(!p.contextV1.overview&&!p.contextV1.overviewRead);
     job.received();
@@ -426,7 +429,7 @@ test("B4.4 status of a pending action survives targeted retrieval without overvi
   await addRecord({status:"confirmed",topic:"外宣",statement:"交付图册",section:"done"});
   assert(!(await book.list(project)).records.some(r=>r.conflict));
   assert(JSON.stringify((await book.select(full,"part leadership and art lead")).records).includes("阿榆"));
-  for(const job of [begin("可以发布照片吗？",{},open(),false)!,begin("可以发布照片吗？",{surface:"code"},open())!]){
+  for(const job of [begin("可以发布照片吗？",{},open(),false)!,begin("可以发布照片吗？",{surface:"code"},open(),false)!]){
     const c=(await job.prepare())!.contextV1;
     assert(!c.overview);
     const result=c.items.find(r=>r.excerpt.includes("发布照片"))!;

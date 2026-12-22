@@ -1,8 +1,8 @@
 // Local UI through the real Electron app: the preview browser window (open with approval, screenshot, input, script,
 // console, network rules, no focus taken, minimised, closed by the user) and the window capture's approval card.
 //   npx electron-vite build && npx tsx test/preview.e2e.ts
-// Starts its own mock API and local server; temporary HOME and data folder; windows are shown inactive and cannot be
-// activated. The window capture uses a fixed test picture (HEYCLAUDE_TEST_WINDOW_CAPTURE): nothing of the real screen
+// Starts its own mock API and local server; temporary HOME and data folder; non-focusable windows (hidden on macOS).
+// The window capture uses a fixed test picture (HEYCLAUDE_TEST_WINDOW_CAPTURE): nothing of the real screen
 // is read and no screen recording permission is needed.
 import { _electron as electron, type Locator } from "playwright-core";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -117,6 +117,10 @@ try {
   let win = await preview();
   check("the preview is its own window, titled with the host, at the requested viewport", !!win && win.title.includes("127.0.0.1") && win.size[0] === 800 && win.size[1] === 600, JSON.stringify(win));
   check("neither the preview nor the main window took focus", (await windows()).every((w) => !w.focused), JSON.stringify(await windows()));
+  if (process.platform === "darwin" && process.env.HEYCLAUDE_TEST_WINDOW !== "visible") {
+    const states = await windows();
+    check("main and preview stay hidden", states.length >= 2 && states.every(w => !w.visible), JSON.stringify(states));
+  }
   await waitFor("the header marker", async () => visible(tid("preview-badge")));
   check("the header shows the preview with its host", flat(await tid("preview-badge").textContent()).includes("127.0.0.1"));
 

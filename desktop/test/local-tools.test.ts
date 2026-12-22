@@ -441,10 +441,16 @@ test("issue #72 C: the approval card says what “本会话都允许” covers a
   const whole = render({ kind: "tool", id: "c1", name: "bash", input: { command: "printf hi" }, status: "awaiting",
     permission: { id: "p1", suggestions: [{ type: "addRules", behavior: "allow", destination: "session", rules: [{ toolName: "mcp__local__bash" }] }] } });
   assert.match(whole, />本会话都允许<\/button>/);
-  assert.match(whole, /data-testid="remember-scope"[^>]*>“本会话都允许”的范围是整个“执行命令”工具：之后这场会话里的所有执行命令调用都不再询问/);
+  assert.match(whole, /data-testid="remember-scope"[^>]*>选「本会话都允许」：之后本会话里的「执行命令」都不再询问，不只这一条（有风险的操作仍会单独问你）。/);
   const narrowed = render({ kind: "tool", id: "c2", name: "bash", input: { command: "npm test" }, status: "awaiting",
     permission: { id: "p2", suggestions: [{ type: "addRules", behavior: "allow", rules: [{ toolName: "mcp__local__bash", ruleContent: "npm test:*" }] }] } });
-  assert.match(narrowed, /范围：符合 npm test:\* 的执行命令调用/);
+  assert.match(narrowed, /之后本会话里的「npm test」不再由 Claude Code 询问，但这台电脑仍会逐条请你确认。/);
+  for (const remember of ["scoped", "none"] as const) {
+    const card = render({ kind: "tool", id: "scope", name: "bash", input: { command: "npm test" }, status: "awaiting",
+      permission: { id: "scope", remember, rememberContents: remember === "scoped" ? ["npm test:*"] : [],
+        suggestions: [{ type: "addRules", behavior: "allow", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }] }] } });
+    assert.match(card, remember === "scoped" ? /「npm test」及其带参数的简单命令不再询问/ : /这类操作这台电脑记不住，之后仍会逐条请你确认。/);
+  }
   // A hard rule has no session grant, so no scope either.
   assert.doesNotMatch(render({ kind: "tool", id: "c3", name: "bash", input: { command: "sudo ls" }, status: "awaiting", hardAsk: true,
     permission: { id: "p3", suggestions: [{ type: "addRules", behavior: "allow", rules: [{ toolName: "mcp__local__bash" }] }] } }), /remember-scope|本会话都允许/);

@@ -46,7 +46,7 @@ function AgentDetail({ agent, live, onBack, onError }: {
     <div className="background-head"><button className="link" onClick={onBack}>‹ 后台</button><span>{agent.status}</span><AgentTime agent={agent} /></div>
     <h3>{agent.description}</h3>
     <dl className="agent-fields">
-      <dt>类型</dt><dd>{String(call?.input.subagent_type || "后台子任务")}</dd>
+      <dt>类型</dt><dd>{String(call?.input.subagent_type || "后台子代理")}</dd>
       <dt>开始</dt><dd>{call?.startedAt !== undefined ? formatLocalTime(call.startedAt) : "未记录"}</dd>
       {!agent.running && <><dt>结束</dt><dd>{agent.endedAt !== undefined ? formatLocalTime(agent.endedAt) : "未记录"}</dd>
         {agent.endedAt === undefined && agent.lastActivity !== undefined && <><dt>最后活动</dt><dd>{formatLocalTime(agent.lastActivity)}</dd></>}</>}
@@ -86,18 +86,25 @@ export function Background({ view, onError }: { view: SessionView; onError: (e: 
     ...tasks.filter(t => t.status !== "running").map(task => ({ kind: "task" as const, task, at: task.endedAt ?? task.startedAt })),
     // A record's own ID can repeat (a continued conversation numbers from bg1 again): rows go by its key.
   ].sort((a, b) => b.at - a.at);
+  const runningAgents = agents.filter(a => a.running);
   return <div className="background-pane">
-    {!tasks.length && !wakeup && !agents.length && <div className="pane-empty">没有后台任务或预约唤醒</div>}
-    {agents.filter(a => a.running).map(agent => {
+    {!tasks.length && !wakeup && !agents.length && <div className="pane-empty">没有后台命令、子代理或预约唤醒</div>}
+    {/* A6: stopping a background subagent stops this turn and every one of them (api.interrupt, like the composer's
+        stop button), so the control sits once above them all and says so. */}
+    {runningAgents.length > 0 && <div className="background-toolbar">
+      <span><b>{runningAgents.length} 个后台子代理运行中</b><small>完成后 Claude 会自动接着回复</small></span>
+      {view.live && <button className="secondary" data-testid="background-agent-stop" title="停掉本轮和所有后台子代理（和输入框的停止按钮一样）"
+        onClick={() => { if (window.confirm("停掉本轮和所有后台子代理？")) api.interrupt().catch(onError); }}>全部停止</button>}
+    </div>}
+    {runningAgents.map(agent => {
       const last = agent.steps.at(-1);
       return <section className="background-task" key={agent.id} data-testid="background-agent">
         <button className="agent-overview" onClick={() => select(agent.id)}>
-          <span className="background-head"><span className="dot busy" /><strong>后台子任务</strong><span>运行中</span><AgentTime agent={agent} /></span>
+          <span className="background-head"><span className="dot busy" /><strong>后台子代理</strong><span>运行中</span><AgentTime agent={agent} /></span>
           <strong className="agent-description">{agent.description}</strong>
           {last && <span className="agent-current">{TOOL_LABEL[last.name] ?? last.name} {toolSummary(last)}</span>}
           <span className="agent-counts">{stepCounts(agent.steps) || "还没有步骤"} ›</span>
         </button>
-        <div className="background-actions"><span>完成后 Claude 会自动接着回复</span>{view.live && <button className="link" data-testid="background-agent-stop" title="停止所有后台子任务（和停止按钮一样）" onClick={() => api.interrupt().catch(onError)}>停止</button>}</div>
       </section>;
     })}
     {wakeup && <section className="background-task wake"><div className="background-head"><strong>预约唤醒</strong><span>{formatLocalTime(wakeup.at)}</span></div><p>{wakeup.reason}</p><div className="background-actions"><WakeTime at={wakeup.at} />{view.live && <><button className="link" onClick={() => api.wakeNow(sessionId).catch(onError)}>现在唤醒</button><button className="link muted" onClick={() => api.cancelWakeup(sessionId).catch(onError)}>取消</button></>}</div></section>}

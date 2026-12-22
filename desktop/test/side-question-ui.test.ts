@@ -18,7 +18,7 @@ const COMMANDS = [{ name: "compact", description: "压缩对话" }, { name: "btw
 test("/btw is in the / menu only where a live session's server answers side questions", () => {
   const offered = withSideCommand(COMMANDS, { live: true, aux: { tasks: [], sideQuestion: true } })!;
   assert.deepEqual(offered.map((c) => c.name), ["btw", "compact", "review"], "first, and only once");
-  assert.equal(offered[0].description, "heyClaude · 旁路快问：不进入对话上下文");
+  assert.equal(offered[0].description, "heyClaude · 顺便问一句：不进入对话");
   assert.equal(offered[0].argumentHint, "<问题>");
   assert.deepEqual(withSideCommand(undefined, { live: true, aux: { tasks: [], sideQuestion: true } })!.map((c) => c.name), ["btw"]);
   // An older server, a scheduled run (no sideQuestion in aux), a saved conversation, the start page: the list as it was.
@@ -45,7 +45,7 @@ test("the composer offers /btw with its hint, fills it in, and sends the draft t
     await type(input, "/b");
     const options = () => container.querySelectorAll('[role="option"]');
     assert.equal(options().length, 1);
-    assert.match(options()[0].textContent, /^\/btw<问题>heyClaude · 旁路快问：不进入对话上下文$/);
+    assert.match(options()[0].textContent, /^\/btw<问题>heyClaude · 顺便问一句：不进入对话$/);
     await key(input, "Enter");
     assert.equal(input.value, "/btw ", "Enter fills the command in; nothing is sent yet");
     assert.deepEqual(sent, []);
@@ -70,11 +70,11 @@ test("a failed side question puts the text back in the box", async () => {
   try {
     await React.act(() => root.render(React.createElement(Composer, {
       view: { meta: null, items: [], live: true, status: "ready", aux: { tasks: [], sideQuestion: true } } as SessionView, mode: "ask", files: [], onMode() {},
-      onError: (error: unknown) => { errors.push(String((error as Error).message)); }, onSend: async () => { throw new Error("上一个旁路问题还在回答，等它结束或关掉它再问。"); } })));
+      onError: (error: unknown) => { errors.push(String((error as Error).message)); }, onSend: async () => { throw new Error("上一个顺便问的问题还在回答，等它结束或关掉它再问。"); } })));
     const input = container.querySelector("textarea") as FakeElement;
     await React.act(() => { input.value = "/btw 第二个问题"; Object.assign(input, { selectionStart: 11, selectionEnd: 11 }); input.dispatchEvent(new FakeEvent("input")); });
     await React.act(async () => { input.dispatchEvent(new FakeEvent("keydown", { key: "Enter", keyCode: 13, shiftKey: false })); await new Promise((resolve) => setTimeout(resolve, 0)); });
-    assert.deepEqual(errors, ["上一个旁路问题还在回答，等它结束或关掉它再问。"]);
+    assert.deepEqual(errors, ["上一个顺便问的问题还在回答，等它结束或关掉它再问。"]);
     assert.equal(input.value, "/btw 第二个问题");
   } finally { await React.act(() => root.unmount()); }
 });
@@ -88,7 +88,7 @@ test("the card: question, 正在回答…, the answer as Markdown with 复制 an
   try {
     await render({ id: "q1", question: "这个函数是干嘛的", answer: "", state: "answering" });
     assert.equal(byTest("side-question-text")!.textContent, "这个函数是干嘛的");
-    assert.match(byTest("side-question")!.textContent, /旁路快问 · 不进入对话上下文/);
+    assert.match(byTest("side-question")!.textContent, /顺便问一句（不进入对话）/);
     assert.equal(byTest("side-question-answer")!.textContent, "正在回答…");
     assert.equal(byTest("side-question-copy"), null, "nothing to copy yet");
     assert.ok(byTest("side-question-close"), "it can be closed while answering");

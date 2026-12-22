@@ -97,7 +97,7 @@ test("composer: a pasted image is attached and sent as bytes; an older server re
     const composer = container.querySelector(".composer") as FakeElement;
     await React.act(async () => { composer.dispatchEvent(new FakeEvent("drop", { dataTransfer: { types: ["Files"], files: [file("拖入.webp", "", PNG), file("notes.txt", "text/plain", PNG)] } })); });
     assert.equal(container.querySelectorAll(".attachment").length, 1);
-    assert.match(calls.errors.join(), /工作区外只能拖入图片/);
+    assert.match(calls.errors.join(), /文件夹外只能拖入图片/);
   } finally { await React.act(() => root.unmount()); }
   calls.errors = [];
   const old = await mount({ meta, items: items.slice(0, 2), status: "ready", live: true, aux: { tasks: [] } });

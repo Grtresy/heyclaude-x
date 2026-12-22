@@ -5,11 +5,12 @@ const lab = await desktopLab();
 try {
   const page = await lab.launch();
   const input = page.getByTestId("composer-input");
-  const tab = (name:string) => page.getByTestId("surface-"+name).click();
   const textIs = (expected:string)=>page.waitForFunction(text => document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.value===text,expected);
   const profile = (await page.evaluate(()=>window.heyclaude.getSettings())).connections![0];
-  await tab("code");
   await page.getByRole("button",{name:"工作文件夹"}).waitFor();
+  await page.getByLabel("工作文件夹",{exact:true}).click();
+  await page.getByText("打开未选目录的草稿",{exact:true}).click();
+  await page.locator(".environment-trigger").filter({hasText:"选择文件夹"}).waitFor();
   await input.fill("原来的代码任务");
   const change = (apiBaseUrl:string) => page.evaluate(({c,url})=>window.heyclaude.saveSettings({
     connections:[{...c,apiBaseUrl:url,apiKey:"demo",token:"lab"}],selectedConnectionId:c.id
@@ -29,8 +30,8 @@ try {
   assert.match(await page.getByTestId("mode-menu").innerText(),/计划/);
   console.log("PASS first Code directory carries unsent text and chosen mode");
 
-  await tab("chat");
-  await page.getByLabel("对话范围",{exact:true}).waitFor();
+  await page.getByTestId("new-session").click();
+  await page.locator(".environment-trigger").filter({hasText:"独立空间"}).waitFor();
   let reject:(()=>void)|undefined;
   lab.mock.onFrame=(m,send)=>{
     if (m.type!=="hello") return false;
@@ -49,12 +50,16 @@ try {
   await input.fill("修改后保留");
   await page.getByTestId("new-session").click();
   await textIs("");
-  await page.getByLabel("对话范围",{exact:true}).click();
+  await page.getByLabel("工作文件夹",{exact:true}).click();
   await page.getByText("打开草稿",{exact:false}).first().click();
   await textIs("修改后保留");
-  await tab("code");
+  await page.getByLabel("工作文件夹",{exact:true}).click();
+  await page.getByText(/普通文件夹草稿/).click();
+  page.once("dialog",dialog=>dialog.accept());
+  await page.locator(".environment-menu").getByTitle(lab.code,{exact:true}).click();
   await textIs("原来的代码任务");
-  await tab("chat");
+  await page.getByLabel("工作文件夹",{exact:true}).click();
+  await page.getByText("独立空间",{exact:true}).click();
   await textIs("修改后保留");
   assert.equal(lab.events.filter(e=>e.type==="user_message").length,0);
   assert.deepEqual(lab.errors,[]);

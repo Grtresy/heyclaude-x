@@ -1,7 +1,9 @@
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useContext, useLayoutEffect, useRef, useState } from "react";
 import { ToolCard } from "./ToolCard";
 import type { ToolGroup } from "./toolGroups";
-import { flattenTools, operationSummary } from "./presentation";
+import { flattenTools } from "./presentation";
+import { BackgroundStates, groupSummary, StatusIcon } from "./activity";
+import { Elapsed } from "./CallDuration";
 import { renderStats } from "./renderStats";
 import { useRevealed } from "./find";
 import { Icon } from "./Icon";
@@ -19,7 +21,8 @@ export const OperationGroup = memo(function OperationGroup({ tools, live, onErro
   const following = useRef(true);
   const [fade, setFade] = useState(false);
   const [open, setOpen] = useState(false);
-  const summary = operationSummary(tools);
+  const group = groupSummary(tools, live, useContext(BackgroundStates));
+  const summary = group.text;
   const items = flattenTools(tools);
   const revealed = useRevealed(...items.map((item) => item.id));
   // The run still going stays open so its live rows (and 终止) show; once every call is done it folds, unless opened.
@@ -41,8 +44,10 @@ export const OperationGroup = memo(function OperationGroup({ tools, live, onErro
     <ToolCard key={item.id} item={item} showDuration={multiple} tools={children} live={live} onError={onError} presentation="history" />)}</div>;
   if (!multiple) return <section className="operation-group single" data-testid="operation-group" aria-label={summary}>{rows}</section>;
   return <section className={`operation-group multiple${expanded ? " open" : ""}${fade ? " scrolled" : ""}`} data-testid="operation-group" aria-label={summary}>
-    <button type="button" className="operation-summary" aria-expanded={expanded} onClick={() => setOpen(!expanded)}>
-      <span>{summary}</span><Icon name={expanded ? "down" : "right"} size={13} />
+    <button type="button" className={`operation-summary ${group.state}`} aria-expanded={expanded} onClick={() => setOpen(!expanded)}>
+      <StatusIcon state={group.state} /><span className="operation-text">{summary}</span>
+      {group.state !== "running" && group.state !== "waiting" && <Elapsed start={group.start} end={group.end} />}
+      <Icon name={expanded ? "down" : "right"} size={13} />
     </button>
     {expanded && <div className="operation-card">{rows}</div>}
   </section>;

@@ -107,7 +107,7 @@ const phrases = {
   search: ["搜索", "次"], fetch: ["抓取", "个网页"], other: ["处理", "个操作"],
 } as const;
 
-function activityCounts(items: ToolItem[], live: boolean): string {
+export function activityCounts(items: ToolItem[], live: boolean): string {
   const counts = new Map<keyof typeof phrases, number>();
   for (const item of items) {
     const kind = activityKind(item);
@@ -119,19 +119,25 @@ function activityCounts(items: ToolItem[], live: boolean): string {
   }).join("，");
 }
 
+export function outsideWorkspace(item:ToolItem) {
+  return item.status==="denied" && item.decidedBy==="rule" &&
+    item.reason?.startsWith("Path is outside the workspace (")===true;
+}
+
 export function operationSummary(tools: ToolGroup[]): string {
   const done: ToolItem[] = [];
-  let denied = 0, cancelled = 0, failed = 0, stopped = 0, active = 0, undelivered = 0;
+  let outside = 0, denied = 0, cancelled = 0, failed = 0, stopped = 0, active = 0, undelivered = 0;
   for (const item of flattenTools(tools)) {
     if (item.delivery?.state === "undelivered") undelivered++;
     if (item.delivery?.state === "cancelled") cancelled++;
     else if (item.stoppedByUser) stopped++;
+    else if (outsideWorkspace(item)) outside++;
     else if (item.status === "denied") denied++;
     else if (item.status === "error") failed++;
     else if (item.status === "done") done.push(item);
     else active++;
   }
-  return [activityCounts(done, false), active && `${active} 个操作进行中`, denied && `${denied} 个操作已拒绝`,
+  return [activityCounts(done, false), active && `${active} 个操作进行中`, outside && `${outside} 个操作超出文件夹`, denied && `${denied} 个操作已拒绝`,
     cancelled && `${cancelled} 个操作已取消`, stopped && `${stopped} 条命令已终止`, failed && `${failed} 个操作未成功`,
     undelivered && `${undelivered} 个结果未送达`].filter(Boolean).join("，");
 }
@@ -140,12 +146,12 @@ const activityLabels: Readonly<Record<string, string>> = {
   ...TOOL_LABEL, lsp: "查询代码", todo: "更新任务清单", ask_user: "提问", exit_plan_mode: "提交计划",
 };
 
-function liveOperation(item: ToolItem): string {
+export function liveOperation(item: ToolItem): string {
   const { name, input } = item;
   if (name === "bash" || name === "monitor") return `正在运行 ${input.command ?? "命令"}…`;
   if (name === "read_file") return `正在读取 ${input.path ?? "文件"}…`;
   if (EDIT.has(name)) return `正在编辑 ${input.path ?? "文件"}…`;
-  if (name === "agent") return `子任务：${input.description ?? "处理中"}`;
+  if (name === "agent") return `子代理：${item.agent?.description ?? input.description ?? "处理中"}`;
   if (name === "web_fetch") {
     let host: string;
     try { host = new URL(String(input.url)).hostname; } catch { host = ""; }
@@ -235,12 +241,15 @@ export function sessionTree(sessions: SessionMeta[]) {
   return rows;
 }
 const projectName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+/** A folder path without trailing separators, so a project's root and a session's folder compare equal. */
+export const folderKey = (p: string) => p.replace(/(.)[\\/]+$/, "$1");
 
 /**
- * The sidebar's groups: pinned sessions first ("置顶"), then by date (今天 / 昨天 / 本周 / 更早) or by project folder.
- * Pinned projects come first among projects, in the order they were pinned; the rest by their latest activity.
+ * The sidebar's groups: pinned sessions first ("置顶"), then by date (今天 / 昨天 / 本周 / 更早) or by folder.
+ * Pinned folders come first among folders, in the order they were pinned; the rest by their latest activity.
+ * `names` (folderKey(root) → project name): a folder that is a project is labelled with the project's name.
  */
-export function sidebarGroups(sessions: SessionMeta[], prefs: Pick<SidebarPrefs, "groupBy" | "pinnedSessions" | "pinnedProjects">, query = "", now = Date.now(), active?: ReadonlySet<string>): SidebarGroup[] {
+export function sidebarGroups(sessions: SessionMeta[], prefs: Pick<SidebarPrefs, "groupBy" | "pinnedSessions" | "pinnedProjects">, query = "", now = Date.now(), active?: ReadonlySet<string>, names?: ReadonlyMap<string, string>): SidebarGroup[] {
   const search = query.trim().toLocaleLowerCase();
   const order = activityOrder(sessions, active ?? activeSessionIds(sessions));
   const found = sessions.filter((s) => !search || `${s.title}\n${s.workspace}`.toLocaleLowerCase().includes(search)).sort(order);
@@ -248,7 +257,7 @@ export function sidebarGroups(sessions: SessionMeta[], prefs: Pick<SidebarPrefs,
   const isArchived = (s: SessionMeta) => s.archivedAt !== undefined && !s.running && !s.needsInput;
   const archived = found.filter(isArchived);
   const tail: SidebarGroup[] = archived.length ? [{ key: ARCHIVED_GROUP, label: `已归档 · ${archived.length}`, archived: true, sessions: archived }] : [];
-  return [...activeGroups(found.filter((s) => !isArchived(s)), prefs, now, order), ...tail];
+  return [...activeGroups(found.filter((s) => !isArchived(s)), prefs, now, order, names), ...tail];
 }
 
 /**
@@ -267,7 +276,7 @@ function activityOrder(sessions: SessionMeta[], active: ReadonlySet<string>) {
   return (a: SessionMeta, b: SessionMeta) => Number(lifted.has(b.id)) - Number(lifted.has(a.id)) || b.updatedAt - a.updatedAt;
 }
 
-function activeGroups(matching: SessionMeta[], prefs: Pick<SidebarPrefs, "groupBy" | "pinnedSessions" | "pinnedProjects">, now: number, byActivity: (a: SessionMeta, b: SessionMeta) => number): SidebarGroup[] {
+function activeGroups(matching: SessionMeta[], prefs: Pick<SidebarPrefs, "groupBy" | "pinnedSessions" | "pinnedProjects">, now: number, byActivity: (a: SessionMeta, b: SessionMeta) => number, names?: ReadonlyMap<string, string>): SidebarGroup[] {
   const pinnedIds = new Set(prefs.pinnedSessions);
   const pinned = matching.filter((s) => pinnedIds.has(s.id));
   const rest = matching.filter((s) => !pinnedIds.has(s.id));
@@ -277,7 +286,7 @@ function activeGroups(matching: SessionMeta[], prefs: Pick<SidebarPrefs, "groupB
   }
   const projects = new Map<string, SessionMeta[]>();
   const chat = rest.filter(s => s.surface === "chat");
-  if (chat.length) groups.push({ key: "chat", label: "对话", sessions: chat });
+  if (chat.length) groups.push({ key: "chat", label: "未选文件夹", sessions: chat });
   for (const s of rest) if (s.surface !== "chat") projects.set(s.workspace, [...projects.get(s.workspace) ?? [], s]);
   const order = new Map(prefs.pinnedProjects.map((p, i) => [p, i]));
   const latest = (list: SessionMeta[]) => Math.max(0, ...list.map((s) => s.updatedAt));
@@ -286,8 +295,7 @@ function activeGroups(matching: SessionMeta[], prefs: Pick<SidebarPrefs, "groupB
     if (pa !== undefined || pb !== undefined) return (pa ?? Infinity) - (pb ?? Infinity);
     return latest(lb) - latest(la);
   }).map(([project, list]) => {
-    const name = projectName(project);
-    const label = name;
+    const label = names?.get(folderKey(project)) ?? projectName(project);
     return { key: `project:${project}`, label, title: project, project, pinned: order.has(project), sessions: list };
   })];
 }
@@ -424,7 +432,7 @@ export function turnUsageText(usage: TurnUsage): { text: string; title: string }
     title: [`未缓存输入 ${usage.inputTokens} tokens，输出 ${usage.outputTokens} tokens`,
       `缓存读取 ${usage.cacheReadTokens} tokens，缓存写入 ${usage.cacheWriteTokens} tokens`,
       "命中率 = 缓存读 ÷（输入 + 缓存读 + 缓存写）",
-      usage.mainOnly ? "这一轮刚从会话记录恢复，只统计了主对话，不含子任务和压缩。" : "包括子任务和压缩的调用。"].join("\n"),
+      usage.mainOnly ? "这一轮刚从会话记录恢复，只统计了主对话，不含子代理和压缩。" : "包括子代理和压缩的调用。"].join("\n"),
   };
 }
 
@@ -433,8 +441,8 @@ export function turnUsageText(usage: TurnUsage): { text: string; title: string }
  * side question; it adds the request to the session's totals, which the next turn's line is worked out from.
  */
 export function turnSideQuestionsText(count: number): { text: string; title: string } {
-  return { text: `含 ${count} 个旁路问题`,
-    title: "这一轮结束前问过的旁路问题（/btw）由同一个 Claude Code 进程向模型发请求。Claude Code 不单独报它们的用量，只加进会话累计，所以它们的费用和 token 算在这一轮里。" };
+  return { text: `含 ${count} 个顺便问的问题`,
+    title: "这一轮里顺便问的问题（/btw）没有单独计费，费用已算进这一轮。" };
 }
 
 /** The context meter beside the composer: percent of the window, and how close automatic compaction is. */
@@ -474,7 +482,11 @@ export function canStopCommand(item: ToolItem, now = Date.now()): boolean {
 export function workingLabel(state: { pending: boolean; active: ToolItem[]; compacting: boolean; preparing?: SessionAux["preparing"] }): string {
   if (state.pending) return "等待你确认";
   if (state.active.length === 1) return liveOperation(state.active[0]);
-  if (state.active.length > 1) return `正在${activityCounts(state.active, true)}…`;
+  if (state.active.length > 1) {
+    const agents = state.active.filter(item => item.name === "agent").length;
+    if (agents === state.active.length) return `${agents} 个子代理并行中…`;
+    return `正在${activityCounts(state.active.filter(item => item.name !== "agent"), true)}${agents ? `，${agents} 个子代理并行中` : ""}…`;
+  }
   if (state.compacting) return "正在压缩上下文…";
   if (state.preparing) return preparingText(state.preparing);
   return "思考中";
@@ -507,15 +519,28 @@ export function rankCommands(commands: readonly SlashCommandInfo[], query: strin
  * tool (every later command, not just this one), which the card has to say next to the button.
  */
 export function rememberScope(item: ToolItem): string | undefined {
+  const permission = item.permission;
+  if (permission?.remember === "scoped" && permission.rememberContents?.length) {
+    const scope = permission.rememberContents.map(content => {
+      if (item.name === "bash") {
+        const command = content.replace(/[: ]\*$/, "");
+        return command === content ? `命令「${command}」` : `「${command}」及其带参数的简单命令`;
+      }
+      return `${TOOL_LABEL[item.name] ?? item.name}（${content}）`;
+    }).join("、");
+    return `之后本会话里的${scope}不再询问（有风险的操作仍会单独问你）。`;
+  }
+  if (permission?.remember === "none")
+    return "这类操作这台电脑记不住，之后仍会逐条请你确认。";
   const rules: Array<{ toolName?: unknown; ruleContent?: unknown }> = [];
   for (const update of (item.permission?.suggestions ?? []) as Array<{ type?: unknown; behavior?: unknown; rules?: unknown }>) {
     if (update?.type === "addRules" && update.behavior === "allow" && Array.isArray(update.rules)) rules.push(...update.rules);
   }
   if (!rules.length) return undefined;
   const label = TOOL_LABEL[item.name] ?? item.name;
-  if (rules.some((rule) => rule?.ruleContent === undefined)) return `范围是整个“${label}”工具：之后这场会话里的所有${label}调用都不再询问，不只这一条。硬规则仍逐次确认。`;
-  const contents = rules.map((rule) => String(rule.ruleContent)).slice(0, 3).join("、");
-  return `范围：符合 ${contents} 的${label}调用。本机对之后的调用仍会再确认一次。`;
+  if (rules.some((rule) => rule?.ruleContent === undefined)) return `之后本会话里的「${label}」都不再询问，不只这一条（有风险的操作仍会单独问你）。`;
+  const contents = rules.map((rule) => `「${String(rule.ruleContent).replace(/:\*$/, "")}」`).slice(0, 3).join("、");
+  return `之后本会话里的${contents}不再由 Claude Code 询问，但这台电脑仍会逐条请你确认。`;
 }
 
 /**

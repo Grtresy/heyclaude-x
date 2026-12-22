@@ -11,10 +11,12 @@ try {
   const file=path.join(lab.root,"交通记录.txt");
   writeFileSync(file,"独立会话保留副本");
   await input.fill("未发送的笔记");
-  await page.getByTestId("surface-code").click();
-  await page.getByLabel("工作文件夹",{exact:true}).waitFor();
+  await page.getByLabel("工作文件夹",{exact:true}).click();
+  await page.getByText("打开未选目录的草稿",{exact:true}).click();
+  await page.locator(".environment-trigger").filter({hasText:"选择文件夹"}).waitFor();
   assert.equal(await input.inputValue(),"");
-  await page.getByTestId("surface-chat").click();
+  await page.getByLabel("工作文件夹",{exact:true}).click();
+  await page.getByText("独立空间",{exact:true}).click();
   await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')?.value==="未发送的笔记");
   assert(!existsSync(lab.chatRoot));
   await lab.app.evaluate(({dialog},fixture)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[fixture]});},file);
@@ -26,7 +28,7 @@ try {
   assert.equal(readFileSync(path.join(lab.chatRoot,copy),"utf8"),"独立会话保留副本");
   assert(!existsSync(lab.userData+"-Chat-dev"));
   await page.getByTestId("new-session").click();
-  await page.getByLabel("对话范围",{exact:true}).click();
+  await page.getByLabel("工作文件夹",{exact:true}).click();
   await page.getByText("打开草稿",{exact:false}).first().click();
   await page.getByLabel("移除副本 交通记录.txt").waitFor();
   assert.match(await input.inputValue(),/未发送的笔记/);

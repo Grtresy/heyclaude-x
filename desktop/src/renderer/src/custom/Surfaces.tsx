@@ -1,29 +1,35 @@
 import { createPortal } from "react-dom";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../Icon";
+import { BrandMark } from "../BrandMark";
 import type { useNavigation } from "./navigation";
 import type { ChatDraft, RetainedWorkspace, Surface } from "../../../shared/types";
 
 const api = window.heyclaude;
 
-export function SurfaceSwitch({ project, surface, onChange, nav, waiting, onWaiting }: { project?: ReactNode; surface: Surface; nav: ReturnType<typeof useNavigation>; waiting: number; onWaiting: () => void; onChange: (surface: Surface) => void }) {
-  return <nav className="surface-bar" aria-label="工作模式">
+/** 「12月19日 18:24」：列表里的日期，不带秒；不是今年的加上年份。 */
+export function shortTime(at: number): string {
+  const d = new Date(at);
+  if (!at || !Number.isFinite(d.getTime())) return "时间未知";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const year = d.getFullYear() === new Date().getFullYear() ? "" : d.getFullYear() + "年";
+  return `${year}${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function WorkspaceBar({ project, nav, waiting, onWaiting }: { project?: ReactNode; nav: ReturnType<typeof useNavigation>; waiting: number; onWaiting: () => void; }) {
+  return <nav className="surface-bar" aria-label="工作位置">
     <button className="icon-button nav-toggle" ref={nav.button} onClick={nav.toggle} aria-expanded={nav.visible}
       aria-label={nav.visible ? "收起侧栏" : "打开侧栏"} data-testid="toggle-sidebar"><Icon name="panel" /></button>
-    <div className="surface-switch">
-      {(["chat", "code"] as const).map(mode => <button key={mode} data-testid={"surface-" + mode}
-        aria-pressed={surface === mode} onClick={() => onChange(mode)}><Icon name={mode} size={16} />{mode === "chat" ? "Chat" : "Code"}</button>)}
-    </div>
     {project}
-    {waiting > 0 && <button className="pending-link" onClick={onWaiting}>{waiting} 待确认</button>}
+    {waiting > 0 && <button className="pending-link" onClick={onWaiting}>{waiting} 个等你处理</button>}
   </nav>;
 }
 
 export type LoadDraft = (id?:string, fresh?:boolean) => Promise<void>;
-export function StartScope({ remembered, onSelectDraft, surface, owner, projectId, existingId, onError, children, newDraft }: {
+export function StartScope({ remembered, onSelectDraft, surface, owner, projectId, existingId, onError, children }: {
   surface: Surface; owner?: string; projectId?: string; existingId?: string; onError: (error: unknown) => void;
   remembered?:string; onSelectDraft?:(id:string)=>void;
-  newDraft: RefObject<(() => void) | null>; children: (load: LoadDraft, chat?: ChatDraft) => ReactNode;
+  children: (load: LoadDraft, chat?: ChatDraft) => ReactNode;
 }) {
   const [draft, setDraft] = useState<ChatDraft>();
   const latest = useRef(0);
@@ -33,14 +39,6 @@ export function StartScope({ remembered, onSelectDraft, surface, owner, projectI
     const next = await api.prepareChat(owner,projectId,id,fresh);
     if (serial === latest.current) { setDraft(next); onSelectDraft?.(next.draftId); }
   }
-  useEffect(() => {
-    if (surface !== "chat" || !draft) return;
-    newDraft.current = () => {
-      setDraft(undefined);
-      void load(undefined,true).catch(e=>{ setDraft(draft); onError(e); });
-    };
-    return () => { newDraft.current = null; };
-  }, [draft,owner,surface,newDraft]);
   const initial=useRef(remembered);
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
@@ -72,33 +70,30 @@ export function RetainedFiles({ owner, onError }: { owner: string; onError: (err
     if (await api.manageWorkspace(owner, id, action)) await reload();
   }
   return <>
-    <button onClick={() => { void reload().catch(onError); }}>管理留存文件…</button>
+    <button className="menu-indent" onClick={() => { void reload().catch(onError); }}>管理留存文件…</button>
     {rows && createPortal(<div className="overlay" data-retained="true" onMouseDown={e => { if (e.target === e.currentTarget) setRows(undefined); }}>
       <section className="retained-files" role="dialog" aria-modal="true" aria-label="对话留存文件"
         onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); setRows(undefined); } }}>
         <button autoFocus className="link" style={{float:"right"}} onClick={() => setRows(undefined)}>完成</button>
         <h2>对话留存文件</h2>
-        <p>删除对话会保留独立目录。这里只列出未使用或需要检查的目录。</p>
-        {!rows.length && <p>目前没有待清理的目录。</p>}
+        <p>没选文件夹的对话删除后，它自己的文件夹会留下来。这里只列出没在用或需要检查的。</p>
+        {!rows.length && <p>现在没有要清理的文件夹。</p>}
         {rows.map(r => <article key={r.id}>
-          <span>{r.updatedAt ? new Date(r.updatedAt).toLocaleString() : "未登记"} · {r.id.slice(0,8)}</span>
+          <span>{shortTime(r.updatedAt)}</span>
           {r.state === "unused" ? <>
             <button className="link" onClick={() => void manage(r.id,"show").catch(onError)}>查看文件</button>
             <button className="link" onClick={() => void manage(r.id,"trash").catch(onError)}>移到废纸篓</button>
-          </> : <span>目录无法核验，已禁止清理</span>}
+          </> : <span>无法确认这个文件夹的状态，暂不能清理</span>}
         </article>)}
       </section>
     </div>, document.body)}
   </>;
 }
 
-export function WelcomeTitle({ surface }: { surface: Surface }) {
+export function WelcomeTitle() {
   return <div className="welcome-title">
-    {surface === "chat" ? <svg aria-hidden="true" viewBox="0 0 48 48" width="44" height="44">
-      <g fill="currentColor">{Array.from({length:10}, (_, i) =>
-        <path key={i} transform={"rotate(" + i * 36 + " 24 24)"} d="M23 22Q13 9 22 3Q27 3 24 15Z" />)}</g>
-    </svg> : <Icon name="code" size={38} />}
-    <h1>{surface === "chat" ? "今天想做些什么？" : "从哪个项目开始？"}</h1>
+    <BrandMark size={40} />
+    <h1>今天想做些什么？</h1>
   </div>;
 }
 

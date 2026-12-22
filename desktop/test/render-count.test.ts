@@ -9,6 +9,7 @@ const sent: string[] = [];
 const queued: string[] = [];
 let compressions = 0;
 const api = {
+  retainedWorkspaces: async () => [],
   listWorkspaceFiles: async () => Array.from({ length: 5000 }, (_, i) => `src/file-${i}.ts`).concat("README.md"),
   listChanges: async () => [],
   compact: async () => { compressions++; },
@@ -293,10 +294,10 @@ test("the cost popover, turn badge and expiry bar reflect the same session and k
   const click = (label: string) => React.act(() => { button(label)!.dispatchEvent(new FakeEvent("click")); });
   try {
     await render({ items: [] });
-    assert.equal(summary().textContent, "没有丢缓存");
+    assert.equal(container.querySelector('[data-testid="session-cost"]'), null);
     await render();
     assert.equal(summary().textContent, "丢缓存 1 次 · 重写约 8 万 token · 约多花 $0.92");
-    assert.match(summary().getAttribute("title")!, /保温和旁路快问/);
+    assert.match(summary().getAttribute("title")!, /保热和「顺便问一句」/);
     const badge = container.querySelector(".cache-loss-tag")!;
     assert.equal(badge.textContent, "丢缓存 · 距上一轮 8 分钟");
     assert.match(badge.getAttribute("title")!, /重写约 8 万 token · 约多花 \$0\.92/);

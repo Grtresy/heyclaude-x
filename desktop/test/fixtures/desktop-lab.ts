@@ -19,10 +19,10 @@ export async function desktopLab(stack?:Pick<import("./e2e-stack").E2EStack,"ser
     assert.equal(process.platform,"darwin");
     const base=realpathSync(os.tmpdir());
     const bundle=realpathSync(packaged);
-    assert.match(path.relative(base,bundle),/^hc-fork-[a-zA-Z0-9]{6}\/test bundle\/heyClaude-darwin-arm64\/heyClaude\.app$/);
+    assert.match(path.relative(base,bundle),/^hc-fork-[a-zA-Z0-9]{6}\/test bundle\/(heyClaude(?: X)?)-darwin-arm64\/\1\.app$/);
     const identifier=execFileSync("/usr/bin/plutil",["-extract","CFBundleIdentifier","raw","-o","-",path.join(bundle,"Contents/Info.plist")],{encoding:"utf8"}).trim();
     assert.equal(identifier,"local.hc.forklab");
-    executablePath=path.join(bundle,"Contents/MacOS/heyClaude");
+    executablePath=path.join(bundle,"Contents/MacOS",path.basename(bundle,".app"));
     assert.equal(realpathSync(executablePath),executablePath);
   }
   const root = realpathSync(mkdtempSync(path.join(projectTemp(), "hc-desktop-lab-")));
@@ -80,10 +80,10 @@ export async function desktopLab(stack?:Pick<import("./e2e-stack").E2EStack,"ser
   const shots = process.env.HC_SHOTS_DIR;
   return {
     root, code, userData, chatRoot:userData+(packaged?"-Chat":"-Chat-dev"), mock, events, sockets, errors, get page() { return page; }, get app() { return app; },
-    async launch() {
+    async launch(keepSettings=false) {
       const env: Record<string,string> = { HOME:home, USERPROFILE:home, HEYCLAUDE_USER_DATA:userData, HEYCLAUDE_TEST_LOOPBACK:"1",
         HEYCLAUDE_TEST_SECRETS:"memory", HEYCLAUDE_TEST_RESUME_URL:url, HEYCLAUDE_TEST_RESUME_TOKEN:token };
-      for (const key of ["PATH", "LANG", "TMPDIR", "SHELL", "DISPLAY", "XAUTHORITY", "SystemRoot", "TEMP", "TMP"]) {
+      for (const key of ["HEYCLAUDE_TEST_WINDOW", "PATH", "LANG", "TMPDIR", "SHELL", "DISPLAY", "XAUTHORITY", "SystemRoot", "TEMP", "TMP"]) {
         if (process.env[key]) env[key] = process.env[key]!;
       }
       if(packaged)Object.assign(env,{SHELL:"/bin/sh",ZDOTDIR:home,PATH:path.join(home,"bin")+":/usr/bin:/bin"});
@@ -94,7 +94,7 @@ export async function desktopLab(stack?:Pick<import("./e2e-stack").E2EStack,"ser
       page.setDefaultTimeout(6_000);
       page.on("pageerror", e => errors.push(e.message));
       await page.waitForFunction(() => !!window.heyclaude);
-      if(!packaged)await page.evaluate(async p => window.heyclaude.saveSettings({ connections: [{...p, testLoopback:true, kind:"direct", authMode:"api-key", apiKey:"mock-api-key", token:p.token}], selectedConnectionId:p.id }),{...profile,token});
+      if(!packaged&&!keepSettings)await page.evaluate(async p => window.heyclaude.saveSettings({ connections: [{...p, testLoopback:true, kind:"direct", authMode:"api-key", apiKey:"mock-api-key", token:p.token}], selectedConnectionId:p.id }),{...profile,token});
       return page;
     },
     async shot(name:string,native=false) {

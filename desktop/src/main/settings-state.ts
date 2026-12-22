@@ -36,6 +36,7 @@ export interface StoredSettings {
   maxRunning: number;
   allowBroadWorkspace: boolean;
   /** Tell Claude about the skills in ~/.claude/skills and let its read tools read that folder. On unless turned off. */
+  personalInstructions?: string;
   localSkills: boolean;
   /** Local UI: give Claude the preview browser and window capture tools. Off unless turned on (owner's decision 2026-12-07). */
   localUi: boolean;
@@ -124,6 +125,7 @@ export function readStoredSettings(file: string): StoredSettings {
     if (typeof raw.autoResume === "boolean") stored.autoResume = raw.autoResume;
     if (raw.autoArchive === false) stored.autoArchive = false;
     if (typeof raw.allowBroadWorkspace === "boolean") stored.allowBroadWorkspace = raw.allowBroadWorkspace;
+    if (typeof raw.personalInstructions === "string") stored.personalInstructions = raw.personalInstructions;
     if (typeof raw.localSkills === "boolean") stored.localSkills = raw.localSkills;
     if (typeof raw.localUi === "boolean") stored.localUi = raw.localUi;
     if (typeof raw.localUiAutoVerify === "boolean") stored.localUiAutoVerify = raw.localUiAutoVerify;

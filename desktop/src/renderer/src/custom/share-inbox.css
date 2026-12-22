@@ -1,0 +1,75 @@
+/* 「收到的文件」对话框（custom/ShareInbox.tsx）。画在 document.body 上，不在 .app 里，只用 --color-* token。 */
+dialog.share-box { box-sizing:border-box; width:min(600px,94vw); overflow:auto; max-height:90vh; background:var(--color-surface); color:var(--color-ink-1);
+  border:1px solid var(--color-line-1); border-radius:var(--radius-lg); box-shadow:var(--dialog-shadow); padding:var(--space-20); font-size:var(--text-body); line-height:1.55; }
+.share-box::backdrop { background:var(--color-scrim); }
+.share-box header, .share-box footer, .share-box label { display:flex; align-items:center; gap:var(--space-8); }
+.share-box header { align-items:flex-start; }
+.share-box .share-head { flex:1; min-width:0; display:grid; gap:var(--space-2); }
+.share-box .share-head strong { font-size:var(--text-lead); font-weight:600; }
+.share-box .share-head small { font-size:var(--text-small); color:var(--color-ink-2); }
+.share-box small { display:block; color:var(--color-ink-2); font-size:var(--text-small); overflow-wrap:anywhere; }
+.share-box .share-note { margin:var(--space-16) 0 0; color:var(--color-ink-2); }
+.share-box .share-note p { margin:0 0 var(--space-12); }
+.share-box fieldset { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-12); min-width:0; width:100%; box-sizing:border-box; margin:var(--space-16) 0 0; padding:0; border:0; }
+.share-box fieldset > *, .share-box article label, .share-box article span, .share-box details { min-width:0; }
+
+/* 分享列表 */
+.share-box .share-list { max-height:35vh; overflow:auto; border-radius:var(--radius-card); background:var(--color-sidebar); border:1px solid var(--color-line-1); }
+.share-box article { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:var(--space-4) var(--space-8); padding:var(--space-12); border-bottom:1px solid var(--color-line-1); }
+.share-box article:last-child { border-bottom:0; }
+.share-box article > div { grid-column:1/-1; padding-left:var(--space-24); min-width:0; }
+.share-box article label, .share-box summary { cursor:pointer; overflow-wrap:anywhere; }
+.share-box article label { align-items:flex-start; }
+.share-box article span { overflow-wrap:anywhere; }
+.share-box article input { margin-top:5px; flex:none; }
+.share-box summary { min-height:24px; display:list-item; padding:var(--space-2) 0; font-size:var(--text-control); color:var(--color-ink-2); }
+.share-box pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:16vh; overflow:auto; margin:var(--space-8) 0; padding:0 var(--space-6) 0 0;
+  font:var(--text-control)/1.7 var(--sans); color:var(--color-ink-2); }
+.share-box input[type=checkbox], .share-box input[type=radio] { accent-color:var(--color-ink-1); }
+
+/* 中性的文字按钮：稍后处理、移除 */
+.share-box .share-quiet { min-height:28px; padding:var(--space-4) var(--space-8); border-radius:var(--radius-sm); font-size:var(--text-control); color:var(--color-ink-2); }
+.share-box .share-quiet:hover:enabled { background:var(--color-hover); color:var(--color-ink-1); }
+
+/* 去向：一个控件，一列单选，可筛选 */
+.share-box .share-check { font-size:var(--text-control); color:var(--color-ink-1); }
+.share-box .share-target { display:grid; gap:var(--space-8); }
+.share-box .share-label { font-size:var(--text-small); font-weight:550; color:var(--color-ink-2); }
+.share-box .share-target input[type=search], .share-box textarea { width:100%; box-sizing:border-box; background:var(--color-bg); border:1px solid var(--color-line-2); padding:var(--space-8) var(--space-10);
+  border-radius:var(--radius-md); font:inherit; font-size:var(--text-control); color:inherit; min-width:0; }
+.share-box textarea { resize:vertical; font-size:var(--text-body); }
+.share-box :is(textarea, input[type=search]):focus { outline:none; border-color:var(--color-line-focus); }
+.share-box .share-options { display:grid; max-height:168px; overflow:auto; padding:var(--space-4); border:1px solid var(--color-line-2); border-radius:var(--radius-md); background:var(--color-bg); }
+.share-box .share-option { min-height:32px; padding:var(--space-4) var(--space-8); border-radius:var(--radius-sm); font-size:var(--text-control); cursor:pointer; }
+.share-box .share-option:hover { background:var(--color-hover); }
+.share-box .share-option:has(input:checked) { background:var(--color-hover); font-weight:550; }
+.share-box .share-option input { flex:none; margin:0; }
+.share-box .share-option span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.share-box .share-empty { margin:0; padding:var(--space-8); font-size:var(--text-small); color:var(--color-ink-3); }
+.share-box .share-dest { margin:0; font-size:var(--text-control); color:var(--color-ink-2); overflow-wrap:anywhere; }
+.share-box .share-dest strong { color:var(--color-ink-1); font-weight:600; }
+.share-box .share-copy { display:flex; align-items:flex-start; gap:var(--space-8); margin:0; padding:var(--space-8) var(--space-12); border-radius:var(--radius-md);
+  background:var(--color-sidebar); border:1px solid var(--color-line-2); font-size:var(--text-body); color:var(--color-ink-1); overflow-wrap:anywhere; }
+.share-box .share-copy svg { flex:none; margin-top:3px; color:var(--color-ink-2); }
+.share-box .share-copy code { font:var(--text-control) var(--mono); }
+.share-box .share-hint { margin:0; font-size:var(--text-small); color:var(--color-ink-2); }
+.share-box .share-error { margin:var(--space-12) 0 0; padding:var(--space-8) var(--space-12); border-radius:var(--radius-md); background:var(--color-bad-soft); color:var(--color-ink-1); font-size:var(--text-control); }
+/* 操作按钮始终在对话框底部可见 */
+.share-box footer { flex-wrap:wrap; justify-content:flex-end; position:sticky; bottom:calc(-1 * var(--space-20)); z-index:1;
+  margin:0 calc(-1 * var(--space-20)) calc(-1 * var(--space-20)); padding:var(--space-12) var(--space-20) var(--space-20);
+  background:var(--color-surface); border-top:1px solid var(--color-line-1); }
+.share-box footer .share-quiet { margin-right:auto; }
+.share-box footer button { white-space:nowrap; }
+
+/* 侧栏入口：读取失败时的「!」 */
+.sidebar-primary kbd.share-alert { color:var(--color-bad-text); font-weight:650; }
+
+/* 消息里引用的分享资料（Message.tsx） */
+.user-msg .share-quote { margin-top:6px; font-size:var(--text-control); color:var(--color-ink-2); }
+.user-msg .share-quote summary { cursor:pointer; color:var(--color-brand); }
+.user-msg .share-quote pre { font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; max-height:35vh; overflow:auto; }
+@media (max-width:510px) {
+  dialog.share-box { padding:var(--space-12); }
+  .share-box footer { bottom:calc(-1 * var(--space-12)); margin:0 calc(-1 * var(--space-12)) calc(-1 * var(--space-12)); padding:var(--space-8) var(--space-12) var(--space-12); }
+  .share-box footer { gap:var(--space-4); }
+}

@@ -1,0 +1,54 @@
+/* Project library. Keep wide passages and long connection labels inside the reading column. */
+.library .long-term { flex:1 1 auto; min-height:0; overflow:auto; padding:2px 6px 8px 1px; overflow-wrap:anywhere; }
+.long-term > header,.long-term nav,.long-term .lt-status > div,.long-term .lt-filter,.long-term .lt-meta {
+  display:flex; align-items:center; flex-wrap:wrap; gap:5px 14px;
+}
+.long-term > header { color:var(--ink-2); font-size:13px; justify-content:space-between; }
+.long-term > header span { min-width:0; flex:1; }
+.long-term > header .lt-scope { white-space:nowrap; }
+.long-term > * + *,.long-term .lt-content > * + *,.long-term .lt-preview > * + * { margin-top:12px; }
+.long-term .lt-status { background:var(--panel); border-radius:12px; padding:11px 15px; font-size:13px; color:var(--ink-2); }
+.long-term .lt-status > div:first-child { justify-content:space-between; }
+.long-term .lt-status strong { color:var(--ink); font-weight:550; }
+.long-term .lt-status > div + div { margin-top:6px; }
+.long-term .lt-status > div + div span { margin-right:auto; }
+.long-term .lt-caution,.long-term [role=alert] { color:var(--warn); }
+.long-term nav { gap:4px; }
+.long-term nav button { font-size:13px; color:var(--ink-2); border-radius:7px; padding:7px 11px; }
+.long-term nav button:hover { background:var(--hover); }
+.long-term nav button[aria-current=true] { color:var(--accent); background:color-mix(in srgb,var(--accent) 10%,transparent); font-weight:550; }
+.library .long-term fieldset.lt-content { min-width:0; border:0; padding:0; background:transparent; margin:12px 0 0; }
+.long-term .lt-content > h3:not(:first-child) { margin-top:20px; }
+.long-term .lt-status p,.long-term .lt-content p { line-height:1.65; }
+.long-term .lt-permissions,.long-term .lt-fields { display:grid; gap:12px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.long-term .lt-fields { grid-template-columns:minmax(0,2fr) minmax(144px,1fr); }
+.long-term .lt-fields label,.long-term .lt-editor label:has(textarea) { display:grid; gap:7px; margin:0; min-width:0; }
+.long-term .lt-permissions label { align-items:baseline; line-height:1.5; }
+.long-term .lt-usage { display:grid; gap:7px; font-size:13px; line-height:1.6; }
+.long-term .lt-usage div { display:grid; grid-template-columns:124px minmax(0,1fr); }
+.long-term .lt-usage dt,.long-term .lt-meta,.long-term article small { color:var(--ink-2); }
+.long-term .lt-usage dd { margin:0; }
+.long-term .lt-filter .secondary { margin-left:auto; }
+.long-term .lt-search { display:flex; flex:1 1 180px; align-items:center; gap:6px; }
+.long-term .lt-search input { flex:1; min-width:85px; max-width:230px; }
+.long-term .lt-editor { padding:14px; background:var(--panel); border-radius:10px; display:grid; gap:10px; }
+.long-term select,.long-term textarea {
+  color:var(--ink); background:var(--surface); border:1px solid var(--line-2); border-radius:8px; padding:7px 10px; font:inherit; min-width:0;
+}
+.long-term textarea { resize:vertical; line-height:1.6; }
+.long-term .lt-content > article { padding:14px 0 2px; border-top:1px solid var(--line); }
+.long-term .lt-content > .lt-linked { border-left:2px solid var(--accent); padding-left:13px; }
+.long-term article > * + *,.long-term details > * + * { margin-top:7px; }
+.long-term .lt-meta { gap:5px 11px; font-size:12px; }
+.long-term .lt-meta b { background:var(--panel); border-radius:5px; padding:3px 7px; font-weight:500; }
+.long-term .lt-text { font-size:14px; line-height:1.7; white-space:pre-wrap; }
+.long-term article summary { font-size:13px; cursor:pointer; color:var(--accent); }
+.long-term .lt-sessions { max-height:30vh; overflow:auto; }
+.long-term .lt-sessions label { display:flex; gap:10px; margin:0; padding:10px 0; border-top:1px solid var(--line); line-height:1.6; }
+.long-term .lt-sessions label:hover { background:var(--hover); }
+.long-term .lt-sessions small { display:block; color:var(--ink-2); font-size:12px; }
+.long-term progress { width:100%; height:6px; accent-color:var(--accent); }
+@media (max-width:800px) {
+  .long-term .lt-permissions,.long-term .lt-fields { grid-template-columns:minmax(0,1fr); }
+  .long-term nav button { padding:6px 8px; }
+}

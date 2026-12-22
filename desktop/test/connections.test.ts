@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { connectionSecrets, connectionUrl, legacyConnection, patchConnectionSecrets, storedConnection, storedConnections } from "../src/main/connection-settings";
-import { availableConnections, DEFAULT_PREINSTALLED_ROOT, NEW_SSH_SETTINGS, settingsNeedSetup, updateRemoteStates, visibleRemoteState } from "../src/shared/connections";
+import { availableConnections, CUSTOM_ROOT, NEW_SSH_SETTINGS, settingsNeedSetup, updateRemoteStates, visibleRemoteState } from "../src/shared/connections";
 import { DEFAULT_RELAY, relaySettings } from "../src/shared/relay-settings";
 import type { ConnectionPatch, RemoteState, Settings } from "../src/shared/types";
 
@@ -87,47 +87,41 @@ test("server login can start without a local key or manual token, while API mode
 test("server settings show subscription scope and no-key escalation without exposing saved credentials", async () => {
   Object.defineProperty(globalThis, "window", { value: { heyclaude: {} }, configurable: true });
   const { SettingsDialog } = await import("../src/renderer/src/SettingsDialog");
-  const html = renderToStaticMarkup(createElement(SettingsDialog, { initialConnectionId: "remote", settings: { ...old, connections: [{ ...ssh, hasApiKey: false, hasToken: false }], selectedConnectionId: "remote" }, onClose: () => {}, onSave: async () => {} }));
+  const html = renderToStaticMarkup(createElement(SettingsDialog, { initialConnectionId: "remote", settings: { ...old, connections: [{ ...ssh, ...NEW_SSH_SETTINGS, hasApiKey: false, hasToken: false }], selectedConnectionId: "remote" }, onClose: () => {} }));
   assert.match(html, /服务器上的 Claude 登录/);
   assert.match(html, /订阅额度只供本人使用/);
   assert.doesNotMatch(html, /分类器|API \/ 网关地址|type="password"/);
-  assert.match(html, /登录 Claude/);
-  assert.match(html, /<details><summary>高级<\/summary>/);
-  assert.match(html, /退出登录/);
-  assert.doesNotMatch(html, /检查登录|出口|认证方式|API key|网关|relay-client|autofocus/i);
+  assert.match(html, /只读使用服务器上的 Claude 登录/);
+  assert.match(html, /<details class="connection-diagnostics">/);
+  assert.doesNotMatch(html, /退出登录|>登录 Claude</);
+  assert.doesNotMatch(html, /出口|认证方式|API key|网关|relay-client|autofocus/i);
   // 2026-11-23: the run mode and the running limit are owner options, hidden until the version is tapped 5 times.
   assert.doesNotMatch(html, /运行方式|isolation-select|同时运行的对话/);
-  const owner = renderToStaticMarkup(createElement(SettingsDialog, { initialConnectionId: "remote", settings: { ...old, ownerOptions: true, connections: [{ ...ssh, hasApiKey: false, hasToken: false }], selectedConnectionId: "remote" }, onClose: () => {}, onSave: async () => {} }));
-  const general = (ownerOptions: boolean) => renderToStaticMarkup(createElement(SettingsDialog, { settings: { ...old, ownerOptions }, onClose: () => {}, onSave: async () => {} }));
+  const owner = renderToStaticMarkup(createElement(SettingsDialog, { initialConnectionId: "remote", settings: { ...old, ownerOptions: true, connections: [{ ...ssh, hasApiKey: false, hasToken: false }], selectedConnectionId: "remote" }, onClose: () => {} }));
+  const general = (ownerOptions: boolean) => renderToStaticMarkup(createElement(SettingsDialog, { settings: { ...old, ownerOptions }, onClose: () => {} }));
   assert.doesNotMatch(general(false), /同时运行的对话/);
   assert.match(general(true), /同时运行的对话/);
-  // 2026-11-22: the one run-mode choice is the managed container or a preinstalled (platform-managed) server.
-  assert.match(owner, /运行方式<select data-testid="isolation-select"><option value="container" selected="">容器（应用部署和启动）<\/option><option value="preinstalled">预装服务器（平台管理）<\/option><\/select>/);
-  assert.doesNotMatch(html, /preinstalled-root/, "the data root only shows for a preinstalled server");
-  const hiddenPreinstalled = renderToStaticMarkup(createElement(SettingsDialog, { initialConnectionId: "remote", settings: { ...old, connections: [{ ...ssh, isolation: "preinstalled", hasApiKey: false, hasToken: false }], selectedConnectionId: "remote" }, onClose: () => {}, onSave: async () => {} }));
-  assert.doesNotMatch(hiddenPreinstalled, /preinstalled-root|运行方式/);
-  const preinstalled = renderToStaticMarkup(createElement(SettingsDialog, { initialConnectionId: "remote", settings: { ...old, ownerOptions: true, connections: [{ ...ssh, isolation: "preinstalled", hasApiKey: false, hasToken: false }], selectedConnectionId: "remote" }, onClose: () => {}, onSave: async () => {} }));
-  assert.match(preinstalled, /<option value="preinstalled" selected="">/);
-  assert.match(preinstalled, /数据目录<input data-testid="preinstalled-root"[^>]*value="\/srv\/slot\/data\/cruntime"/);
-  assert.match(preinstalled, /应用不启动、不停止它，也不碰容器/);
-  assert.match(preinstalled, /应用把新版本装进数据目录，由镜像里的启动器换用/);
+  assert.doesNotMatch(owner, /isolation-select|preinstalled-root|退出登录/);
+  assert.match(owner, /旧的连接方式，已停用/);
+  const isolated = renderToStaticMarkup(createElement(SettingsDialog, { initialConnectionId: "remote", settings: { ...old, ownerOptions: true, connections: [{ ...ssh, ...NEW_SSH_SETTINGS, hasApiKey: false, hasToken: false }], selectedConnectionId: "remote" }, onClose: () => {} }));
+  assert.ok(isolated.includes(CUSTOM_ROOT));
+  assert.doesNotMatch(isolated, /旧的连接方式，已停用|退出登录|isolation-select/);
   const fields = html.match(/<fieldset[^>]*class="connection-fields"[^>]*>(.*?)<\/fieldset>/s)![1];
   assert.equal(fields.match(/<input /g)?.length, 2);
   assert.match(fields, /名称<input/);
   assert.match(fields, /SSH 主机<input/);
   assert.equal(fields.match(/<select/g), null, "no select until the owner options are shown");
-  assert.equal(owner.match(/<fieldset[^>]*class="connection-fields"[^>]*>(.*?)<\/fieldset>/s)![1].match(/<select/g)?.length, 1, "then the run-mode select only");
   assert.doesNotMatch(fields, /<textarea/);
 });
 
-test("only confirmed logout offers login, unknown offers retry and success needs no action", async () => {
+test("only confirmed logout offers authentication help, unknown offers retry and success needs no action", async () => {
   const { RemoteProgress } = await import("../src/renderer/src/RemoteProgress");
   const { AUTH_MESSAGE } = await import("../src/shared/connections");
   for (const status of ["unknown", "logged-out", "logged-in"] as const) {
     const html = renderToStaticMarkup(createElement(RemoteProgress, { state: { connectionId: "remote", step: "ready", message: AUTH_MESSAGE[status], authStatus: status },
       onLogin() {}, onRetry() {} }));
     assert.ok(html.includes(AUTH_MESSAGE[status]));
-    assert.equal(html.includes(">登录 Claude</button>"), status === "logged-out");
+    assert.equal(html.includes(">查看登录说明</button>"), status === "logged-out");
     assert.equal(html.includes(">重试</button>"), status === "unknown");
     assert.doesNotMatch(html, /autofocus/i);
   }
@@ -204,17 +198,17 @@ test("the visible server alone determines the banner, including its idle or read
 test("the connection banner can reopen login settings for a different connection than the default", async () => {
   Object.defineProperty(globalThis, "window", { value: { heyclaude: {} }, configurable: true });
   const { SettingsDialog } = await import("../src/renderer/src/SettingsDialog");
-  const settings: Settings = { ...old, connections: [{ ...ssh, id: "other", host: "second.invalid", hasApiKey: false, hasToken: false }, { ...ssh, hasApiKey: false, hasToken: false }], selectedConnectionId: "other" };
-  const render = (initialConnectionId?: string, initialAdvanced = false) => renderToStaticMarkup(createElement(SettingsDialog, { settings, initialConnectionId, initialAdvanced, onClose: () => {}, onSave: async () => {} }));
+  const settings: Settings = { ...old, connections: [{ ...ssh, ...NEW_SSH_SETTINGS, id: "other", host: "second.invalid", hasApiKey: false, hasToken: false }, { ...ssh, hasApiKey: false, hasToken: false }], selectedConnectionId: "other" };
+  const render = (initialConnectionId?: string, initialAdvanced = false) => renderToStaticMarkup(createElement(SettingsDialog, { settings, initialConnectionId, initialAdvanced, onClose: () => {} }));
   assert.match(render("remote"), /value="user@example.com:2222"/);
   assert.match(render(undefined, true), /value="second.invalid"/);
-  assert.match(render(undefined, true), /<details open=""/);
+  assert.match(render(undefined, true), /id="server-login".*重新检查登录/);
   assert.match(render("removed"), /value="second.invalid"/);
 });
 
 test("owner options: a new server starts preinstalled; the hidden switch is read only as true", t => {
   assert.equal(NEW_SSH_SETTINGS.isolation, "preinstalled");
-  assert.equal(NEW_SSH_SETTINGS.preinstalledRoot, DEFAULT_PREINSTALLED_ROOT);
+  assert.equal(NEW_SSH_SETTINGS.preinstalledRoot, CUSTOM_ROOT);
   const profile = storedConnection({ id: "n1", name: "新服务器", kind: "ssh", host: "demo1", ...NEW_SSH_SETTINGS }, false);
   assert.equal(profile.kind === "ssh" && profile.isolation, "preinstalled");
   const dir = mkdtempSync(path.join(os.tmpdir(), "hc-owner-"));

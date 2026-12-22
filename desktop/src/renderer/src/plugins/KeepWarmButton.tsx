@@ -66,10 +66,10 @@ export default function KeepWarmButton({ view, onError }: { view: SessionView; o
       <div className="keep-warm-panel-head">
         <span className="keep-warm-panel-mark"><FlameIcon size={18} /></span>
         <div><strong>{warm.on ? "这个对话正在保热" : "给这个对话保热"}</strong>
-          <small>空闲时每 {Math.round(interval / 60_000)} 分钟左右续一次缓存，续热不会出现在对话里</small></div>
+          <small>对话空闲时每 {Math.round(interval / 60_000)} 分钟左右自动保温一次，回来继续聊更快、更省；保温不会出现在对话里</small></div>
       </div>
       {warm.on && <dl className="keep-warm-facts">
-        <dt>下次续热</dt><dd>{state === "waiting" ? "缓存已过期，下一轮对话后开始" : state === "refreshing" ? "正在续" : warm.nextAt ? `${clock(warm.nextAt - now)} 后` : "—"}</dd>
+        <dt>下次续热</dt><dd>{state === "waiting" ? "已经凉了，下一轮对话后重新开始" : state === "refreshing" ? "正在续" : warm.nextAt ? `${clock(warm.nextAt - now)} 后` : "—"}</dd>
         <dt>已续热</dt><dd>{warm.count} 次</dd>
         <dt>保持到</dt><dd>{warm.stopsAt ? `${time(warm.stopsAt)}（从最后一条消息算起）` : "—"}</dd>
       </dl>}

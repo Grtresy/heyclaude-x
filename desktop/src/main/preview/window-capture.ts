@@ -12,8 +12,8 @@ import type { WindowCaptureService } from "./types";
 
 const NO_PERMISSION = {
   ok: false as const,
-  text: "heyClaude does not have the macOS screen recording permission, so it cannot capture other programs' windows. Tell the user: open System Settings → Privacy & Security → Screen & System Audio Recording, turn on heyClaude (if it is not in the list, add it with the + button), then restart heyClaude. Do not retry until they say it is done.",
-  userText: "heyClaude 还没有“屏幕录制”权限，截不到其他程序的窗口。请打开“系统设置 → 隐私与安全性 → 屏幕与系统音频录制”，打开 heyClaude（列表里没有就点“+”添加），然后重启 heyClaude。",
+  text: "heyClaude X does not have the macOS screen recording permission, so it cannot capture other programs' windows. Tell the user: open System Settings → Privacy & Security → Screen & System Audio Recording, turn on heyClaude X (if it is not in the list, add it with the + button), then restart heyClaude X. Do not retry until they say it is done.",
+  userText: "heyClaude X 还没有“屏幕录制”权限，截不到其他程序的窗口。请打开“系统设置 → 隐私与安全性 → 屏幕与系统音频录制”，打开 heyClaude X（列表里没有就点“+”添加），然后重启 heyClaude X。",
 };
 
 const screenAccess = () => process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("screen") : "granted";

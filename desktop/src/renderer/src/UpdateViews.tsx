@@ -37,14 +37,14 @@ function ProgressBar({ progress }: { progress: UpdateProgress }) {
 }
 
 /**
- * The update icon at the bottom left, next to the settings: shown once a new version has been downloaded and checked
- * in the background (silently, without progress in the sidebar). Nothing happens until you click it.
+ * One line above the server at the bottom left (「新版本 0.9.4 · 重启更新」): shown once a new version has been downloaded
+ * and checked in the background (silently, without progress in the sidebar). Nothing happens until you click it.
  */
 export function UpdateButton({ status, onError }: { status: UpdateStatus | null; onError: (e: unknown) => void }) {
   if (!status?.pending) return null;
-  const label = `新版本 ${status.pending.version} 已准备好，点一下重启更新`;
-  return <button type="button" className="icon-button update-button" data-testid="update-button" title={label} aria-label={label}
-    onClick={() => api.restartToUpdate().catch(onError)}><Icon name="update" size={16} /><span className="update-badge" aria-hidden="true" /></button>;
+  const version = status.pending.version;
+  return <button type="button" className="update-ready" data-testid="update-button" title={`新版本 ${version} 已准备好，点一下重启并更新`}
+    onClick={() => api.restartToUpdate().catch(onError)}><Icon name="update" size={14} /><span>新版本 {version} · <span className="update-ready-action">重启更新</span></span></button>;
 }
 
 /** One line under the sidebar: the newest notice ("已更新至 X" and the like). */
@@ -70,7 +70,7 @@ export function UpdateSection({ status, onStatus, onVersionTap }: { status: Upda
   const last = status.lastCheck;
   return <section className="update-section" aria-label="更新" data-testid="update-section">
     <h3>更新</h3>
-    <p className="update-version">当前版本 <strong data-testid="update-version" onClick={onVersionTap}>{status.version}</strong>{status.release ? `（发布 ${status.release}）` : ""}{status.deviceId && <> · 本机标识 <code>{status.deviceId}</code></>}</p>
+    <p className="update-version">当前版本 <strong data-testid="update-version" onClick={onVersionTap}>{status.version}</strong></p>
     {status.available ? <>
       <p className="hint" data-testid="update-last-check">{status.checking ? progressText(status.progress ?? { phase: "checking" }) : last ? `上一次检查：${formatLocalTime(last.at)} · ${last.text}${last.error ? `（${last.error}）` : ""}` : "还没检查过"}</p>
       {status.checking && <ProgressBar progress={status.progress ?? { phase: "checking" }} />}
@@ -80,9 +80,16 @@ export function UpdateSection({ status, onStatus, onVersionTap }: { status: Upda
     <div className="update-actions">
       <button type="button" className="secondary" data-testid="update-check" disabled={busy || status.checking || !status.available} onClick={() => void act(() => api.checkForUpdate())}>{status.checking ? "正在检查…" : "立即检查"}</button>
       {status.pending && <button type="button" className="secondary" disabled={busy} onClick={() => api.restartToUpdate().catch(e => setError(errorText(e)))}>立即重启更新</button>}
-      {status.pending && <button type="button" className="link" disabled={busy} onClick={() => void act(() => api.cancelPendingUpdate())}>不换这一版</button>}
+      {status.pending && <button type="button" className="link" style={{ minHeight: 24 }} disabled={busy} onClick={() => void act(() => api.cancelPendingUpdate())}>跳过此版本</button>}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
-    <p className="hint">只安装维护者签名、发布给这台电脑、序号比当前版本大且未过期的更新。下载后会核对大小和 SHA-256，并运行新版本自检。退出 heyClaude 时替换，新版本正常启动后删除旧版本。</p>
+    <p className="hint">新版本在退出 heyClaude X 时安装，下次打开就是新版。</p>
+    {/* 诊断信息（发布序号、本机标识、签名与校验）默认折叠。 */}
+    <details className="update-details" data-testid="update-details">
+      <summary style={{ cursor: "pointer", padding: "var(--space-4) 0", fontSize: "var(--text-small)", color: "var(--color-ink-2)" }}>详细信息</summary>
+      {status.release ? <p className="hint">发布编号 {status.release}</p> : null}
+      {status.deviceId && <p className="hint">这台电脑的更新标识 <code>{status.deviceId}</code></p>}
+      <p className="hint">只安装维护者签名、发给这台电脑、比当前版本新且未过期的更新。下载后会核对大小和 SHA-256 校验值，并让新版本先自检一次。退出 heyClaude X 时替换，新版本正常启动后删除旧版本。</p>
+    </details>
   </section>;
 }

@@ -15,7 +15,7 @@ async function main() {
     env: { ...process.env, HEYCLAUDE_USER_DATA: userData, HEYCLAUDE_SMOKE_LOGIN_ENV: "present" } });
   try {
     const page = await app.firstWindow();
-    await page.getByRole("button", { name: "新会话", exact: true }).waitFor();
+    await page.getByRole("button", { name: "新对话", exact: true }).waitFor();
     const info = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, arch: process.arch }));
     assert.equal(info.packaged, true);
     const result = await app.evaluate(() => globalThis.__heyclaudeSelfCheck());

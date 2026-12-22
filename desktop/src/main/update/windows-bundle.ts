@@ -8,8 +8,8 @@ import { UpdateError, VERSION_RE } from "./manifest";
 import type { BundleInfo } from "./bundle";
 
 const exec = promisify(execFile);
-export const WINDOWS_BUNDLE_ID = "com.aipipedream.heyclaude";
-export const WINDOWS_EXE = "heyClaude.exe";
+export const WINDOWS_BUNDLE_ID = "local.heyclaude.x";
+export const WINDOWS_EXE = "heyClaude X.exe";
 const candidateRoot = process.env.SystemRoot ?? "";
 const systemRoot = /^[a-z]:\\/i.test(candidateRoot) ? candidateRoot : "C:\\Windows";
 const system32 = path.win32.join(systemRoot, "System32");

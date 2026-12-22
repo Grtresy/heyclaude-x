@@ -22,7 +22,7 @@ try {
   mkdirSync(home);
   const env={HOME:home,PATH:process.env.PATH,SHELL:"/bin/sh",LANG:process.env.LANG,TMPDIR:tmpdir(),
     HC_TEST_BUNDLE:app,HC_E5_DIR:process.env.HC_E5_DIR,ORT_DISABLE_TELEMETRY:"1"};
-  const suites=["state-startup.smoke","packaged-chat.e2e","project-index.e2e"];
+  const suites=["state-startup.smoke","packaged-chat.e2e","attachments.e2e","project-index.e2e"];
   if(env.HC_E5_DIR)suites.push("project-semantic.e2e");
   else console.log("SKIP: supply preverified local weights via HC_E5_DIR to exercise the native model");
   for(const script of suites) {

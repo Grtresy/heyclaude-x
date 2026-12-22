@@ -1,0 +1,208 @@
+/*
+ * 项目记忆（2026-12 改版）：项目页的 ⋯ 菜单、概览状态行、记忆页（启用引导、状态条、分段列表）、
+ * 记忆设置子页和「记一条」对话框。规则见 theme/DESIGN.md「项目与记忆」。只用 --color-* token。
+ */
+
+/* ---------- 页头：⋯ 菜单 ---------- */
+.app .library-page .project-actions { gap: var(--space-8); align-items: center; }
+.app .project-more { position: relative; }
+.app .library-page .icon-only { width: 32px; height: 32px; padding: 0; display: inline-grid; place-items: center; }
+.app .library-page .icon-only[aria-expanded="true"] { background: var(--color-hover); }
+.app .project-menu-catch { position: fixed; inset: 0; z-index: 4; }
+.app .library-menu.project-menu { left: auto; right: 0; width: 280px; display: grid; }
+.app .project-menu button { align-items: flex-start; padding: var(--space-8); }
+.app .project-menu button > svg { margin-top: 2px; }
+.app .project-menu .danger { color: var(--color-bad-text); margin: 0; }
+.app .project-menu small { display: block; margin-top: 2px; font-size: var(--text-small); color: var(--color-ink-3); line-height: 1.45; }
+/* 绿色小标签用 confirmed 一组，ok 的文字在浅绿底上对比度不足 4.5:1 */
+.app .library-page .project-state.ok { background: var(--color-confirmed-soft); color: var(--color-confirmed); }
+.app .library-page .project-state.ok::before { background: var(--color-confirmed); }
+.app .library-page .library-tabs em { margin-left: var(--space-4); font-style: normal; font-size: var(--text-caption); font-weight: 600; color: var(--color-attn); }
+.app .library-page :is(.ms-notice, .ms-alert) { margin: 0; padding: var(--space-8) var(--space-12); border-radius: var(--radius-md); font-size: var(--text-control); line-height: 1.6; }
+.app .library-page .ms-notice { background: var(--color-ok-soft); color: var(--color-ok); }
+.app .library-page .ms-alert { background: var(--color-warn-soft); color: var(--color-warn); }
+
+/* ---------- 概览：一句状态 + 修改入口 ---------- */
+.app .library-page .project-brief { overflow: visible; padding: 0; display: grid; gap: var(--space-12); }
+.app .project-brief > .brief-head { display: flex; align-items: center; gap: var(--space-12); font-weight: 400; justify-content: flex-start; }
+.app .brief-state { display: inline-flex; align-items: center; gap: var(--space-8); font-size: var(--text-control); color: var(--color-ink-2); }
+.app .brief-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--color-ink-3); }
+.app .brief-state.on::before { background: var(--color-ok); }
+.app .brief-head .secondary { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-4); }
+.app .library-page .project-brief dl { border: 1px solid var(--color-line-1); border-radius: var(--radius-card); background: var(--color-surface); }
+.app .library-page .project-brief .brief-row { grid-template-columns: 96px minmax(0, 1fr); gap: var(--space-12); padding: var(--space-12) var(--space-16); border-top: 1px solid var(--color-line-1); }
+.app .library-page .project-brief .brief-row:first-child { border-top: 0; }
+.app .library-page .brief-origin .confirmed { color: var(--color-ok); }
+
+/* ---------- 记忆页 ---------- */
+.app .project-memory { display: grid; gap: var(--space-12); min-width: 0; }
+.app .pm-strip { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-4) var(--space-12); padding: var(--space-8) var(--space-8) var(--space-8) var(--space-16);
+  border: 1px solid var(--color-line-1); border-radius: var(--radius-card); background: var(--color-surface); font-size: var(--text-control); color: var(--color-ink-2); }
+.app .pm-strip > span + span:not(.pm-gap) { padding-left: var(--space-12); border-left: 1px solid var(--color-line-1); }
+.app .pm-on { display: inline-flex; align-items: center; gap: var(--space-8); color: var(--color-ink-1); font-weight: 600; }
+.app .pm-on i { width: 7px; height: 7px; border-radius: 50%; background: var(--color-ok); }
+.app .pm-gap { flex: 1; }
+.app .pm-strip .secondary { display: inline-flex; align-items: center; gap: var(--space-4); }
+.app .pm-toolbar { display: flex; align-items: center; gap: var(--space-12); flex-wrap: wrap; }
+.app .pm-toolbar > .secondary { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-4); }
+.app .project-memory .memory-segments small { margin-left: var(--space-4); font-size: var(--text-caption); color: var(--color-ink-3); font-weight: 400; }
+.app .project-memory .memory-segments em,.app .pm-heading em { margin-left: var(--space-4); font-style: normal; font-weight: 600; color: var(--color-attn); }
+.app .pm-heading { margin: var(--space-8) 0 0; font-size: var(--text-control); font-weight: 600; color: var(--color-ink-1); }
+.app .pm-heading small { margin-left: var(--space-6); font-size: var(--text-caption); font-weight: 400; color: var(--color-ink-3); }
+.app .pm-empty { padding: var(--space-8) 0; }
+.app .pm-review { display: grid; gap: var(--space-8); }
+.app .pm-review .long-term .lt-content > article { padding: var(--space-12) var(--space-16); border: 1px solid var(--color-attn-line); border-radius: var(--radius-card);
+  background: linear-gradient(var(--color-attn-soft), var(--color-surface) 70%); }
+.app .pm-review .long-term .lt-content > article + article { margin-top: var(--space-8); }
+/* 候选原话面板（Review.tsx）放进「待确认」后，与其他待确认项同一种琥珀色卡片；待处理数量用 attn，不用品牌色 */
+.app .pm-review .review-panel { margin: 0; padding: var(--space-12) var(--space-16); border: 1px solid var(--color-attn-line); border-radius: var(--radius-card);
+  background: linear-gradient(var(--color-attn-soft), var(--color-surface) 70%); }
+.app .pm-review .review-panel h3 { font-size: var(--text-control); }
+.app .pm-review .review-panel h3 span { color: var(--color-attn); }
+.app .pm-review .review-panel .review-notice { color: var(--color-ok); }
+.app .pm-inline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-12); }
+.app .pm-card { display: grid; gap: var(--space-6); padding: var(--space-12) var(--space-16); border: 1px solid var(--color-line-1); border-radius: var(--radius-card); background: var(--color-surface); }
+.app .pm-card.attn { border-color: var(--color-attn-line); background: linear-gradient(var(--color-attn-soft), var(--color-surface) 70%); }
+.app .pm-card > p { margin: 0; color: var(--color-ink-1); font-size: var(--text-body); line-height: 1.65; white-space: pre-wrap; }
+.app .pm-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-8); font-size: var(--text-small); color: var(--color-ink-3); }
+.app .pm-meta b { padding: 0 var(--space-6); border-radius: 4px; background: var(--color-attn-soft); color: var(--color-attn); font-weight: 600; font-size: var(--text-caption); }
+.app .pm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-12); }
+.app .pm-actions small { flex-basis: 100%; font-size: var(--text-small); color: var(--color-ink-3); }
+.app .pm-stored { display: flex; align-items: center; gap: var(--space-10); padding: var(--space-10) var(--space-16); border-radius: var(--radius-md); background: var(--color-sidebar); font-size: var(--text-control); color: var(--color-ink-2); }
+.app .pm-stored b { color: var(--color-ink-1); font-weight: 600; }
+.app .pm-stored .link { margin-left: auto; }
+.app .project-memory .long-term { overflow: visible; padding: 0; }
+.app .project-memory .long-term fieldset.lt-content { margin: 0; }
+
+/* 启用引导 */
+.app .pm-setup { padding: var(--space-20) var(--space-24) var(--space-16); border: 1px solid var(--color-line-1); border-radius: var(--radius-card); background: var(--color-surface); }
+.app .library-page .pm-setup h3 { margin: 0; font-size: var(--text-lead); font-weight: 650; }
+.app .library-page .pm-setup > p { margin: var(--space-4) 0 var(--space-16); }
+.app .pm-setup ol { list-style: none; margin: 0; padding: 0; }
+.app .pm-setup li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: var(--space-12); padding: var(--space-16) 0; border-top: 1px solid var(--color-line-1); align-items: start; }
+.app .pm-setup li > div { display: grid; gap: var(--space-6); justify-items: start; }
+.app .pm-setup li > div > b { font-size: var(--text-body); font-weight: 600; }
+.app .pm-setup li > div > b small { margin-left: var(--space-6); font-weight: 400; }
+.app .pm-setup li small { font-size: var(--text-small); color: var(--color-ink-3); line-height: 1.5; }
+.app .pm-num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: var(--text-small); font-weight: 600; background: var(--color-hover); color: var(--color-ink-2); }
+.app .pm-setup li.done .pm-num { background: var(--color-ok-soft); color: var(--color-ok); }
+.app .pm-setup li.now .pm-num { background: var(--color-ink-1); color: var(--color-bg); }
+.app .pm-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-8); width: 100%; margin-top: var(--space-4); }
+.app .pm-choices button { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-8); row-gap: 2px; align-items: center; text-align: left;
+  padding: var(--space-10) var(--space-12); border: 1px solid var(--color-line-2); border-radius: var(--radius-md); background: var(--color-bg); color: var(--color-ink-1); }
+.app .pm-choices button:hover { background: var(--color-hover); }
+.app .pm-choices button[aria-checked="true"] { border-color: var(--color-ink-1); box-shadow: inset 0 0 0 1px var(--color-ink-1); background: var(--color-surface); }
+.app .pm-choices b { display: flex; align-items: center; gap: var(--space-8); font-weight: 600; font-size: var(--text-control); }
+.app .pm-choices em { font-style: normal; font-weight: 500; font-size: var(--text-caption); color: var(--color-confirmed); background: var(--color-confirmed-soft); padding: 0 var(--space-6); border-radius: 4px; }
+.app .pm-choices small { grid-column: 2; }
+.app .pm-radio { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--color-line-2); }
+.app .pm-choices [aria-checked="true"] .pm-radio { border: 4.5px solid var(--color-ink-1); }
+.app .library-page .pm-check { display: inline-flex; align-items: center; gap: var(--space-8); margin: 0; font-size: var(--text-control); color: var(--color-ink-1); }
+.app .library-page .pm-check small { margin-left: var(--space-4); }
+.app .library-page .pm-check b { font-weight: 600; }
+.app .pm-setup footer { display: flex; align-items: center; gap: var(--space-16); padding-top: var(--space-16); border-top: 1px solid var(--color-line-1); }
+.app .pm-setup footer span { margin-left: auto; font-size: var(--text-small); color: var(--color-ink-3); }
+
+/* ---------- 记忆设置 ---------- */
+.app .memory-settings { display: grid; gap: var(--space-12); min-width: 0; }
+.app .ms-head { display: flex; align-items: center; gap: var(--space-10); }
+.app .library-page .ms-head h3 { margin: 0; font-size: var(--text-body); font-weight: 650; }
+.app .ms-head > span { font-size: var(--text-small); color: var(--color-ink-3); }
+.app .ms-back { display: inline-flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-8) var(--space-4) var(--space-4); margin-left: calc(-1 * var(--space-4));
+  border-radius: var(--radius-sm); font-size: var(--text-control); color: var(--color-ink-2); }
+.app .ms-back:hover { background: var(--color-hover); color: var(--color-ink-1); }
+.app .ms-back svg { transform: rotate(180deg); }
+.app .ms-banner { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-10) var(--space-16); border-radius: var(--radius-md); background: var(--color-warn-soft); color: var(--color-warn); font-size: var(--text-control); }
+.app .ms-banner .secondary { margin-left: auto; }
+.app .ms-group { border: 1px solid var(--color-line-1); border-radius: var(--radius-card); background: var(--color-surface); min-width: 0; }
+.app .library-page .ms-group > h4 { margin: 0; padding: var(--space-12) var(--space-16) var(--space-4); font-size: var(--text-control); font-weight: 650; }
+.app .ms-group > h4 small { margin-left: var(--space-6); font-weight: 400; font-size: var(--text-small); color: var(--color-ink-3); }
+.app .library-page .ms-row { display: flex; align-items: center; gap: var(--space-16); margin: 0; padding: var(--space-10) var(--space-16); border-top: 1px solid var(--color-line-1); font-size: var(--text-control); }
+.app .ms-group > h4 + .ms-row, .app .ms-group > .ms-row:first-child { border-top: 0; }
+.app .ms-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.app .ms-text b { font-weight: 550; color: var(--color-ink-1); }
+.app .ms-text small { font-size: var(--text-small); color: var(--color-ink-3); line-height: 1.45; }
+.app .library-page input.ms-switch { appearance: none; flex: none; width: 32px; height: 19px; margin: 0; padding: 3px; border: 0; border-radius: 20px; background: var(--color-line-2);
+  cursor: pointer; transition: background-color var(--duration-fast) var(--ease-out); }
+.app .ms-switch::after { content: ""; display: block; width: 13px; height: 13px; border-radius: 50%; background: var(--color-surface); box-shadow: 0 1px 2px rgb(0 0 0 / .2);
+  transition: transform var(--duration-fast) var(--ease-out); }
+.app .library-page input.ms-switch:checked { background: var(--color-brand); }
+.app .ms-switch:checked::after { transform: translateX(13px); }
+.app .library-page input.ms-switch:disabled { opacity: .45; cursor: default; }
+.app .ms-switch:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.app .ms-levels { display: grid; gap: var(--space-6); padding: var(--space-8) var(--space-16) var(--space-12); }
+.app .ms-levels [role="radio"] { padding: var(--space-4) var(--space-12); border-radius: var(--radius-sm); font-size: var(--text-small); color: var(--color-ink-2); }
+.app .ms-levels [role="radio"]:hover:enabled { color: var(--color-ink-1); }
+.app .ms-levels [role="radio"][aria-checked="true"] { background: var(--color-surface); color: var(--color-ink-1); font-weight: 600; box-shadow: var(--shadow-hairline), 0 0 0 1px var(--color-line-1); }
+.app .library-page .ms-levels p { margin: 0; font-size: var(--text-small); line-height: 1.6; }
+.app .ms-fields { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16); padding: 0 var(--space-16) var(--space-12); font-size: var(--text-control); color: var(--color-ink-2); }
+.app .pm-setup .ms-fields { padding: var(--space-4) 0 0; }
+.app .library-page .ms-fields label { display: inline-flex; align-items: center; gap: var(--space-8); margin: 0; }
+.app .library-page .ms-fields :is(select, input) { height: 28px; padding: 0 var(--space-8); border: 1px solid var(--color-line-2); border-radius: var(--radius-sm); background: var(--color-surface);
+  color: var(--color-ink-1); font: inherit; margin: 0; width: auto; }
+.app .library-page .ms-fields input { width: 72px; }
+.app .ms-fields small { font-size: var(--text-small); color: var(--color-ink-3); }
+.app .ms-more > summary { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-10) var(--space-16); cursor: pointer; font-size: var(--text-control); color: var(--color-ink-2); }
+.app .ms-more > summary span { font-size: var(--text-small); color: var(--color-ink-3); }
+.app .ms-more > summary::-webkit-details-marker { display: none; }
+.app .ms-more > summary { list-style: none; }
+.app .ms-more > summary svg { color: var(--color-ink-3); transition: transform var(--duration-fast) var(--ease-out); }
+.app .ms-more[open] > summary svg { transform: rotate(90deg); }
+.app .ms-group.ms-more > :not(summary), .app .ms-group .ms-more > :not(summary) { padding: 0 var(--space-16) var(--space-12); }
+.app .ms-group .ms-more { border-top: 1px solid var(--color-line-1); }
+.app .ms-import { padding: var(--space-4) var(--space-16) var(--space-16); border-top: 1px solid var(--color-line-1); display: grid; gap: var(--space-10); }
+.app .ms-save { position: sticky; bottom: var(--space-12); z-index: 2; display: flex; align-items: center; gap: var(--space-12); padding: var(--space-10) var(--space-12) var(--space-10) var(--space-16);
+  border: 1px solid var(--color-line-2); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--float-shadow); font-size: var(--text-control); }
+.app .ms-save i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--color-attn); }
+.app .ms-save span { flex: 1; min-width: 0; }
+
+/* ---------- 「记一条」对话框 ---------- */
+.app dialog.assist-dialog { width: min(600px, 92vw); max-height: min(80vh, 720px); padding: 0; margin: auto; display: flex; flex-direction: column;
+  border: 1px solid var(--color-line-2); border-radius: var(--radius-lg); background: var(--color-surface); color: var(--color-ink-1); box-shadow: var(--dialog-shadow);
+  animation: hcx-rise var(--duration-base) var(--ease-out); }
+.app dialog.assist-dialog:not([open]) { display: none; }
+.app .assist-dialog::backdrop { background: var(--color-scrim); }
+.app .assist-dialog > header { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-12) var(--space-12) var(--space-8) var(--space-16); }
+.app .assist-dialog > header > svg { color: var(--color-ink-3); }
+.app .assist-dialog > header strong { font-size: var(--text-body); font-weight: 650; }
+.app .assist-dialog > header span { font-size: var(--text-small); color: var(--color-ink-3); }
+.app .assist-dialog > header .icon-button { margin-left: auto; color: var(--color-ink-2); }
+.app .assist-thread { flex: 1; min-height: 120px; overflow: auto; display: flex; flex-direction: column; gap: var(--space-10); padding: var(--space-4) var(--space-16) var(--space-12); }
+.app .assist-say { margin: 0; display: flex; align-items: center; gap: var(--space-8); font-size: var(--text-control); color: var(--color-ink-2); line-height: 1.6; }
+.app .assist-me { align-self: flex-end; max-width: 82%; padding: var(--space-8) var(--space-12); border: 1px solid var(--color-line-1); border-radius: 14px; background: var(--color-sidebar);
+  font-size: var(--text-control); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.app .assist-prop { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: var(--space-10); padding: var(--space-10) var(--space-12); border: 1px solid var(--color-line-1);
+  border-radius: var(--radius-md); background: var(--color-bg); }
+.app .assist-prop > input { margin: 3px 0 0; accent-color: var(--color-ink-1); }
+.app .assist-prop > div { display: grid; gap: var(--space-4); justify-items: start; min-width: 0; }
+.app .assist-prop p { margin: 0; font-size: var(--text-control); color: var(--color-ink-1); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.app .assist-prop textarea { width: 100%; padding: var(--space-6) var(--space-8); border: 1px solid var(--color-line-2); border-radius: var(--radius-sm); background: var(--color-surface);
+  color: var(--color-ink-1); font: inherit; font-size: var(--text-control); line-height: 1.6; resize: vertical; }
+.app .assist-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-8); font-size: var(--text-small); color: var(--color-ink-3); }
+.app .assist-meta b { padding: 0 var(--space-6); border-radius: 4px; background: var(--color-hover); color: var(--color-ink-2); font-weight: 500; font-size: var(--text-caption); }
+.app .assist-meta b.change { background: var(--color-confirmed-soft); color: var(--color-confirmed); }
+.app .assist-pick { display: grid; justify-items: center; width: 24px; min-height: 24px; margin: -2px -4px 0; padding-top: 3px; cursor: pointer; }
+.app .assist-pick input { margin: 0; accent-color: var(--color-ink-1); }
+.app .assist-prop .assist-old { font-size: var(--text-small); color: var(--color-ink-3); }
+.app .assist-prop .link, .app .assist-dialog footer .link { color: var(--color-ink-2); text-decoration: underline; text-decoration-color: var(--color-line-2); text-underline-offset: 3px; font-size: var(--text-small); }
+.app .assist-ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); font-size: var(--text-control); color: var(--color-ink-2); }
+.app .assist-chip { height: 26px; padding: 0 var(--space-10); border-radius: var(--radius-pill); box-shadow: inset 0 0 0 1px var(--color-line-2); background: var(--color-surface);
+  font-size: var(--text-small); color: var(--color-ink-1); }
+.app .assist-chip:hover { background: var(--color-hover); }
+.app .assist-problem { margin: 0; padding: var(--space-8) var(--space-10); border-radius: var(--radius-md); background: var(--color-warn-soft); color: var(--color-warn); font-size: var(--text-control); }
+.app .assist-input { display: flex; align-items: flex-end; gap: var(--space-8); margin: 0 var(--space-16); padding: var(--space-6) var(--space-6) var(--space-6) var(--space-12);
+  border: 1px solid var(--color-line-2); border-radius: var(--radius-md); background: var(--color-surface); }
+.app .assist-input:focus-within { border-color: var(--color-line-focus); }
+.app .assist-input textarea { flex: 1; min-width: 0; border: 0; outline: 0; resize: none; background: none; padding: var(--space-4) 0; color: var(--color-ink-1);
+  font: inherit; font-size: var(--text-control); line-height: 1.6; max-height: 160px; }
+.app .assist-send { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--color-ink-1); color: var(--color-bg); }
+.app .assist-send:disabled { background: var(--color-hover); color: var(--color-ink-3); }
+.app .assist-dialog footer { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-12) var(--space-16) var(--space-14); }
+.app .assist-dialog footer > span { flex: 1; min-width: 0; font-size: var(--text-small); color: var(--color-ink-3); line-height: 1.45; }
+
+@media (max-width: 900px) {
+  .app .pm-choices { grid-template-columns: minmax(0, 1fr); }
+  .app .pm-setup { padding: var(--space-16); }
+  .app .pm-setup footer { flex-wrap: wrap; }
+  .app .pm-setup footer span { margin-left: 0; }
+}

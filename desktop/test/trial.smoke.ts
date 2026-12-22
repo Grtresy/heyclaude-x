@@ -1,3 +1,4 @@
+import {openIndexedProject} from "./fixtures/indexed-project";
 // Test only a local arm64 Trial package under dist-app, never a registered application or real profile.
 import {execFileSync} from "node:child_process";
 import {existsSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,realpathSync,rmSync,writeFileSync} from "node:fs";
@@ -10,9 +11,9 @@ import {makeDocx,wordParagraph} from "../../test/fixtures/documents";
 
 assert.equal(process.platform+"-"+process.arch,"darwin-arm64");
 const output=realpathSync(fileURLToPath(new URL("../dist-app",import.meta.url)));
-const product="heyClaude Trial",id="local.heyclaude.trial";
+const product="heyClaude X",id="local.heyclaude.x";
 const appPath=realpathSync(process.argv[2]??path.join(output,product+"-darwin-arm64",product+".app"));
-assert.match(path.relative(output,appPath),/^(?:[a-zA-Z0-9_-]+\/)?heyClaude Trial-darwin-arm64\/heyClaude Trial\.app$/);
+assert.match(path.relative(output,appPath),/^(?:[a-zA-Z0-9_-]+\/)?heyClaude X-darwin-arm64\/heyClaude X\.app$/);
 const contents=path.join(appPath,"Contents");
 const executablePath=path.join(contents,"MacOS",product);
 assert.equal(realpathSync(executablePath),executablePath);
@@ -75,17 +76,15 @@ try {
   await page.getByRole("button",{name:"添加服务器",exact:true}).click();
   await t("trial-server-note").waitFor();
   await page.getByRole("button",{name:"关闭设置"}).click();
-  await t("surface-code").click();
-  await t("surface-chat").click();
+  assert.equal(await page.locator(".surface-switch").count(),0);
   await app!.evaluate(({dialog},dir)=>{
     dialog.showOpenDialog=async()=>({canceled:false,filePaths:[dir]});
     dialog.showMessageBox=async()=>({response:1,checkboxChecked:false});
   },sample);
   await t("projects").click();
-  await t("add-project").click();
-  await page.getByLabel("项目名称").fill("行程筹备");
-  await t("confirm-project").click();
+  await openIndexedProject(page,"行程筹备");
   await page.locator(".library-status").getByText("2 份完整",{exact:false}).waitFor({timeout:20000});
+  await t("sources-tab").click();
   await page.getByLabel("搜索项目资料").fill("乙城");
   await t("source-entry").filter({hasText:"第 2 段"}).click();
   await t("source-passage").getByText(text,{exact:true}).waitFor();

@@ -4,15 +4,15 @@ import type { Controller } from "../state/controller";
 import { Sheet } from "./Sheet";
 
 type Mode = MobileMethods["session.setMode"]["params"]["mode"];
-const modes: Record<Mode, string> = { ask: "每次询问", acceptEdits: "自动编辑", auto: "Auto", plan: "计划" };
+const modes: Record<Mode, string> = { ask: "每次询问", acceptEdits: "自动编辑", auto: "自动审批", plan: "计划" };
 export function ModePicker({ value, choose, scheduled, nativeAuto }: {
   value?: string; choose(m: Mode): void; scheduled?: boolean; nativeAuto?: boolean;
 }) {
-  return <label>审批模式{value === "bypass" && <small>当前为 Bypass</small>}
+  return <label>审批模式{value === "bypass" && <small>当前为「全部放行」</small>}
     <select aria-label="审批模式" value={value === "bypass" ? "" : value ?? "ask"} onChange={e => choose(e.target.value as Mode)}>
       {value === "bypass" && <option value="" disabled>选择审批模式</option>}
       {(Object.keys(modes) as Mode[]).map(m => <option key={m} value={m} disabled={scheduled && m === "plan"}>
-        {m === "auto" && nativeAuto !== undefined ? "Auto · " + (nativeAuto ? "原生" : "本机规则") : modes[m]}</option>)}
+        {m === "auto" && nativeAuto !== undefined ? "自动审批 · " + (nativeAuto ? "原生" : "本机规则") : modes[m]}</option>)}
     </select></label>;
 }
 export function SessionControls({ s, controller, close, onError }: {

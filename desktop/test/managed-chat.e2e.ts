@@ -49,17 +49,19 @@ try {
   writeFileSync(pdf,makePdf([["Schedule"]]));
   const page = await lab.launch();
   await input().waitFor();
-  assert.equal(await tid("surface-chat").getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator(".surface-switch").count(),0);
   await lab.shot("home");
   assert(!existsSync(lab.chatRoot));
   await tid("mode-menu").click();
   await tid("mode-plan").click();
   await input().fill("未发的行程");
-  await tid("surface-code").click();
-  await page.getByLabel("工作文件夹",{exact:true}).waitFor();
+  await page.getByLabel("工作文件夹",{exact:true}).click();
+  await page.getByText("打开未选目录的草稿",{exact:true}).click();
+  await page.locator(".environment-trigger").filter({hasText:"选择文件夹"}).waitFor();
   assert.equal(await input().inputValue(),"");
   await input().fill("尚未发送的代码任务");
-  await tid("surface-chat").click();
+  await page.getByLabel("工作文件夹",{exact:true}).click();
+  await page.getByText("独立空间",{exact:true}).click();
   await waitFor(async () => await input().inputValue() === "未发的行程", "Chat draft was lost");
   await tid("mode-menu").click();
   assert.equal(await tid("mode-plan").getAttribute("aria-checked"),"true");
@@ -78,7 +80,7 @@ try {
   await tid("new-session").click();
   await waitFor(async () => !(await input().inputValue()), "new draft reused text");
   assert.equal(await page.locator(".draft-file").count(),0);
-  await page.getByLabel("对话范围",{exact:true}).click();
+  await page.getByLabel("工作文件夹",{exact:true}).click();
   await page.getByText("打开草稿",{exact:false}).first().click();
   await waitFor(async () => (await input().inputValue()).includes("minutes.pdf"), "draft not recoverable");
   await page.getByLabel("移除副本 minutes.pdf").waitFor();
@@ -121,7 +123,7 @@ try {
   console.log("PASS local file and shell approvals and explicit rejection");
   await page.evaluate(() => window.heyclaude.saveSettings({maxRunning:1}));
   await tid("new-session").click();
-  await page.getByLabel("对话范围",{exact:true}).waitFor();
+  await page.locator(".environment-trigger").filter({hasText:"独立空间"}).waitFor();
   await input().fill("排队后取回的图文");
   await page.locator('input[type="file"][accept*="image/png"]').first().setInputFiles({
     name:"dot.png",mimeType:"image/png",
@@ -136,13 +138,13 @@ try {
   await waitFor(async () => (await input().inputValue()).includes("排队后取回的图文"),"cancelled prompt not restored");
   await page.locator(".composer img").first().waitFor();
   assert.equal(users().length,1);
-  await page.getByLabel("对话范围",{exact:true}).click();
+  await page.getByLabel("工作文件夹",{exact:true}).click();
   await page.getByText("打开草稿",{exact:false}).first().click();
   await waitFor(async () => (await input().inputValue())==="仍在编辑的后续内容","second draft overwritten by queued message");
   console.log("PASS no delivery while queued, image and text restored after cancellation");
   lab.sockets.get(first.id)!.send(JSON.stringify({type:"turn_end",subtype:"success"}));
   await tid("new-session").click();
-  await page.getByLabel("对话范围",{exact:true}).waitFor();
+  await page.locator(".environment-trigger").filter({hasText:"独立空间"}).waitFor();
   const second = await ask("第二条对话",true);
   assert.notEqual(first.workspace,second.workspace);
   await tool("write_file",{path:"report.txt",content:"second"},"allow");
@@ -155,13 +157,15 @@ try {
   await assert.rejects(page.evaluate(([id,file]) => window.heyclaude.readWorkspaceFile(id,file),[second.id,path.join(first.workspace,"report.txt")]));
   assert.equal((await page.evaluate(() => window.heyclaude.getSettings())).lastWorkspace,lab.code);
   await lab.shot("conversation");
-  await tid("surface-code").click();
+  await tid("new-session").click();
+  await page.getByLabel("工作文件夹",{exact:true}).click();
+  await page.getByText("打开未选目录的草稿",{exact:true}).click();
   await waitFor(async () => await input().inputValue() === "尚未发送的代码任务","Code draft lost");
   await lab.app.evaluate(({dialog},folder) => { dialog.showOpenDialog = async () => ({canceled:false,filePaths:[folder]}); },lab.code);
   const code = await ask("整理代码");
   assert.equal(code.workspace,lab.code);
   assert.equal(code.surface,"code");
-  await tid("surface-chat").click();
+  await page.evaluate(id=>window.heyclaude.openSession(id),second.id);
   await waitFor(async () => (await view()).meta?.id === second.id, "Chat tab lost previous session");
   console.log("PASS separate workspaces, Code compatibility and recent folder");
   await lab.app.close();

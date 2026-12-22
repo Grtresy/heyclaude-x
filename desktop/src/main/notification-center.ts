@@ -69,9 +69,9 @@ export function turnEndNotice(subtype: string, session: { id: string; title: str
   if (subtype === "interrupted" || session.needsInput) return undefined;
   if (subtype === "success") {
     if (session.hasPendingWork) return undefined;
-    return { category: "done", title: "heyClaude 完成了", body: session.title || "点这里查看结果", sessionId: session.id };
+    return { category: "done", title: "heyClaude X 完成了", body: session.title || "点这里查看结果", sessionId: session.id };
   }
-  return { category: "failed", title: "heyClaude 没有完成", body: `${session.title ? `${session.title}：` : ""}${FAILED[subtype] ?? "本轮没有正常结束"}`, sessionId: session.id };
+  return { category: "failed", title: "heyClaude X 没有完成", body: `${session.title ? `${session.title}：` : ""}${FAILED[subtype] ?? "本轮没有正常结束"}`, sessionId: session.id };
 }
 
 /** Only conversations that wait for the user (an approval, a question or a plan) count on the Dock icon. */

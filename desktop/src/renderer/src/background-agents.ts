@@ -49,7 +49,7 @@ export function backgroundAgents(items: ChatItem[], active: SessionAux["backgrou
     const state = notice?.backgroundAgent?.state;
     const description = [call?.input.description, live.get(id)?.description, notice?.backgroundAgent?.description, call?.input.prompt]
       .find((s): s is string => typeof s === "string" && !!s.trim());
-    return { id, call, description: description?.trim().split("\n")[0] || "未命名子任务", steps: children, running,
+    return { id, call, description: description?.trim().split("\n")[0] || "未命名子代理", steps: children, running,
       endedAt: notice?.at, lastActivity, status: running ? "运行中" : state === "failed" ? "失败" : state === "stopped" ? "已停止" : state === "completed" ? "已完成" : "已结束" };
   });
 }

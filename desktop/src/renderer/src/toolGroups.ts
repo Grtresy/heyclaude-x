@@ -16,7 +16,7 @@ export function groupConversation(items: ChatItem[]): ConversationEntry[] {
     let parent = agents.get(item.parentId);
     if (!parent) {
       // A missing/late parent must not make an approval disappear.
-      parent = { item: { kind: "tool", id: item.parentId, name: "agent", input: { description: "未收到说明" }, status: "error", result: "未收到子任务信息", decidedBy: "server" }, children: [] };
+      parent = { item: { kind: "tool", id: item.parentId, name: "agent", input: { description: "未收到说明" }, status: "error", result: "未收到子代理信息", decidedBy: "server" }, children: [] };
       agents.set(item.parentId, parent);
       result.push(parent);
     }

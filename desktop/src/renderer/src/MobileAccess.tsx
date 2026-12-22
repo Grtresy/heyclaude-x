@@ -86,7 +86,7 @@ export function MobileAccess() {
         {status.addresses.map(a => <option key={a.host} value={a.host}>{a.host}（{a.kind === "tailscale" ? "Tailscale" : a.kind === "mdns" ? "本机名称" : "局域网"}）</option>)}
       </select></label>
       {pair && remaining > 0 ? <><img src={pair.qrDataUrl} width="200" height="200" alt="手机配对二维码" />
-        <p className="hint">请用手机扫码，{remaining} 秒后过期。当前连接数 {status.connected}。</p></>
+        <p className="hint">请用手机扫码，{remaining} 秒后过期。{status.connected ? `已连上 ${status.connected} 台手机。` : "现在没有手机连着。"}</p></>
         : <p className="hint">{pair ? "二维码已过期" : "正在准备配对二维码"}</p>}
       <button type="button" className="secondary" onClick={() => regenerate(n => n + 1)}>重新生成</button>
     </>}

@@ -24,7 +24,7 @@ export interface ScheduleApprovalRow { label: string; before?: string; after?: s
 export function scheduleApprovalRows(approval: Approval): ScheduleApprovalRow[] {
   const fields = (task: NonNullable<Approval["after"]>) => [
     task.title, task.prompt, describeTaskSchedule(task.schedule), describeTaskTime(task.nextRunAt),
-    ({ auto: "Auto", acceptEdits: "自动编辑", ask: "每次询问", plan: "计划", bypass: "Bypass（不询问任何操作）" })[task.mode],
+    ({ auto: "自动审批", acceptEdits: "自动编辑", ask: "每次询问", plan: "计划", bypass: "全部放行（不询问任何操作）" })[task.mode],
     task.workspace, task.enabled ? "已启用" : "已暂停",
   ];
   const before = approval.before && fields(approval.before);

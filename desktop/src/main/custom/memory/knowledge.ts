@@ -11,7 +11,7 @@ import { uuid } from "../chat-workspaces";
 import type { Authorization } from "./catalog";
 import { lineBasis,projectPhase } from "./outline";
 import { Ledger } from "./ledger";
-import { bigrams, exactAllowed, exactKeys, exactPassage, normalize } from "./lexical";
+import { bigrams, matchesKeys, exactKeys, exactPassage, normalize } from "./lexical";
 import { unsafeText } from "./parse";
 import { sha } from "./paths";
 import { concepts } from "./retrieval";
@@ -34,7 +34,7 @@ const invalid=()=>new Error("请检查条目状态、依据、日期和内容");
 const digestValid=(s:unknown)=>typeof s==="string"&&/^[a-f0-9]{64}$/.test(s);
 const referenceValid=(c:Citation)=>!!c && typeof c.id==="string" && /^[a-f0-9]{32}$/.test(c.id) &&
   digestValid(c.version) && Number.isSafeInteger(c.part) && c.part>=0 && c.part<20_000;
-const dayValid=(s:string)=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
+export const dayValid=(s:string)=>typeof s==="string" && /^\d{4}-\d\d-\d\d$/.test(s) &&
   Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
 const topicKey=(s:string)=>normalize(s.trim()).replace(/\s+/g," ");
 export const plain=(s:string,max:number)=>typeof s==="string" && !!s.trim() && [...s].length<=max &&
@@ -82,17 +82,25 @@ function validate(d:LibraryData) {
   if(d.data.some(r=>replaced.has(r.entry.id)&&r.entry.status!=="superseded"))throw invalid();
 }
 
-/** Cheap relevance for a small number of explicit records and approved history snippets. */
-export function relevance(query:string,body:string) {
-  if(!query.trim() || !exactAllowed(query,body))return 0;
-  const text=normalize(body), q=normalize(query.trim());
-  if(text.includes(q))return 20;
+/** Compile once per lookup. Nothing about the query survives the turn. */
+export function prepareRelevance(query:string) {
+  const q=normalize(query.trim()),keys=exactKeys(query);
+  if(!q)return {keys,score:()=>0};
   const terms=new Set([...bigrams(q),...(q.match(/[a-z0-9_-]{2,}/g)??[])]);
-  let score=0;
-  for(const term of terms) if(text.includes(term)) score+=2;
-  for(const group of concepts(q)) if(group.some(w=>text.includes(w)))score+=3;
-  return score;
+  const groups=concepts(q);
+  const score=(body:string)=>{
+    if(!matchesKeys(keys,body))return 0;
+    const text=normalize(body);
+    if(text.includes(q))return 20;
+    let value=0;
+    for(const term of terms)if(text.includes(term))value+=2;
+    for(const group of groups)if(group.some(w=>text.includes(w)))value+=3;
+    return value;
+  };
+  return {keys,score};
 }
+
+export const relevance=(query:string,body:string)=>prepareRelevance(query).score(body);
 
 const hasTopic=(r:Decision)=>!!r.topic||r.section==="stage";
 const topicOf=(r:Decision)=>{
@@ -191,6 +199,66 @@ export class Knowledge {
     },true,edit?[project]:[]);
     if(edit)this.changed(project);
   }
+  detachSources(ids:Set<string>){
+    if(!this.ledger.current.data.some(r=>ids.has(r.project)&&r.entry.support))return;
+    this.ledger.change(d=>{
+      for(const row of d.data)if(ids.has(row.project))delete row.entry.support;
+    },false,[...ids]);
+  }
+
+  candidates(project:string){
+    this.db.catalog.get(project);
+    return this.ledger.current.data.filter(r=>r.project===project&&r.entry.enabled&&
+      !r.entry.support&&r.entry.status!=="superseded").map(r=>structuredClone(r.entry));
+  }
+
+  private forgetEntry(d:LibraryData,project:string,target:Decision){
+    d.data=d.data.filter(r=>r.entry.id!==target.id);
+    for(const r of d.data)if(r.entry.supersedes===target.id){
+      delete r.entry.supersedes;
+      r.entry.historyIncomplete=true;
+    }
+    for(const digest of new Set([sha(normalize(target.statement)),sha(topicKey(target.statement)),target.support?.quoteHash,target.support?.lineHash])){
+      if(digest&&!d.suppressed.some(r=>r.project===project&&r.digest===digest))d.suppressed.push({project,digest});
+    }
+  }
+
+  // Only unbound local edits. No awaits between scope checks and the single ledger commit.
+  applyLocal(project:string,revision:number,actions:({op:"add";data:DecisionInput}|{op:"forget";id:string})[],reviewTag?:string){
+    this.assert(revision);
+    this.db.catalog.get(project);
+    if(!this.settings().enabled||(!actions.length&&!reviewTag))throw invalid();
+    const now=Date.now();
+    let saved=0;
+    this.ledger.change(d=>{
+      if(reviewTag){
+        if(!digestValid(reviewTag)||this.suppressed(project,reviewTag))throw changed();
+        d.suppressed.push({project,digest:reviewTag});
+      }
+      for(const action of actions){
+        const id=action.op==="forget"?action.id:action.data.supersedes;
+        const old=id&&d.data.find(r=>r.project===project&&r.entry.id===id)?.entry;
+        if(action.op==="forget"){
+          if(!old)throw changed();
+          this.forgetEntry(d,project,old);
+        }else{
+          const data=action.data;
+          if(data.citation||!plain(data.statement,500)||!["confirmed","proposal"].includes(data.status))throw invalid();
+          const entry:Decision={...data,kind:data.kind??"decision",id:randomUUID(),enabled:true,
+            statement:data.statement.trim(),recordedAt:now,confirmedAt:data.status==="confirmed"?now:undefined};
+          if(id!==undefined){
+            if(!old||old.kind!=="decision"||old.status!=="confirmed"||!old.enabled||entry.status!=="confirmed")throw changed();
+            old.status="superseded";
+          }else if(d.data.some(r=>r.project===project&&sameAdoption(r.entry,entry)))continue;
+          d.data.push({project,entry});
+        }
+        saved++;
+      }
+    },actions.some(a=>a.op==="forget"),[project]);
+    this.changed(project);
+    return {saved,revision:this.revision};
+  }
+
   remove(project:string) {
     this.ledger.change(d=>{
       d.withoutPreferences=d.withoutPreferences.filter(p=>p!==project);
@@ -278,14 +346,7 @@ export class Knowledge {
       } else if(target) {
         switch(action.op) {
           case "forget": {
-            d.data=d.data.filter(r=>r.entry.id!==target.id);
-            for(const r of d.data)if(r.entry.supersedes===target.id){
-              delete r.entry.supersedes;
-              r.entry.historyIncomplete=true;
-            }
-            for(const digest of new Set([sha(normalize(target.statement)),sha(topicKey(target.statement)),target.support?.quoteHash,target.support?.lineHash])) {
-              if(digest&&!this.suppressed(project,digest))d.suppressed.push({project,digest});
-            }
+            this.forgetEntry(d,project,target);
             break;
           }
           case "toggle": {

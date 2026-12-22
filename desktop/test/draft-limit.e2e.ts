@@ -22,10 +22,12 @@ try{
   await input().fill("字".repeat(DRAFT_MAX_CHARS-1)+"🌍结尾");
   await lab.page.getByText(/这次输入过长/).waitFor({timeout:3000});
   await expect();
-  await t("surface-code").click();
+  await lab.page.getByLabel("工作文件夹",{exact:true}).click();
+  await lab.page.getByText("打开未选目录的草稿",{exact:true}).click();
   await input().waitFor();
   assert.equal(await input().inputValue(),"");
-  await t("surface-chat").click();
+  await lab.page.getByLabel("工作文件夹",{exact:true}).click();
+  await lab.page.getByText("独立空间",{exact:true}).click();
   await expect();
   await lab.app.close();
   await lab.launch();

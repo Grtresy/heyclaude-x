@@ -24,7 +24,7 @@ function useSwitch() {
 function RestartNote({ state, busy, relaunch }: { state: State; busy: boolean; relaunch: () => void }) {
   if (state.saved === state.running || state.forced !== undefined) return null;
   return <div className="plugin-restart">
-    <span>{state.saved ? "重启 heyClaude 后启用插件" : "重启 heyClaude 后关闭插件"}</span>
+    <span>{state.saved ? "重启 heyClaude X 后启用插件" : "重启 heyClaude X 后关闭插件"}</span>
     <button type="button" className="primary small" disabled={busy} onClick={relaunch}>立即重启</button>
   </div>;
 }
@@ -38,7 +38,7 @@ export function PluginsIntro() {
       <span className="plugin-intro-mark"><Icon name="plus" size={26} /></span>
       <div className="plugin-intro-body">
         <div className="plugin-official-title"><strong>插件</strong><span className="plugin-official-badge">实验性</span></div>
-        <p>用插件给 heyClaude 加功能。打开后可以用官方插件，也可以在对话里让 Claude 帮你写自己的插件。</p>
+        <p>用插件给 heyClaude X 加功能。打开后可以用官方插件，也可以在对话里让 Claude 帮你写自己的插件。</p>
       </div>
       <button type="button" role="switch" aria-checked={state.saved} aria-label={state.saved ? "关闭插件" : "启用插件"}
         className={`plugin-toggle${state.saved ? " on" : ""}`} disabled={busy || state.forced !== undefined} onClick={() => void set(!state.saved)}><span /></button>
@@ -48,7 +48,12 @@ export function PluginsIntro() {
     {error && <p className="plugin-callout bad" role="alert">{error}</p>}
     <ul className="plugin-features">
       <li><span className="plugin-feature-mark warm"><FlameIcon size={16} /></span>
-        <div><strong>官方插件「保热」</strong><p>对话空闲时在提示缓存过期前自动续上，回来接着聊不用重新写缓存。在每个已启动的对话下方按对话开，最长保持 24 小时。</p></div></li>
+        <div><strong>官方插件「保热」</strong><p>对话空闲时自动保温，回来继续聊更快、更省。用法：</p>
+          <ol className="plugin-steps" data-testid="keep-warm-steps">
+            <li>打开上面的插件功能并重启</li>
+            <li>重启后在这里打开保热</li>
+            <li>在对话里点「保热」（输入框下方）</li>
+          </ol></div></li>
       <li><span className="plugin-feature-mark"><Icon name="edit" size={16} /></span>
         <div><strong>创建自己的插件</strong><p>点一下打开一个写好说明的新对话，补上你想要什么，Claude 帮你写出来。</p></div></li>
       <li><span className="plugin-feature-mark"><Icon name="check" size={16} /></span>

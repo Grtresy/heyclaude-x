@@ -1,3 +1,4 @@
+import { projectSurface } from "../../../shared/memory-v2";
 import type {ServerMsg,ServerCapabilities,ToolResult,ClientMsg} from "../../../../../src/protocol";
 import type {SessionMeta,UserItem} from "../../../shared/types";
 import type {ConversationEvidence,EvidenceJob} from "./delivery";
@@ -20,19 +21,21 @@ export class MemoryTransport {
   constructor(private evidence:ConversationEvidence|undefined,private emit:(i:UserItem)=>void){}
   offer(meta:SessionMeta,live:boolean) {
     const surface=meta.surface;
-    if(!surface||meta.taskId||meta.startedBy||meta.forkedFrom)return;
+    if(!projectSurface(surface)||meta.taskId||meta.startedBy||meta.forkedFrom)return;
     if(!live)this.declared=!!this.evidence&&!!meta.memoryIdentity&&!meta.memoryOff;
     return {surface,capabilities:{assistantSurfaceV1:true,...(this.declared?
-      {contextV1:true,...(meta.projectId?{projectReadV1:true,...(surface==="chat"?{projectBriefV1:true}:{})}:{})}:{})}};
+      {contextV1:true,personalV1:true,memoryActionV1:true,...(meta.projectId?{projectReadV1:true,projectBriefV1:true,memoryV2:true}:{})}:{})}};
   }
   ready(m:Ready,meta:SessionMeta) {
     if(m.capabilities?.assistantSurfaceV1!==true || !this.declared || m.capabilities.contextV1!==true ||
         m.capabilities.userMessageIds!==true)this.cap=undefined;
     else this.cap=m.capabilities;
+    this.evidence?.reconnected(m.resumed==="live"&&this.cap?.memoryV2===true);
     if(this.suspect) {
       const {item,job}=this.suspect;
       if(m.resumed==="live"&&!m.busy&&item.delivery==="unconfirmed"&&job.valid&&this.enabled&&
-         (!job.grant||this.allowRead(meta))&&(!job.needsBrief||this.cap?.projectBriefV1===true))this.retryId=item.id;
+         (!job.grant||this.allowRead(meta))&&(!job.needsBrief||this.cap?.projectBriefV1===true)&&
+         (!job.needsPersonal||this.cap?.personalV1===true)&&(!job.needsMemory||this.cap?.memoryV2===true))this.retryId=item.id;
       else this.forgetRetry();
     }
   }
@@ -41,7 +44,8 @@ export class MemoryTransport {
   begin(meta:SessionMeta,id:string,text:string,valid:()=>boolean) {
     this.finish();
     if(!this.enabled)return;
-    return this.evidence?.begin({meta,id,text,valid,read:this.allowRead(meta),brief:this.cap?.projectBriefV1===true});
+    return this.evidence?.begin({meta,id,text,valid,read:this.allowRead(meta),brief:this.cap?.projectBriefV1===true,
+      personal:this.cap?.personalV1===true,memoryV2:this.cap?.memoryV2===true});
   }
   retry(item:UserItem) {
     if(!this.suspect||this.suspect.item!==item||this.retryId!==item.id||!this.suspect.job.valid)
@@ -90,7 +94,7 @@ export class MemoryTransport {
     this.active?.job.end();
     this.active=undefined;
     this.cap=undefined;
-    this.evidence?.reset();
+    this.evidence?.disconnected();
   }
   private clearCalls(notify=false){
     this.seen.clear();
@@ -104,6 +108,7 @@ export class MemoryTransport {
     this.forgetRetry();
     if(reset)this.evidence?.reset();
   }
+  lookupAudit(id:string){return this.active?.job.lookupAudit(id);}
   cancel(id:string){
     if(!this.seen.has(id))return false;
     this.calls.get(id)?.abort();

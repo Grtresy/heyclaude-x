@@ -38,7 +38,7 @@ test("SDK permission cards expose session grants only for suggestions and displa
     permission: { id: "request", title: "修改 <demo.ts>", description: "第一行\n<script>说明</script>", reason: "Claude Code 审批原因" }, reason: "本机硬规则原因" };
   const render = (tool: ToolItem) => renderToStaticMarkup(createElement(ToolCard, { item: tool, live: true, onError: fail }));
   const ordinary = render(item);
-  assert.match(ordinary, /Claude Code 请求确认/);
+  assert.match(ordinary, /需要你确认/);
   assert.match(ordinary, /修改 &lt;demo.ts&gt;/);
   assert.match(ordinary, /第一行\n&lt;script&gt;说明&lt;\/script&gt;/);
   assert.match(ordinary, /Claude Code 审批原因/);
@@ -71,12 +71,12 @@ test("composer and sidebar retain stable controls without focusing approval acti
   const composer = renderToStaticMarkup(createElement(Composer, { view, mode: "auto", onMode: fail, onError: fail, initialDraft: "消息", files: [], onSend: async () => {} }));
   for (const id of ["composer-input", "mode-menu", "send"]) assert.ok(composer.includes(`data-testid="${id}"`));
   assert.doesNotMatch(composer, /autofocus/i);
-  assert.match(composer, /Auto/);
-  assert.doesNotMatch(composer, /Auto ·/, "do not announce an Auto source before the server handshake");
+  assert.match(composer, /自动审批/);
+  assert.doesNotMatch(composer, /自动审批 ·/, "do not announce an Auto source before the server handshake");
   const native = renderToStaticMarkup(createElement(Composer, { view: { ...view, aux: { tasks: [], nativeAuto: true } }, mode: "auto", onMode: fail, onError: fail, initialDraft: "", files: [], onSend: async () => {} }));
-  assert.match(native, /Auto · 原生/);
+  assert.match(native, /data-testid="mode-menu"[^>]*>自动审批/);
   const fallback = renderToStaticMarkup(createElement(Composer, { view: { ...view, aux: { tasks: [], nativeAuto: false } }, mode: "auto", onMode: fail, onError: fail, initialDraft: "", files: [], onSend: async () => {} }));
-  assert.match(fallback, /Auto · 本机/);
+  assert.match(fallback, /data-testid="mode-menu"[^>]*>自动审批/);
   const sidebar = renderToStaticMarkup(createElement(Sidebar, {
     sessions: [{ ...view.meta!, id: "pending", title: "<script>标题</script>", needsInput: true }, { ...view.meta!, id: "scheduled", title: "定时检查", taskId: "task" }],
     ready: true, searchRef: createRef<HTMLInputElement>(), onStart: fail, onSettings: fail, onTasks: fail, onError: fail,

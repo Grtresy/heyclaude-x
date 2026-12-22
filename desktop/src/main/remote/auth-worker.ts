@@ -1,5 +1,5 @@
 // 本文件生成在服务器（或临时登录容器）内运行的 Node 程序。SSH 只能看到固定协议行。
-import { readOAuthToken, writeOAuthToken } from "../../../../src/server/oauth-token";
+import { officialTokenDirectory, readOAuthToken, writeOAuthToken } from "../../../../src/server/oauth-token";
 
 export function allowedLoginUrl(value: string): string | undefined {
   if (!value.startsWith("https://") || /[\s\x00-\x1f\x7f\\]/.test(value) || value.length > 16384) return;
@@ -173,6 +173,7 @@ export const authWorker = `
 // Functions below are inserted with toString(); a build that keeps function names wraps inner ones in __name().
 const __name = (fn) => fn;
 const fs = require('node:fs'), { spawn, spawnSync } = require('node:child_process');
+const officialTokenDirectory = ${officialTokenDirectory.toString()};
 const readOAuthToken = ${readOAuthToken.toString()}, writeOAuthToken = ${writeOAuthToken.toString()};
 const allowedLoginUrl = ${allowedLoginUrl.toString()}, setupUrls = ${setupUrls.toString()}, setupToken = ${setupToken.toString()};
 const createScreen = ${createScreen.toString()};
@@ -183,7 +184,11 @@ const env = { ...process.env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
 delete env.CLAUDE_CODE_OAUTH_TOKEN;
 function auth() {
   if (action === 'status') {
-    const token = readOAuthToken(fs, dir);
+    const parent = env.HEYCLAUDE_SHARED_AUTH_PARENT;
+    delete env.HEYCLAUDE_SHARED_AUTH_PARENT;
+    const source = parent ? officialTokenDirectory(fs, parent) : dir;
+    const token = source && readOAuthToken(fs, source);
+    if (parent && !token) { process.stdout.write('{"loggedIn":false}'); return; }
     if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
     const result = spawnSync(cli, ['auth', 'status', '--json'], {env, stdio:['ignore','pipe','ignore'], timeout:25000, maxBuffer:65536});
     if (result.error || ![0,1].includes(result.status)) throw Error();

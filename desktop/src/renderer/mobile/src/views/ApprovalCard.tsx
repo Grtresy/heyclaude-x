@@ -39,6 +39,6 @@ export function ApprovalCard({ item, onError }: { item: Tool; onError(e: unknown
       <button className="primary" disabled={busy} onClick={() => decide("allow")}>允许</button>
     </div>
     {remember && <button className="link" aria-expanded={more} onClick={() => setMore(!more)}>更多</button>}
-    {more && remember && <div><p>{rememberScope(item) ?? "适用范围由电脑上的本会话审批规则决定，硬规则仍需逐次确认。"}</p><button className="secondary" disabled={busy} onClick={() => decide("always")}>本会话都允许</button></div>}
+    {more && remember && <div><p>{rememberScope(item) ?? "之后本会话里的同类操作不再由 Claude Code 询问，但这台电脑仍可能逐条请你确认。"}</p><button className="secondary" disabled={busy} onClick={() => decide("always")}>本会话都允许</button></div>}
   </article>;
 }

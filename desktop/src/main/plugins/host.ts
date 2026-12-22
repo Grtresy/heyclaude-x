@@ -32,7 +32,7 @@ const safeDirectory = (dir: string) => !existsSync(dir) || lstatSync(dir).isDire
 export class PluginHost {
   // Outside the app's data folder: the file tools refuse that folder (it holds keys), and a conversation that writes a
   // plugin must be able to reach this one. Nothing written here runs before the user confirms its exact code (hash).
-  private directory = process.env.HEYCLAUDE_PLUGINS_DIR || path.join(app.getPath("home"), "heyclaude-plugins");
+  private directory = (process.env.HEYCLAUDE_USER_DATA && process.env.HEYCLAUDE_PLUGINS_DIR) || path.join(app.getPath("userData"), "plugins");
   private officialFile = path.join(app.getPath("userData"), "plugins-official.json");
   private official: OfficialPlugins = { keepWarm: false };
   private stateFile = path.join(app.getPath("userData"), "plugins-state.json");

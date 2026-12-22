@@ -7,9 +7,10 @@ import { Diff, DiffCount } from "./ToolCard";
 import { fuzzyFiles, recentFiles } from "./presentation";
 import { highlights, lineRange, scrollRangeIntoView } from "./find";
 import { undoChange } from "./undo";
+import { RunOverview } from "./RunOverview";
 
 const api = window.heyclaude;
-export type PaneTab = "changes" | "files" | "background";
+export type PaneTab = "overview" | "changes" | "files" | "background";
 
 export function SidePane({ tab, onTab, onClose, view, changes, files, filePath, fileLine, onFile, revision, onError }: {
   tab: PaneTab; onTab: (tab: PaneTab) => void; onClose: () => void; view: SessionView;
@@ -23,9 +24,10 @@ export function SidePane({ tab, onTab, onClose, view, changes, files, filePath, 
       onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(Math.max(280, Math.min(700, window.innerWidth - e.clientX))); }}
       onPointerUp={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }} />
     <div className="pane-header"><div className="pane-tabs" role="tablist" aria-label="会话面板">
-      {([["changes", "改动"], ["files", "文件"], ["background", "后台"]] as const).filter(([id]) => !view.archive || id === "background").map(([id, label]) => <button key={id} role="tab" data-testid={`side-pane-tab-${id}`} aria-selected={tab === id} aria-controls={`pane-${id}`} onClick={() => onTab(id)}>{label}{id === "changes" && changes.length > 0 && <span>{changes.length}</span>}</button>)}
+      {([["overview", "概览"], ["changes", "改动"], ["files", "文件"], ["background", "后台"]] as const).filter(([id]) => !view.archive || id === "background").map(([id, label]) => <button key={id} role="tab" data-testid={`side-pane-tab-${id}`} aria-selected={tab === id} aria-controls={`pane-${id}`} onClick={() => onTab(id)}>{label}{id === "changes" && changes.length > 0 && <span>{changes.length}</span>}</button>)}
     </div><button className="pane-close" title="关闭侧边面板" aria-label="关闭侧边面板" onClick={onClose}>×</button></div>
     <div className="pane-body" id={`pane-${tab}`} role="tabpanel">
+      {tab === "overview" && <RunOverview view={view} changes={changes} onTab={onTab} />}
       {tab === "changes" && <><p className="change-scope">文件编辑的累计改动；命令产生的改动未收录。</p><Changes changes={changes} sessionId={view.meta!.id} live={view.live} onFile={onFile} onError={onError} /></>}
       {tab === "files" && <Files view={view} files={files} filePath={filePath} line={fileLine} onFile={onFile} revision={revision} />}
       {tab === "background" && <Background key={view.meta!.id} view={view} onError={onError} />}
@@ -140,7 +142,7 @@ function Files({ view, files, filePath, line, onFile, revision }: { view: Sessio
     return <JsonTree text={file.content} truncated={file.truncated} />;
   })();
   return <div className="files-pane" ref={root} data-line={line}>
-    <input className="file-search" aria-label="查找工作区文件" placeholder="查找文件…" value={query} onChange={(e) => setQuery(e.target.value)} />
+    <input className="file-search" aria-label="查找文件夹里的文件" placeholder="查找文件…" value={query} onChange={(e) => setQuery(e.target.value)} />
     {(!filePath || query) && <div className={`file-list ${filePath ? "" : "full"}`} data-testid="file-list">{listed.map((path) => <button key={path} onClick={() => { onFile(path); setQuery(""); }}>{path}</button>)}{!files.length && <div className="pane-empty">没有可预览的文件</div>}</div>}
     {filePath && <><div className="file-heading" title={file?.path ?? preview?.path ?? extracted?.path ?? filePath}>{file?.path ?? preview?.path ?? extracted?.path ?? filePath}{line ? <span className="file-line" data-testid="file-line">第 {line} 行</span> : null}
       {hasSource(format) && <span className="file-modes" role="group" aria-label="显示方式">

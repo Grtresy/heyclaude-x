@@ -108,11 +108,11 @@ async function mount(view: SessionView, props: Record<string, unknown> = {}) {
 const click = (el: FakeElement | null) => React.act(async () => { assert.ok(el, "element exists"); el!.dispatchEvent(new FakeEvent("click")); await Promise.resolve(); });
 const file = (name: string, type = "", onDisk?: string) => ({ name, type, path: onDisk, arrayBuffer: async () => PNG.buffer.slice(PNG.byteOffset, PNG.byteOffset + PNG.byteLength) });
 
-test("添加文件…: copies outside files at once with progress, inserts every path at the caret, attaches images, reports what was left out", async () => {
+test("添加文件…: copies outside files only after confirmation with progress, inserts every path at the caret, attaches images, reports what was left out", async () => {
   const c = await mount(live());
   try {
     const labels = (c.container.querySelector('[id="attachment-menu"]') as FakeElement).querySelectorAll("button").map((b: FakeElement) => b.textContent);
-    assert.deepEqual(labels, ["引用工作区文件", "附加图片…", "添加文件…"]);
+    assert.deepEqual(labels, ["引用文件夹里的文件", "附加图片…", "添加文件…"]);
     const entry = () => c.container.querySelector('[data-testid="attach-files"]') as FakeElement;
 
     // Cancelled dialog: nothing happens.
@@ -124,13 +124,17 @@ test("添加文件…: copies outside files at once with progress, inserts every
     state.picked = { inside: ["src/a.ts"], outside: ["/Users/me/Downloads/数据 表.csv", "/Users/me/Downloads/slides.key"], images: [{ name: "shot.png", mimeType: "image/png", bytes: new Uint8Array(PNG) }], problems: ["huge.jpg 没有添加：图片太大。"] };
     await click(entry());
     await c.tick();
-    assert.deepEqual(state.importCalls, [["s1", ["/Users/me/Downloads/数据 表.csv", "/Users/me/Downloads/slides.key"]]], "copied without a second click");
-    assert.equal(c.container.querySelector('[data-testid="import-bar"]'), null, "no confirmation bar: the dialog was the user's choice");
-    assert.match(c.container.querySelector('[data-testid="import-progress"]')!.textContent, /正在复制/);
+    assert.deepEqual(state.importCalls, [], "choosing a file does not authorize a copy");
+    assert.match(c.container.querySelector('[data-testid="import-bar"]')!.textContent, /2 个文件不在当前文件夹里/);
+    const confirm = () => c.container.querySelector('[data-testid="import-confirm"]')!;
+    await click(confirm());
+    assert.deepEqual(state.importCalls, [["s1", ["/Users/me/Downloads/数据 表.csv", "/Users/me/Downloads/slides.key"]]], "copied only after confirmation");
+    assert.match(confirm().textContent, /正在复制/);
+    assert.ok(confirm().hasAttribute("disabled"));
     assert.ok(entry().hasAttribute("disabled"), "not started twice while copying");
-    assert.equal(c.input.value ?? "", "", "nothing is inserted before the copies exist");
+    assert.equal(c.input.value, "src/a.ts ", "only existing paths are inserted before copying");
     await React.act(async () => { state.finishImport!(["数据 表.csv", "slides 2.key"]); await new Promise((resolve) => setTimeout(resolve, 5)); });
-    assert.equal(c.container.querySelector('[data-testid="import-progress"]'), null);
+    assert(!c.container.querySelector('[data-testid="import-bar"]'));
     assert.ok(!entry().hasAttribute("disabled"));
     assert.equal(c.input.value, "src/a.ts `数据 表.csv` `slides 2.key` ");
     assert.equal(c.container.querySelectorAll(".attachment").length, 1, "the image from outside goes with the message");
@@ -141,9 +145,12 @@ test("添加文件…: copies outside files at once with progress, inserts every
     state.picked = { inside: ["README.md"], outside: ["/Users/me/Downloads/big.bin"], images: [], problems: [] };
     await click(entry());
     await c.tick();
+    await click(confirm());
     await React.act(async () => { state.failImport!(new Error("文件太大（合计超过 1 GB），没有复制。")); await new Promise((resolve) => setTimeout(resolve, 5)); });
     assert.equal(c.errors.at(-1), "文件太大（合计超过 1 GB），没有复制。");
-    assert.equal(c.container.querySelector('[data-testid="import-progress"]'), null);
+    assert(!confirm().hasAttribute("disabled"), "copy can be retried after failure");
+    await click(c.container.querySelector('[data-testid="import-cancel"]'));
+    assert(!c.container.querySelector('[data-testid="import-bar"]'));
     assert.match(c.input.value, /README\.md $/);
   } finally { await c.unmount(); }
 });
@@ -178,7 +185,7 @@ test("start page: dropped and pasted files resolve against the chosen folder, pi
     assert.equal(c.container.querySelectorAll(".attachment").length, 1, "a picture from outside is attached");
     // Another file from outside: the usual bar, copied into the chosen folder on its button.
     await drop([file("notes.docx", "", "/Users/me/Desktop/notes.docx")]);
-    assert.match(c.container.querySelector('[data-testid="import-bar"]')!.textContent, /notes\.docx 不在工作区里/);
+    assert.match(c.container.querySelector('[data-testid="import-bar"]')!.textContent, /notes\.docx不在当前文件夹里/);
     const before = state.importCalls.length;
     await click(c.container.querySelector('[data-testid="import-confirm"]') as FakeElement);
     assert.deepEqual(state.importCalls.at(-1), [{ workspace: "/project" }, ["/Users/me/Desktop/notes.docx"]]);
@@ -198,7 +205,7 @@ test("start page: dropped and pasted files resolve against the chosen folder, pi
   try {
     const composer = none.container.querySelector(".composer") as FakeElement;
     await React.act(async () => { composer.dispatchEvent(new FakeEvent("drop", { dataTransfer: { types: ["Files"], files: [file("a.ts", "", "/project/src/a.ts")] } })); await new Promise((r) => setTimeout(r, 5)); });
-    assert.deepEqual(none.errors, ["先选择工作文件夹，再拖入文件"]);
+    assert.deepEqual(none.errors, ["先选择文件夹，再拖入文件"]);
     assert.equal(none.input.value ?? "", "");
   } finally { await none.unmount(); }
 });
@@ -229,7 +236,7 @@ test("pasted files: Finder files behave like dropped ones, pictures are attached
     // A file from outside the workspace: the existing bar, and nothing is copied before its button is clicked.
     const before = state.importCalls.length;
     assert.equal(await paste(["text/plain", "Files"], [file("notes.docx", "", "/Users/me/Desktop/notes.docx"), file("photo.jpg", "image/jpeg", "/Users/me/Desktop/photo.jpg")]), true);
-    assert.match(c.container.querySelector('[data-testid="import-bar"]')!.textContent, /notes\.docx 不在工作区里/);
+    assert.match(c.container.querySelector('[data-testid="import-bar"]')!.textContent, /notes\.docx不在当前文件夹里/);
     assert.equal(state.importCalls.length, before);
     assert.equal(c.container.querySelectorAll(".attachment").length, 1, "the picture is attached, as a pasted picture always was");
     await click(c.container.querySelector('[data-testid="import-cancel"]') as FakeElement);

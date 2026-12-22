@@ -24,7 +24,7 @@ test("approval rows retain context and show every changed execution field", () =
   const after = { ...task, title: "周末检查", prompt: "只列出安全更新。", schedule: { type: "cron" as const, expr: "0 10 * * 6" }, mode: "ask" as const, enabled: false, nextRunAt: undefined };
   const rows = scheduleApprovalRows({ action: "update", before: task, after });
   assert.deepEqual(rows.filter((row) => row.changed).map((row) => row.label), ["标题", "任务内容", "时间表", "下次运行", "审批模式", "状态"]);
-  assert.deepEqual(rows.find((row) => row.label === "审批模式"), { label: "审批模式", before: "Auto", after: "每次询问", changed: true });
+  assert.deepEqual(rows.find((row) => row.label === "审批模式"), { label: "审批模式", before: "自动审批", after: "每次询问", changed: true });
   assert.deepEqual(rows.find((row) => row.label === "工作目录"), { label: "工作目录", before: task.workspace, after: task.workspace, changed: false });
   const deleted = scheduleApprovalRows({ action: "delete", before: task });
   assert.equal(deleted.find((row) => row.label === "任务内容")?.before, task.prompt);
@@ -46,7 +46,7 @@ const create: ToolItem = {
 
 test("create cards display the full approval context with no session-wide or implicit approval", async () => {
   const html = await render(create);
-  for (const text of [task.title, task.prompt, task.workspace, "每天 09:00", "下次运行", "审批模式", "Auto", "需要确认", ">创建</button>", ">不要</button>"]) assert.ok(html.includes(text), text);
+  for (const text of [task.title, task.prompt, task.workspace, "每天 09:00", "下次运行", "审批模式", "自动审批", "需要确认", ">创建</button>", ">不要</button>"]) assert.ok(html.includes(text), text);
   assert.match(html, /aria-expanded="true"/);
   assert.doesNotMatch(html, /本会话都允许|autofocus|autoFocus/);
   const closed = await render({ ...create, status: "done", result: "保存成功" });
@@ -80,7 +80,7 @@ test("the fixed dock includes pending child tools, shows one request and never a
   const html = renderToStaticMarkup(createElement(PendingReview, {
     items: [create, { ...create, id: "child", parentId: "agent" }, { ...create, id: "done", status: "done" }], onError() {},
   }));
-  assert.match(html, /需要确认 · 2 项/);
+  assert.match(html, /等你处理 · 2 项/);
   assert.match(html, /data-testid="approval-dock"/);
   assert.match(html, /1\/2/);
   assert.match(html, />创建<\/button>/);

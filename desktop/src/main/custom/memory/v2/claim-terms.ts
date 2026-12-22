@@ -1,0 +1,4 @@
+// Shared by outcome validation and conservative receipt naming. Never interpret a filename as a verdict.
+export const failure=/没过|失败|不合格|(?:未|没有|没|不曾|并非).{0,8}(?:能|完成|获|通过|验证|成功|生效|实施)|尚未|待验证|\b(?:fail(?:ure|ed)?|rejected|did not|not yet|unsuccessful)\b/iu;
+export const approval=/(?:批准|审批|授权|同意|允许|可直接执行|可以(?:执行|上线|发布)|获批|获准|准予|签字|签署|签批|批复|许可|放行|认可|点头|拍板|核准|准许|开绿灯|(?:审核|审议|审查)通过|确认(?:发布|执行|上线)|\b(?:approv\w*|authori[zs]\w*|permit\w*|consent\w*|agree(?:s|d)?|sign(?:ed)?[ -]off|green[ -]?lit|permission|cleared to)\b)/iu;
+export const uncertain=/(?:[?？]|是否|可能|假如|如果|尚待|待实测|计划|打算|争取|希望|预计|也许|尝试|准备|未必|还没|并非|不算|并不|不是|不可|不得|不允许|不同意|不能|未经|尚未|未获|未被|未通过|没通过|未成功|没有|未批准|未完成|不合格|拒绝|否决|等待|(?:未|没|待)(?:签|获|审|准|授|核|同意|允许|放行|点头)|\b(?:(?:do|does|did|ca|could|should|wo|would|has|have|had|is|are|was|were)n['’]t|if|whether|could|would|might|plan|proposed|not|never|pending|unsuccessful|denied|without|no)\b)/iu;

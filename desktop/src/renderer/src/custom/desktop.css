@@ -1,21 +1,32 @@
-/* Keep the desktop shell independent of upstream message, tool and preview styles. */
+/* Keep the desktop shell independent of upstream message, tool and preview styles.
+   Colours come from theme/tokens.css; the short names below are the legacy aliases older rules still read. */
 .app {
-  --bg: light-dark(#faf9f6,#242422);
-  --panel: light-dark(#f3f2ed,#1d1d1b);
-  --surface: light-dark(#fffefa,#30302e);
-  --ink: light-dark(#292925,#edece9);
-  --ink-2: light-dark(#605f58,#c4c2bd);
-  --ink-3: light-dark(#716f65,#aba99f);
-  --line: light-dark(#e5e4dc,#3f3f39);
-  --line-2: light-dark(#d9d7ce,#53534e);
-  --accent: light-dark(#b35231,#e88b69);
-  --hover: light-dark(#eae9e2,#393934);
-  --surface-reading: 760px;
-  --nav-size: min(var(--sidebar-width,248px),calc(100vw - 580px));
+  --bg: var(--color-bg);
+  --panel: var(--color-sidebar);
+  --surface: var(--color-surface);
+  --ink: var(--color-ink-1);
+  --ink-2: var(--color-ink-2);
+  --ink-3: var(--color-ink-3);
+  --line: var(--color-line-1);
+  --line-2: var(--color-line-2);
+  --accent: var(--color-brand);
+  --hover: var(--color-hover);
+  --warn: var(--color-warn);
+  --warn-soft: var(--color-warn-soft);
+  --surface-reading: var(--layout-reading);
+  --nav-size: min(var(--sidebar-width,var(--layout-sidebar)),calc(100vw - 580px));
   grid-template-columns: var(--nav-size) minmax(0,1fr);
   background: var(--bg); color: var(--ink);
 }
-.app[data-surface=code] { --surface-reading: 900px; --bg: light-dark(#fbfbfa,#202021); }
+/* Names some rules used without ever defining them (they fell back to nothing). */
+:root {
+  --border: var(--color-line-1);
+  --muted: var(--color-ink-3);
+  --text: var(--color-ink-1);
+  --radius-s: var(--radius-sm);
+  --warn-line: color-mix(in srgb, var(--color-warn) 35%, transparent);
+  --warn-bg: var(--color-warn-soft);
+}
 .app .sidebar-resizer { left: var(--nav-size); }
 .app :is(button,input,select,[tabindex="0"]):focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .app .sidebar { min-width: 0; padding-inline: 12px; }
@@ -23,7 +34,7 @@
 .sidebar-primary { display: grid; gap: 2px; }
 .sidebar-primary button { display:flex; align-items:center; gap:11px; padding:9px 11px; font-size:14px; border-radius:9px; text-align:left; color:var(--ink); }
 .sidebar-primary button:hover, .recent-code button:hover { background: var(--hover); }
-.sidebar-primary .nav-create { display:grid; place-items:center; border-radius:50%; width:19px; height:19px; color:white; background:#bd5939; }
+.sidebar-primary .nav-create { display:grid; place-items:center; border-radius:50%; width:19px; height:19px; color:var(--white); background:var(--color-brand-strong); }
 .sidebar-primary kbd { font-size:12px; }
 .sidebar-tools { margin-top:18px; }
 .sidebar-tools .sidebar-section-label { margin-right:auto; padding-left:7px; font-size:12px; color:var(--ink-2); white-space:nowrap; }
@@ -31,52 +42,43 @@
 .sidebar-account { min-height:42px; }
 .sidebar-account select { font-size:13px; }
 .sidebar .session-row { gap:9px; border-radius:8px; padding:7px 32px 7px 10px; align-items:center; }
-.sidebar .session-kind { color:var(--ink-3); display:inline-flex; flex:none; }
-.sidebar .session-entry.active .session-kind { color:var(--accent); }
 .sidebar .session-entry.active { border-radius:8px; }
 .sidebar .session-list .empty { font-size:12px; text-align:left; color:var(--ink-3); padding:10px; }
-.surface-bar { position:relative; height:54px; }
+.surface-bar { position:relative; height:44px; }
+body:has(:popover-open, .find-bar, .file-menu, .mode-options, .context-popover, .environment-menu, .session-menu) .surface-bar { -webkit-app-region:no-drag; }
 .surface-bar .nav-toggle { position:absolute; left:16px; color:var(--ink-2); }
 .surface-bar .pending-link { position:absolute; right:16px; font-size:12px; background:var(--warn-soft); padding:5px 10px; color:var(--warn); border-radius:99px; }
-.surface-switch { padding:3px; border-radius:12px; }
-.surface-switch button { display:flex; align-items:center; gap:6px; height:28px; padding-inline:15px; border-radius:9px; }
 .app.nav-closed, .app.nav-drawer { grid-template-columns:minmax(0,1fr); }
 .nav-closed .sidebar, .nav-closed .sidebar-resizer, .nav-drawer .sidebar-resizer { display:none; }
 .nav-closed .surface-bar .nav-toggle { left:83px; }
 .nav-drawer .sidebar { position:absolute; inset:0 auto 0 0; width:min(300px,86vw); z-index:21; box-shadow:var(--dialog-shadow); }
-.nav-backdrop { position:absolute; inset:0; background:#18181448; z-index:20; border-radius:0; }
+.nav-backdrop { position:absolute; inset:0; background:var(--color-scrim); z-index:20; border-radius:0; }
 .welcome { justify-content:center; min-height:0; padding-bottom:7vh; }
 .welcome .welcome-center { flex:none; display:flex; flex-direction:column; gap:12px; margin:0 auto 25px; }
 .welcome-title { display:flex; align-items:center; gap:13px; padding:0 16px; }
-.welcome-title svg { color:light-dark(#c86642,#e88b69); flex:none; }
-.welcome-title h1 { margin:0; font:500 clamp(24px,4.6cqw,38px)/1.35 "Songti SC","Noto Serif CJK SC","STSong",serif; letter-spacing:.01em; }
-[data-surface=code] .welcome-title h1 { font:550 clamp(21px,3.6cqw,30px)/1.35 var(--sans); }
+.welcome-title svg { color:var(--color-brand-mark); flex:none; }
+.welcome-title h1 { margin:0; font:600 clamp(22px,3.6cqw,30px)/1.35 var(--sans); letter-spacing:-.01em; color:var(--color-ink-1); }
 .welcome-foot { display:flex; justify-content:center; margin:13px 24px 0; color:var(--ink-3); font-size:12px; min-height:22px; }
-.recent-code { display:flex; gap:7px; max-width:100%; }
-.recent-code button { min-width:0; display:flex; padding:6px 11px; align-items:center; gap:7px; color:var(--ink-2); border-radius:8px; border:1px solid var(--line); }
-.recent-code button span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.recent-code button svg { flex:none; }
 .welcome .composer-wrap { --compose-width:710px; width:100%; margin:0 auto; }
-.welcome .composer { border-radius:20px 20px 0 0; border-bottom:0; padding:14px 16px 8px; box-shadow:0 -3px 15px #29211204; }
-.welcome .composer-options { border:1px solid var(--line-2); border-top:0; border-radius:0 0 20px 20px; background:var(--surface); padding:4px 15px 12px; box-shadow:0 9px 17px -12px #29190922; }
+.welcome .composer { border-radius:var(--radius-lg) var(--radius-lg) 0 0; border-bottom:0; padding:var(--space-10) var(--space-10) var(--space-2) var(--space-12); box-shadow:var(--shadow-composer-top); }
+.welcome .composer-options { border:1px solid var(--line-2); border-top:0; border-radius:0 0 var(--radius-lg) var(--radius-lg); background:var(--surface); padding:0 var(--space-10) var(--space-8); box-shadow:var(--shadow-composer-bottom), 0 8px 24px -16px rgb(41 33 18 / .12); }
 .welcome .composer-line { align-items:start; min-height:55px; }
 .welcome .composer textarea { min-height:50px; }
 .welcome .mode-switch { background:transparent; }
 .welcome .environment-menu { max-height:min(340px,42vh); }
 .welcome .environment-menu:has(.retained-files) { overflow:visible; }
-.app .composer .send:not(.continue), .app .composer .stop { background:var(--accent); border-radius:11px; color:var(--accent-ink); }
+.app .composer .send:not(.continue), .app .composer .stop { background:var(--accent); border-radius:var(--radius-md); color:var(--accent-ink); }
 .app .composer .send:disabled { opacity:.55; cursor:default; }
 .app .composer .send:enabled:hover { filter:brightness(1.12); }
-.app .composer-line .attach-button { color:var(--ink-2); border-radius:9px; }
+.app .composer-line .attach-button { color:var(--ink-2); border-radius:var(--radius-md); }
 .app .composer textarea:focus-visible { outline:none; }
-.welcome .composer-wrap:has(textarea:focus) :is(.composer,.composer-options) { border-color:light-dark(#b6b2a6,#767367); }
-.app[data-surface=chat] .conv-header { -webkit-app-region:no-drag; border:0; }
-.app[data-surface=chat]:not(.compact-chat) .assistant-msg { line-height:1.78; }
+.welcome .composer-wrap:has(textarea:focus) :is(.composer,.composer-options) { border-color:var(--color-line-focus); }
+.app .conv-header { -webkit-app-region:no-drag; border:0; }
+.app:not(.compact-chat) .assistant-msg { line-height:1.78; }
 @media (max-height:670px) {
   .welcome { padding-bottom:2vh; }
   .welcome .welcome-center { margin-bottom:12px; }
   .welcome .composer textarea { max-height:105px; }
-  .surface-bar { height:44px; }
 }
 @media (max-height:500px) {
   .welcome:has(.composer img,.import-bar) .welcome-title { display:none; }

@@ -6,7 +6,7 @@ const LABELS = { probe: "检查环境", image: "准备容器镜像", deploy: "�
 export function AuthAction({ state, onLogin, onRetry, disabled }: {
   state: RemoteState; onLogin?: () => void; onRetry?: () => void; disabled?: boolean;
 }) {
-  if (state.authStatus === "logged-out" && onLogin) return <button type="button" className="link" disabled={disabled} onClick={onLogin}>登录 Claude</button>;
+  if (state.authStatus === "logged-out" && onLogin) return <button type="button" className="link" disabled={disabled} onClick={onLogin}>查看登录说明</button>;
   if (state.authStatus === "unknown" && onRetry) return <button type="button" className="link" disabled={disabled} onClick={onRetry}>重试</button>;
   return null;
 }

@@ -55,7 +55,15 @@ export type OverviewPreview={
   rows:{section:BriefSection;statement:string;kind:"file"|"decision"|"external";status?:Decision["status"];
     record?:string;name?:string;locator?:string;citation?:Citation;conflict?:boolean;asOf?:string}[];
 };
+export type PersonalProfile={
+  autoSince?:number;autoProjects?:string[];dismissed?:string[];
+  learning?:{active?:number;waiting:number;calls:number;last?:number;retry:number};
+  pending?:string[];origins?:{text:string;ids:string[]}[];scope:string;revision:number;enabled:boolean;items:string[]};
+export type ReplayFrame={at:number;kind:"send"|"ack"|"lookup"|"learning"|"end";body:Record<string,unknown>};
 export interface KnowledgeApi {
+  memoryReplay(session:string,turn:string):Promise<ReplayFrame[]>;
+  personalMemory(update?:PersonalProfile):Promise<PersonalProfile>;
+  suggestPersonal(session:string,scope:string):Promise<string[]>;
   projectOverview(project:string,owner?:string):Promise<OverviewPreview>;
   memorySettings(project?:string):Promise<MemorySettings>;
   saveMemorySettings(revision:number,options:MemoryOptions,project?:string,projectPreferences?:boolean,overview?:boolean):Promise<void>;
@@ -67,7 +75,7 @@ export type HistoryLink={session:string;key:string;message:string;digest:string}
 export type HistoryEntry={id:string;key:string;title:string;updatedAt:number;included:number};
 export type HistoryView={owner:string;entries:HistoryEntry[];enabled:boolean;history:boolean};
 export interface HistoryApi {
-  codeDraftMemory(owner:string,project:string,off?:boolean):Promise<boolean>;
+
   memoryHistory(project?:string):Promise<HistoryView>;
   includeHistory(owner:string,session:string,key:string,include:boolean,project?:string):Promise<void>;
   memoryQuote(owner:string,link:HistoryLink,project?:string):Promise<{role:"user"|"assistant";text:string;at:number}>;

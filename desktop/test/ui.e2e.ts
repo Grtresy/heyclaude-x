@@ -147,6 +147,10 @@ const tid = (id: string) => page.locator(`[data-testid="${id}"]`);
 const replies = () => page.locator(".messages .assistant-msg").count();
 const reply = async () => (await replies()) ? flat(await page.locator(".messages .assistant-msg").last().textContent()) : "";
 const visible = async (l: Locator) => (await l.count()) > 0 && await l.first().isVisible();
+async function account(name: string, server = false) {
+  await tid("account-trigger").click();
+  await page.getByRole("menu", { name: "服务器与管理" }).getByRole(server ? "menuitemradio" : "menuitem", { name }).click();
+}
 async function waitFor(what: string, cond: () => Promise<boolean>, ms = 30_000) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) { if (await cond()) return; await page.waitForTimeout(200); }
@@ -193,7 +197,11 @@ try {
     await settingsPage("通用");
     await tid("auto-resume-toggle").setChecked(enabled);
     await tid("prompt-suggestions-toggle").setChecked(enabled);
-    await page.locator(".connection-dialog").getByRole("button", { name: "保存", exact: true }).click();
+    await waitFor("resume preferences saved before closing", () => page.evaluate(async enabled => {
+      const s = await window.heyclaude.getSettings();
+      return (s.autoResume !== false) === enabled && !!s.promptSuggestions === enabled;
+    }, enabled));
+    await tid("settings-done").click();
     await page.locator(".connection-dialog").waitFor({ state: "hidden" });
   }
 
@@ -274,7 +282,11 @@ try {
 
   await toggleResume(true);
   await page.evaluate(id => window.heyclaude.openSession(id), resumeId);
-  await waitFor("automatic connection before expiry", idle);
+  await waitFor("automatic connection before expiry", async () => await idle() && await liveCount() === 1
+    && await page.evaluate(async id => {
+      const view = await window.heyclaude.getView();
+      return view.live && view.meta?.id === id && view.status === "ready" && !view.autoResuming;
+    }, resumeId));
   // Move only the fixture's native transcript directory, leaving the desktop copy intact.
   const projects = path.join(stack.root, "server-sessions", resumeId, ".claude", "projects");
   await restart(0, () => renameSync(projects, projects + "-expired"));
@@ -292,7 +304,6 @@ try {
     await window.heyclaude.saveSettings({ connections: [...profiles, { id: "quota-test", name: "订阅测试", kind: "direct", testLoopback: true,
       authMode: "claude-login", apiBaseUrl: "", serverUrl: "ws://127.0.0.1:" + port, token: "offline" }], selectedConnectionId: "quota-test" });
   }, address.port);
-  await tid("surface-code").click();
   await page.getByRole("button", { name: "工作文件夹" }).waitFor();
   await page.getByRole("button", { name: "工作文件夹" }).click();
   await page.getByRole("dialog", { name: "选择环境" }).getByTitle(quotaFolders[1], { exact: true }).click();
@@ -418,9 +429,11 @@ try {
     && JSON.parse(readFileSync(path.join(userData, "settings.json"), "utf8")).ownerOptions === true);
   check("同时运行的对话默认为四个", await runLimit.inputValue() === "4");
   await runLimit.selectOption("1");
-  await page.locator(".connection-dialog").getByRole("button", { name: "保存", exact: true }).click();
+  await waitFor("limit saved before closing", () => page.evaluate(async () => (await window.heyclaude.getSettings()).maxRunning === 1));
   check("上限保存并可读回", await page.evaluate(async () => (await window.heyclaude.getSettings()).maxRunning === 1)
     && JSON.parse(readFileSync(path.join(userData, "settings.json"), "utf8")).maxRunning === 1);
+  await tid("settings-done").click();
+  await page.locator(".connection-dialog").waitFor({ state: "hidden" });
   check("上限拒绝越界和非整数", await page.evaluate(async () => {
     for (const value of [0, 17, 1.5]) {
       if (await window.heyclaude.saveSettings({ maxRunning: value }).then(() => true, () => false)) return false;
@@ -474,11 +487,10 @@ try {
   await page.locator(".session-row").filter({ hasText: "重试后打开的会话" }).click();
   await waitFor("原会话继续完成", async () => await idle() && !await clock.count() && await replies() >= 3);
   await page.evaluate(() => window.heyclaude.saveSettings({ maxRunning: 4 }));
-  await page.getByLabel("侧栏服务器").selectOption("first");
+  await account("测试甲", true);
   await page.locator(".welcome .environment-trigger").waitFor();
-  await tid("context-meter").click();
-  check("API key space hides the subscription", !await page.locator(".quota-details").count());
-  await tid("context-meter").click();
+  check("welcome without usage data hides the meter and quota", await tid("context-meter").count() === 0
+    && !await page.locator(".quota-details").count());
   // Inject the login state normally emitted by the remote CLI. No SSH connection is started.
   await page.evaluate(async mockUrl => {
     const profiles = (await window.heyclaude.getSettings()).connections!;
@@ -486,7 +498,7 @@ try {
       serverUrl: mockUrl.replace(/^http:/, "ws:"), apiBaseUrl: mockUrl, token: "offline-only" }, { id: "mock-login", name: "登录测试", host: "fixture.invalid",
       kind: "ssh", isolation: "container", authMode: "claude-login", apiBaseUrl: "", stripBetas: false, nativeAuto: true }], selectedConnectionId: "mock-login" });
   }, stack.mockUrl);
-  await page.getByLabel("侧栏服务器").selectOption({ label: "反馈…" });
+  await account("反馈…");
   const feedback = page.getByRole("dialog", { name: "反馈", exact: true });
   const feedbackPreview = feedback.getByLabel("诊断信息预览");
   await feedbackPreview.filter({ hasText: /运行方式：container/ }).waitFor();
@@ -562,7 +574,7 @@ try {
   await pluginSwitch.click();
   await page.locator(".plugin-restart").waitFor();
   check("turning plugins on saves the switch and asks for a restart",
-    savedSwitch() === true && (await page.locator(".plugin-restart").innerText()).includes("重启 heyClaude 后启用插件"));
+    savedSwitch() === true && (await page.locator(".plugin-restart").innerText()).includes("重启 heyClaude X 后启用插件"));
   await shot("00-plugins-intro");
   await pluginSwitch.click();
   await page.locator(".plugin-restart").waitFor({ state: "detached" });
@@ -602,28 +614,27 @@ try {
   await settingsPage("服务器");
   const settingsDialog = page.locator(".connection-dialog");
   const advanced = settingsDialog.locator("details").filter({ has: page.getByText("高级", { exact: true }) });
-  const loginButton = (region: Locator) => region.getByRole("button", { name: "登录 Claude", exact: true });
-  check("SSH settings expose only name, host and (owner options) the run mode", await settingsDialog.locator(".connection-fields input").count() === 2
-    && await tid("isolation-select").inputValue() === "container" && !await tid("preinstalled-root").count()
+  const authHelp = (region: Locator) => region.getByRole("button", { name: "查看认证说明", exact: true });
+  check("legacy SSH settings expose name and host, with a disabled connection warning", await settingsDialog.locator(".connection-fields input").count() === 2
+    && await settingsDialog.getByText(/旧连接已停用/).isVisible() && !await tid("isolation-select").count() && !await tid("preinstalled-root").count()
     && !/出口|认证方式|API key|网关|relay-client|检查登录/.test(await settingsDialog.innerText()));
   await settingsPage("关于");
   await versionTaps();
   await settingsPage("服务器");
-  await waitFor("owner options hidden again", async () => !await tid("isolation-select").count());
+  await waitFor("owner options hidden again", async () => !JSON.parse(readFileSync(path.join(userData, "settings.json"), "utf8")).ownerOptions);
   await settingsPage("通用");
-  check("five more taps hide the owner options; an existing container server keeps its mode", !await page.getByLabel("同时运行的对话").count()
+  check("five more taps hide the owner options", !await page.getByLabel("同时运行的对话").count()
     && JSON.parse(readFileSync(path.join(userData, "settings.json"), "utf8")).ownerOptions === undefined
     && await tid("max-running").count() === 0);
   await settingsPage("服务器");
   check("advanced login starts collapsed", !(await advanced.evaluate(el => (el as HTMLDetailsElement).open))
-    && !await loginButton(advanced).isVisible());
+    && !await advanced.getByText("重新检查认证").isVisible());
   await advanced.locator("summary").click();
-  check("advanced contains login and logout", await loginButton(advanced).isVisible()
-    && await advanced.getByRole("button", { name: "退出登录" }).isVisible());
+  check("advanced exposes only read-only authentication checks", await advanced.getByText("重新检查认证").isVisible()
+    && !await advanced.getByRole("button", { name: /登录 Claude|退出登录/ }).count());
   await shot("00-settings-advanced");
   await advanced.locator("summary").click();
-  const loginUrl = "https://claude.ai/oauth/authorize?fixture=link-only";
-  const authRoute = await app.evaluateHandle(({ ipcMain, BrowserWindow }, url) => {
+  const authRoute = await app.evaluateHandle(({ ipcMain, BrowserWindow }) => {
     const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Parameters<typeof ipcMain.handle>[1]> })._invokeHandlers;
     const originals = new Map<string, Parameters<typeof ipcMain.handle>[1]>();
     const fixture = {
@@ -644,75 +655,61 @@ try {
     };
     fixture.route("connectServer", () => fixture.publish({ step: "ready", message: "无法确认登录状态", authStatus: "unknown" }));
     fixture.route("authStatus", () => fixture.loggedOut().authStatus);
-    fixture.route("authLogin", () => fixture.publish({ step: "login", message: "登录链接已就绪", loginUrl: url, needsCode: true }));
-    fixture.route("authCode", () => fixture.publish({ step: "ready", message: "Claude 已登录", authStatus: "logged-in" }));
     fixture.route("pickWorkspace", () => "/offline/fictional");
     fixture.route("startChat", () => { fixture.loggedOut(); throw Error("未登录"); });
     fixture.route("newSession", () => { fixture.loggedOut(); throw Error("未登录"); });
     return fixture;
-  }, loginUrl);
+  });
   const settingsStatus = settingsDialog.getByTestId("remote-progress");
   await settingsDialog.getByRole("button", { name: "保存并连接" }).click();
   await settingsStatus.getByText("无法确认登录状态").waitFor();
-  check("failed check offers retry only", !await loginButton(settingsStatus).count()
+  check("failed check offers retry only", !await authHelp(settingsStatus).count()
     && await settingsStatus.getByRole("button", { name: "重试" }).isVisible());
   await settingsStatus.getByRole("button", { name: "重试" }).click();
-  await loginButton(settingsStatus).waitFor();
+  await authHelp(settingsStatus).waitFor();
   await shot("00-settings-logged-out");
-  await loginButton(settingsStatus).click();
-  const login = page.getByRole("region", { name: "完成 Claude 登录" });
+  await authHelp(settingsStatus).click();
+  const login = advanced.getByText(/只读使用服务器上的 Claude 登录/);
   await login.waitFor();
-  check("settings status starts login and expands advanced", await advanced.evaluate(el => (el as HTMLDetailsElement).open));
-  await settingsDialog.getByRole("button", { name: "关闭", exact: true }).click();
+  check("settings status opens read-only authentication help", await advanced.evaluate(el => (el as HTMLDetailsElement).open));
+  await tid("settings-done").click();
   await authRoute.evaluate(route => route.loggedOut());
   const bar = page.locator(".remote-status-bar"), welcome = page.locator(".welcome");
-  await loginButton(welcome).waitFor();
-  check("logged-out banner and welcome offer login", await bar.getByText("未登录").isVisible()
-    && await welcome.getByText("未登录").isVisible() && await loginButton(bar).isVisible());
+  await authHelp(welcome).waitFor();
+  check("logged-out banner and welcome offer authentication help", await bar.getByText("未登录").isVisible()
+    && await welcome.getByText("未登录").isVisible() && await authHelp(bar).isVisible());
   check("logged-out server is not shown with the all-clear dot", await page.locator(".remote-status-bar .dot").first().evaluate((dot) => !dot.classList.contains("ready")));
   await tid("context-meter").hover();
   check("managed SSH usage popover shows container memory", await page.getByText("服务器内存 1.2 / 2.0 GB").isVisible());
   await page.mouse.move(0, 0);
   await shot("00-welcome-logged-out");
-  await loginButton(bar).click();
+  await authHelp(bar).click();
   await login.waitFor();
-  check("status bar opens the code flow", await login.getByLabel("授权码").isVisible());
+  check("status bar opens help without a code form", !await settingsDialog.getByLabel("授权码").count());
   check("login actions do not take keyboard focus on open", await settingsDialog.evaluate(el =>
     !Array.from(el.querySelectorAll("button")).some(b => b === document.activeElement && /登录|授权码/.test(b.textContent ?? ""))));
-  await settingsDialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await tid("settings-done").click();
   await tid("composer-input").fill("离线测试");
   await tid("composer-input").press("Enter");
-  await loginButton(welcome).waitFor();
-  check("starting a logged-out session keeps its draft and login action", (await tid("composer-input").inputValue()) === "离线测试"
-    && await loginButton(bar).isVisible());
-  await loginButton(welcome).click();
-  await login.locator("code").waitFor();
-  check("login shows the complete selectable URL", await login.locator("code").textContent() === loginUrl
-    && await login.locator("code").evaluate(el => getComputedStyle(el).userSelect === "text"));
-  check("login has only a copy action for the URL", await visible(login.getByRole("button", { name: "复制链接" }))
-    && !await login.getByRole("button", { name: /打开/ }).count() && !await login.locator("a").count());
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
-      async writeText(value: string) { document.body.dataset.copiedFixture = value; },
-    } });
-  });
-  await login.getByRole("button", { name: "复制链接" }).click();
-  check("login copies the full link", await page.evaluate(url => document.body.dataset.copiedFixture === url, loginUrl));
-  await page.evaluate(() => { Reflect.deleteProperty(navigator, "clipboard"); delete document.body.dataset.copiedFixture; });
-  await login.getByLabel("授权码").fill("fixture");
-  await login.getByRole("button", { name: "提交授权码" }).click();
+  await authHelp(welcome).waitFor();
+  check("starting a logged-out session keeps its draft and authentication help", (await tid("composer-input").inputValue()) === "离线测试"
+    && await authHelp(bar).isVisible());
+  await authHelp(welcome).click();
+  await login.waitFor();
+  check("welcome opens read-only help", !await settingsDialog.getByRole("button", { name: /登录 Claude|退出登录|提交授权码/ }).count());
+  await authRoute.evaluate(route => route.publish({ step: "ready", message: "Claude 已登录", authStatus: "logged-in" }));
   await settingsStatus.getByText("Claude 已登录").waitFor();
-  await settingsDialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await tid("settings-done").click();
   await welcome.getByText("Claude 已登录").waitFor();
-  check("logged-in welcome has no login action or alert bar", !await loginButton(welcome).count() && !await bar.count());
+  check("logged-in welcome has no login action or alert bar", !await authHelp(welcome).count() && !await bar.count());
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await settingsStatus.getByText("Claude 已登录").waitFor();
-  check("logged-in settings keep login inside collapsed advanced", !await loginButton(settingsDialog).count());
+  check("logged-in settings hide the authentication prompt", !await authHelp(settingsDialog).count());
   await authRoute.evaluate(route => route.restore());
   await authRoute.dispose();
   check("internal connections are hidden from settings", !await page.locator(".connection-list").getByText("网络测试").count());
   check("settings no longer offer a network check", !await page.getByRole("button", { name: "检查网络环境" }).count());
-  await page.locator(".connection-dialog").getByRole("button", { name: "关闭", exact: true }).click();
+  await tid("settings-done").click();
   await page.evaluate(async () => {
     const profiles = (await window.heyclaude.getSettings()).connections!;
     await window.heyclaude.saveSettings({ selectedConnectionId: "quota-test" });
@@ -725,19 +722,19 @@ try {
     await page.getByRole("button", { name: "选择服务器" }).click();
     await page.getByRole("dialog", { name: "选择环境" }).getByRole("button", { name: new RegExp(name) }).click();
   }
-  const side = page.getByRole("combobox", { name: "侧栏服务器" });
+  const selectedServer = async () => (await tid("account-trigger").locator(".account-name").textContent()) ?? "";
   for (const id of ["first", "second"]) {
-    await side.selectOption(id);
+    await account(id === "first" ? "测试甲" : "测试乙", true);
     await waitFor("migrated group",async()=>!!(await tid("archived-group").count()) || !!(await page.locator(".session-row").count()));
     if(await tid("archived-group").count() && await tid("archived-group").getAttribute("aria-expanded")==="false")await tid("archived-group").click();
     await waitFor("migrated sidebar", async () => (await page.locator(".session-row").allTextContents()).join().includes("旧会话 " + id));
     check("migrated history in " + id, await page.locator(".session-row").count() === 1);
-    await side.selectOption(":tasks");
+    await account("定时任务");
     await waitFor("migrated task", () => visible(page.getByText("旧任务 " + id, { exact: true })));
     check("task panel in " + id, !await visible(page.getByText("旧任务 " + (id === "first" ? "second" : "first"), { exact: true })));
     await page.locator(".tasks-dialog").getByRole("button", { name: "关闭" }).click();
   }
-  await side.selectOption(":history");
+  await account("未归属的历史");
   await page.getByRole("dialog").getByText("旧会话 removed").click();
   await page.locator(".readonly-bar").waitFor();
   check("unassigned transcript is read-only", await visible(page.getByText("未归属的历史，仅供查看。", { exact: false })) && !await visible(tid("composer-input")));
@@ -769,7 +766,7 @@ try {
   }
   await tid("new-session").click();
   await selectEnvironment("测试乙");
-  await waitFor("second server selected", async () => await side.inputValue() === "second" && ((await side.locator("option:checked").textContent()) ?? "").startsWith("测试乙 ·"));
+  await waitFor("second server selected", async () => (await selectedServer()).startsWith("测试乙"));
   await page.locator(".toast").waitFor({ state: "hidden" });
   await shot("01-welcome");
   await folder.click();
@@ -782,7 +779,7 @@ try {
     const v = await window.heyclaude.getView(); return v.meta?.workspace === w && v.meta.connectionId === "second";
   }, ws));
   check("connected server leaves no status bar", !await visible(page.locator(".remote-status-bar")));
-  check("header names the session's server", await page.locator(".conn-server").textContent() === "测试乙");
+  check("header names the session's server", await page.locator(".surface-bar .titlebar-slot .conn-server").textContent() === "测试乙");
 
   await page.locator(".title-trigger").click();
   const titleMenu = page.locator("#session-menu");
@@ -806,11 +803,11 @@ try {
   let r = await turn("改 b.py 并运行 SCENARIO_EDIT", { onDock: async (dock) => {
     if (!(await dock.textContent())?.includes("Claude Code 请求确认")) throw new Error("expected a Claude Code permission request");
     if (!permissions) {
-      await side.selectOption("first");
+      await account("测试甲", true);
       const hint = page.getByRole("button", { name: "查看其他服务器待确认的会话" });
       await hint.waitFor();
       await hint.click();
-      await waitFor("approval session selected", async () => await side.inputValue() === "second" && await visible(tid("approval-dock-active")));
+      await waitFor("approval session selected", async () => (await selectedServer()).startsWith("测试乙") && await visible(tid("approval-dock-active")));
       check("attention opens original server with approval still pending", true);
     }
     check("pending call has one working row and only the dock can approve", await tid("working").count() === 1
@@ -825,8 +822,8 @@ try {
     && await group.locator(".operation-summary").getAttribute("aria-expanded") === "false"
     && /读取了|运行了|编辑了|搜索了/.test(flat(await group.locator(".operation-summary").textContent())));
   await group.locator(".operation-summary").click();
-  check("multiple consecutive calls share one card", await group.locator(".call-row").count() === 4
-    && await group.locator(".operation-card").evaluate(el => getComputedStyle(el).borderTopWidth === "1px"));
+  check("multiple consecutive calls share one timeline", await group.locator(".call-row").count() === 4
+    && await group.locator(".operation-card .operation-list").evaluate(el => getComputedStyle(el, "::before").width === "1px"));
   // Every message's time/copy/fork row has a line of its own: it never sits on what follows (a card, a line, the cost).
   const crowded = await page.locator(".messages .column").evaluate((column) => {
     const bad: string[] = [];
@@ -855,7 +852,7 @@ try {
   check("code/markdown reply rendered", r.includes("运行输出是"), r.slice(0, 80));
   await shot("03-grouped-ops");
   await tid("mode-menu").click();
-  await page.locator('[role="menuitemradio"]:has-text("Auto")').click();
+  await page.locator('[role="menuitemradio"]:has-text("自动审批")').click();
 
   // task list
   await turn("列计划 SCENARIO_TODO");
@@ -869,16 +866,32 @@ try {
   check("task list shows circular status marks without a toolbar", await todos.locator("button").count() === 0
     && await todos.getByRole("img", { name: "已完成" }).count() === 1 && await todos.getByRole("img", { name: "进行中" }).count() === 1);
   await page.locator(".todo-panel").screenshot({ path: path.join(ws, "界面参考.png") });
+  check("no rail before four questions", await tid("turn-rail").count() === 0);
   await turn("核对项目说明和示例 SCENARIO_STYLE");
+  const marks = tid("turn-rail").getByRole("button");
+  const questions = page.locator(".messages .user-msg[data-user-turn]");
+  const userIds = await page.evaluate(async () => (await window.heyclaude.getView()).items.filter(i => i.kind === "user").map(i => i.id));
+  check("rail marks and message anchors match the session", userIds.length === 4 && await marks.count() === userIds.length
+    && JSON.stringify(await questions.evaluateAll(nodes => nodes.map(el => el.getAttribute("data-user-turn")))) === JSON.stringify(userIds));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await marks.nth(1).click();
+  await waitFor("second question active", async () => await marks.nth(1).getAttribute("aria-current") === "true", 3000).catch(() => {});
+  check("rail jumps to the second question", await marks.nth(1).getAttribute("aria-current") === "true" &&
+    await questions.nth(1).evaluate(el => Math.abs(el.getBoundingClientRect().top - el.closest(".messages")!.getBoundingClientRect().top - 16) < 3));
+  await page.locator(".messages").evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await page.emulateMedia({ reducedMotion: null });
   // Owner's report (2026-11-26): a list no turn touches any more does not stay at the end of the conversation.
   check("task list goes away after a turn that never touched it", await todos.count() === 0);
   const styled = page.locator(".operation-group.multiple").last();
+  // Exercise overflow even when all nine rows fit the taller timeline on this screen.
+  const shortTimeline = await page.addStyleTag({ content: ".app .operation-card > .operation-list { max-height: 200px }" });
   if (await styled.locator(".operation-summary").getAttribute("aria-expanded") === "false") await styled.locator(".operation-summary").click();
-  check("overflowing group scrolls to latest with a top fade and row dividers", await styled.evaluate(el => {
+  check("overflowing timeline scrolls to latest with a top fade", await styled.evaluate(el => {
     const list = el.querySelector(".operation-list")!;
     return list.scrollHeight > list.clientHeight && list.scrollTop > 0 && el.classList.contains("scrolled")
-      && getComputedStyle(list.children[1]).borderTopWidth === "1px";
+      && getComputedStyle(list, "::before").width === "1px";
   }));
+  await shortTimeline.evaluate(el => el.parentNode?.removeChild(el));
   check("command description takes precedence", (await styled.locator(".tool-head").last().textContent())?.includes("运行示例并核对输出") === true
     && !(await styled.locator(".tool-head").last().textContent())?.includes("python3"));
   const thumb = styled.locator(".tool-thumbnail");
@@ -897,9 +910,10 @@ try {
     return tools.bottom > end.top && end.bottom > tools.top && tools.right > end.left && end.right > tools.left ? `overlap ${Math.round(tools.bottom - end.top)}px` : "clear";
   });
   check("reply actions and turn cost do not overlap", overlap === "clear", overlap);
-  await page.getByRole("button", { name: "查看费用和 token 明细" }).click();
+  const figure = page.locator(".composer-options").getByTestId("session-cost").getByRole("button");
+  await figure.click();
   const costs = page.locator("#session-cost-details");
-  check("session total and usage breakdown", /费用（估算）：\$\d+\.\d{2}/.test(flat(await page.locator(".session-cost").textContent()))
+  check("session total and usage breakdown", /^\$\d+\.\d{2}/.test(flat(await figure.textContent()))
     && await costs.isVisible() && await costs.locator("dd").count() === 6);
   await page.locator(".composer-line").click();
   check("model and mode sit below and outside the composer", await page.locator(".composer + .composer-options").count() === 1
@@ -944,21 +958,29 @@ try {
   await tid("mode-bypass").click();
   await waitFor("bypass confirmation", async () => bypassDialogs.length > 0, 5000).catch(() => {});
   page.off("dialog", refuseBypass);
-  check("cancelling the Bypass confirmation keeps the mode", bypassDialogs.length === 1 && /Bypass/.test(bypassDialogs[0]) && /不再询问/.test(bypassDialogs[0])
+  check("cancelling the 全部放行 confirmation keeps the mode", bypassDialogs.length === 1 && /切换到「全部放行」模式/.test(bypassDialogs[0]) && /不再询问/.test(bypassDialogs[0])
     && flat(await tid("mode-menu").textContent()) === modeBefore, `${bypassDialogs.length} ${modeBefore}`);
+  page.on("dialog", refuseBypass);
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+  await tid("palette-input").fill("全部放行");
+  await tid("command-palette").getByRole("option").filter({hasText:"审批模式：全部放行"}).click();
+  await waitFor("palette bypass confirmation", async () => bypassDialogs.length === 2, 5000);
+  page.off("dialog", refuseBypass);
+  check("command palette asks the same 全部放行 question and honors cancellation",
+    bypassDialogs[1] === bypassDialogs[0] && flat(await tid("mode-menu").textContent()) === modeBefore);
   const acceptBypass = (dialog: Dialog) => { void dialog.accept(); };
   page.on("dialog", acceptBypass);
   await tid("mode-menu").click();
   await tid("mode-bypass").click();
-  await waitFor("bypass mode label", async () => flat(await tid("mode-menu").textContent()).startsWith("Bypass"), 5000).catch(() => {});
+  await waitFor("bypass mode label", async () => flat(await tid("mode-menu").textContent()).startsWith("全部放行"), 5000).catch(() => {});
   page.off("dialog", acceptBypass);
-  check("Bypass is the mode and shown in the warning colour", flat(await tid("mode-menu").textContent()).startsWith("Bypass")
+  check("全部放行 is the mode and shown in the warning colour", flat(await tid("mode-menu").textContent()).startsWith("全部放行")
     && await tid("mode-menu").evaluate((el) => el.classList.contains("bypass")));
-  check("Bypass is not saved as the default for new conversations", JSON.parse(readFileSync(path.join(userData, "settings.json"), "utf8")).mode !== "bypass");
+  check("全部放行 is not saved as the default for new conversations", JSON.parse(readFileSync(path.join(userData, "settings.json"), "utf8")).mode !== "bypass");
   await tid("mode-menu").click();
-  await page.locator('[role="menuitemradio"]:has-text("Auto")').click();
-  await waitFor("back to Auto", async () => flat(await tid("mode-menu").textContent()).startsWith("Auto"), 5000).catch(() => {});
-  check("leaving Bypass needs no confirmation", flat(await tid("mode-menu").textContent()).startsWith("Auto") && !await tid("mode-menu").evaluate((el) => el.classList.contains("bypass")));
+  await page.locator('[role="menuitemradio"]:has-text("自动审批")').click();
+  await waitFor("back to 自动审批", async () => flat(await tid("mode-menu").textContent()).startsWith("自动审批"), 5000).catch(() => {});
+  check("leaving 全部放行 needs no confirmation", flat(await tid("mode-menu").textContent()).startsWith("自动审批") && !await tid("mode-menu").evaluate((el) => el.classList.contains("bypass")));
 
   // plan mode via the mode menu
   await tid("mode-menu").click();
@@ -976,7 +998,7 @@ try {
     }
   } });
   check("plan approved and executed", existsSync(path.join(ws, "plan-approved.txt")) && !existsSync(path.join(ws, "plan-before.txt")));
-  check("mode restored after approval", flat(await tid("mode-menu").textContent()).startsWith("Auto"));
+  check("mode restored after approval", flat(await tid("mode-menu").textContent()).startsWith("自动审批"));
 
   // hard-ask upload: no "always" button, deny
   r = await turn("上传 SCENARIO_UPLOAD", { onDock: async (dock) => {
@@ -1030,16 +1052,16 @@ try {
   // background task: chip, then the event
   await send("后台构建 SCENARIO_BG");
   await tid("approval-dock-active").waitFor();
-  check("Auto fallback command card shows local rules", await visible(tid("approval-dock-active").getByText("本机规则", { exact: true })));
+  check("自动审批 fallback command card shows local rules", await visible(tid("approval-dock-active").getByText("本机规则", { exact: true })));
   await tid("approval-allow").click();
-  await waitFor("background chip", () => visible(page.locator(".background-chip")));
+  await waitFor("background chip", () => visible(tid("background-chip")));
   await shot("08-background-chip");
   await waitFor("event reply", async () => (await reply()).includes("收到 1 个事件") && await idle(), 20_000);
   check("background task event handled", (await reply()).includes("bg1"));
 
   // wakeup: chip → side pane → wake now
   await turn("等 CI SCENARIO_WAKE");
-  await page.locator(".background-chip").click();
+  await tid("background-chip").click();
   await waitFor("background pane", async () => visible(tid("side-pane")));
   await shot("09-background-pane");
   const n = await replies();
@@ -1056,6 +1078,15 @@ try {
 
   // notebook edit, then undo from the changes pane
   await turn("改 notebook SCENARIO_NOTEBOOK");
+  if (await visible(tid("side-pane"))) await page.getByRole("button", { name: "关闭侧边面板" }).click();
+  await page.keyboard.press(process.platform === "win32" ? "Control+Backslash" : "Meta+Backslash");
+  await tid("run-overview").waitFor();
+  check("shortcut opens overview", await tid("overview-toggle").getAttribute("aria-expanded") === "true");
+  check("live background is a panel tab", await tid("background-toggle").count() === 0);
+  await tid("side-pane-tab-background").click();
+  await page.locator(".background-pane").waitFor();
+  await page.getByRole("button", { name: "关闭侧边面板" }).click();
+  await tid("side-pane").waitFor({ state: "hidden" });
   await tid("changes-toggle").click();
   await tid("side-pane-tab-changes").click().catch(() => {});
   await page.waitForTimeout(300);
@@ -1110,7 +1141,7 @@ try {
   await waitFor("formulas and diagrams in the reply", async () => (await richReply.locator(".katex").count()) === 3
     && (await diagram.locator("svg").count()) === 1 && (await diagramProblem.count()) === 1, 30_000).catch(() => {});
   const richText = flat(await richReply.textContent().catch(() => ""));
-  check("$$…$$ and ```math render with KaTeX; a single $ stays text", rich.includes("说明结束。") && (await richReply.locator(".katex").count()) === 3
+  check("$$…$$ and ```math render with KaTeX; prices and shell variables stay text", rich.includes("说明结束。") && (await richReply.locator(".katex").count()) === 3
     && (await richReply.locator(".katex-display").count()) === 2 && richText.includes("价格 $5 和变量 $HOME 不是公式") && !richText.includes("$$"), richText.slice(0, 200));
   check("a formula KaTeX cannot parse shows its source", (await richReply.locator(".katex-error").count()) === 1
     && flat(await richReply.locator(".katex-error").first().textContent().catch(() => "")) === "\\frac{1");
@@ -1197,7 +1228,7 @@ try {
     childApproved = (await tid("approval-dock").textContent())?.includes("子任务：验证子任务命令审批") ?? false;
     await dock.locator('[data-testid="approval-allow"]').click();
   } });
-  check("subagent card and attributed permission", childApproved && (await page.getByRole("region", { name: "子任务：验证子任务命令审批", exact: true }).count()) > 0);
+  check("subagent card and attributed permission", childApproved && (await page.getByRole("region", { name: "子代理：验证子任务命令审批", exact: true }).count()) > 0);
 
   // Drop the socket while a local mutation is running, then answer a separate permission offline.
   await send("断线后继续 SCENARIO_RECONNECT_WRITE");
@@ -1225,7 +1256,7 @@ try {
   const historyTitle = await page.locator(".session-heading").textContent();
   const historyId = await page.evaluate(async title => (await window.heyclaude.listSessions()).find(s => s.title === title)?.id, historyTitle);
   // The sidebar lists one server at a time: the switcher names it, the rows do not repeat it.
-  check("sidebar switcher names the session's server", ((await page.getByRole("combobox", { name: "侧栏服务器" }).locator("option:checked").textContent()) ?? "").startsWith("测试乙"));
+  check("sidebar switcher names the session's server", (await selectedServer()).startsWith("测试乙"));
   check("session rows do not repeat the server", await page.locator(".session-entry .session-server").count() === 0);
   // Explicitly disconnect so that clicking this record exercises native transcript recovery.
   await page.evaluate(id => window.heyclaude.disconnectSession(id!, "second"), historyId);
@@ -1234,7 +1265,7 @@ try {
   await waitFor("replacement session", async () => await idle() && await replies() === 0);
   await tid("new-session").click();
   await selectEnvironment("测试甲");
-  await waitFor("default changed to first", async () => await side.inputValue() === "first" && ((await side.locator("option:checked").textContent()) ?? "").startsWith("测试甲 ·"));
+  await waitFor("default changed to first", async () => (await selectedServer()).startsWith("测试甲"));
   await page.evaluate(async w => window.heyclaude.newSession(w, (await window.heyclaude.getSettings()).selectedConnectionId!), ws);
   await waitFor("new session", async () => await idle() && await replies() === 0);
   check("other server history is hidden", !(await page.locator(".session-row").allTextContents()).some(s => s.includes(historyTitle!)));
@@ -1245,7 +1276,7 @@ try {
     try { await api.continueSession(id); return false; } catch { /* belongs to second */ }
     try { await api.forkSession(id, "unused", "branch"); return false; } catch { return true; }
   }, historyId));
-  await side.selectOption("second");
+  await account("测试乙", true);
   await waitFor("selected second", async () => (await page.evaluate(async () => (await window.heyclaude.getSettings()).selectedConnectionId)) === "second");
   await page.evaluate(async (title) => {
     const sessions = await window.heyclaude.listSessions();
@@ -1258,7 +1289,7 @@ try {
   check("automatically resumed transcript does not bring back a stale task list", await todos.count() === 0);
   await waitFor("native transcript restored", idle);
   check("restoring the context is silent", !await page.locator(".notice-msg").filter({ hasText: "恢复上下文" }).count());
-  check("resumed session shows its own server", await page.locator(".conn-server").textContent() === "测试乙");
+  check("resumed session shows its own server", await page.locator(".surface-bar .titlebar-slot .conn-server").textContent() === "测试乙");
   r = await turn("检查历史 SCENARIO_TRANSCRIPT_RESUME");
   check("saved transcript resumes native context", r.includes("已验证原生会话历史"), r);
 
@@ -1409,13 +1440,14 @@ try {
     && await page.evaluate(() => document.activeElement?.matches(".composer textarea") === true));
   // The window's drag strips swallow real presses; while a menu is open they stop being drag strips, so a press there
   // reaches the page and closes it. (Playwright's synthetic clicks reach the page either way, so check the style.)
-  const region = () => page.locator(".conv-header").evaluate(el => { const st = getComputedStyle(el); return st.getPropertyValue("app-region") || st.getPropertyValue("-webkit-app-region"); });
+  const region = () => page.locator(".surface-bar, .surface-bar .titlebar-slot .conv-header").evaluateAll(els =>
+    els.map(el => getComputedStyle(el).getPropertyValue("-webkit-app-region")).join("/"));
   const closedRegion = await region();
   await page.getByRole("button", { name: "更多", exact: true }).click();
-  check("the header stops being a drag strip while a menu is open, and is one again after", closedRegion === "drag" && await region() === "no-drag",
+  check("the header stops being a drag strip while a menu is open, and is one again after", closedRegion === "drag/drag" && await region() === "no-drag/no-drag",
     `${closedRegion} → ${await region()}`);
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-  check("switching to another app closes the menu", !await menuOpen("more-menu") && await region() === "drag");
+  check("switching to another app closes the menu", !await menuOpen("more-menu") && await region() === "drag/drag");
   await page.getByRole("button", { name: "分组方式" }).click();
   const groupOpened = await visible(page.locator(".sidebar-tools .session-menu"));
   await page.locator(".conversation .messages, .conversation").first().click({ position: { x: 300, y: 300 } });
@@ -1440,8 +1472,8 @@ try {
   const activeGroup = page.locator(".operation-group.single").last();
   const toggle = activeGroup.locator(".tool-head");
   check("single command is a plain row with running state", await activeGroup.evaluate(el => getComputedStyle(el).borderTopWidth === "0px")
-    && (await toggle.textContent())!.includes("进行中") && await toggle.getAttribute("aria-expanded") === "false");
-  check("one working timer follows the task list", await working.count() === 1 && await working.locator(".thinking span").count() === 3
+    && await toggle.getByRole("img", { name: "进行中" }).isVisible() && await toggle.getAttribute("aria-expanded") === "false");
+  check("one working timer follows the task list", await working.count() === 1 && await working.locator(".step-spinner").isVisible()
     && await todos.evaluate(panel => panel.nextElementSibling?.getAttribute("data-testid") === "working"));
   await shot("18-working");
   await toggle.click();
@@ -1539,26 +1571,30 @@ try {
   check("the fork says what it does not carry over", flat(await page.locator(".notice-msg").last().textContent()).includes("文件不会跟着回退")
     && (await page.locator(".user-msg").count()) > 0 && !(await page.locator(".user-msg").last().textContent())?.includes("看图"));
   await shot("22-forked");
-  check("fork uses the source server", await page.locator(".conn-server").textContent() === "测试乙");
+  check("fork uses the source server", await page.locator(".surface-bar .titlebar-slot .conn-server").textContent() === "测试乙");
   const forkReply = await turn("改过的问题 SCENARIO_MARKDOWN");
   check("the fork answers", forkReply.includes("项目阅读记录"), forkReply.slice(0, 80));
 
-  // sidebar search + dark mode
+  // Command palette + dark mode
   await page.getByRole("button", { name: "搜索会话", exact: true }).click();
-  await tid("sidebar-search").fill("SCENARIO");
-  await page.waitForTimeout(300);
-  check("sidebar search finds the session", (await page.locator(".session-row").count()) >= 1);
+  // Search indexes titles and workspaces. The scenario marker only occurs in the message body.
+  const forkTitle = (await page.locator(".session-heading").innerText()).trim();
+  await tid("palette-input").fill(forkTitle);
+  const foundFork = tid("command-palette").getByRole("option").filter({ hasText: forkTitle }).first();
+  await foundFork.waitFor();
+  check("command palette finds the fork by its title", !!forkTitle && await foundFork.isVisible());
+  await tid("palette-input").press("Escape");
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForTimeout(300);
   await shot("13-dark");
   await page.emulateMedia({ colorScheme: "light" });
 
   // The local history stays readable if its binding is edited or removed in settings.
-  await side.selectOption("first");
+  await account("测试甲", true);
   const task = await page.evaluate(workspace => window.heyclaude.saveTask({ title: "连接测试", prompt: "检查", workspace,
     schedule: { type: "once", at: Date.now() + 86400000 }, mode: "ask", enabled: false }), ws);
   check("panel task is bound to the default, independently of the conversation", task.connectionId === "first");
-  await side.selectOption("second");
+  await account("测试乙", true);
   await page.evaluate(async ({ id, changedUrl }) => {
     const api = window.heyclaude;
     const settings = await api.getSettings();
@@ -1580,7 +1616,7 @@ try {
     return api.runTaskNow(taskId).then(() => false, () => true);
   }, task.id);
   check("removed task stays outside current scheduler", blocked && !(await page.evaluate(() => window.heyclaude.listTasks())).tasks.some(t => t.id === task.id));
-  await side.selectOption(":history");
+  await account("未归属的历史");
   await page.getByRole("dialog").getByText("旧会话 first").waitFor();
   check("removed connection retains archived sessions", await visible(page.getByRole("dialog").getByText("旧会话 first")));
 

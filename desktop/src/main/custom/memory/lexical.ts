@@ -34,11 +34,12 @@ export function expression(q:string,mode:"all"|"words"|"pairs"="all") {
   if(words.length || pairs.length) clauses.push(clause("title",[...words,...pairs]));
   return clauses.join(" OR ");
 }
-export const exactAllowed=(q:string,source:string)=>{
-  const keys=exactKeys(q);
+export function matchesKeys(keys:readonly string[],source:string){
+  if(!keys.length)return true;
   const ids=exactKeys(source);
-  return !keys.length || keys.some(k=>ids.includes(k));
-};
+  return keys.some(k=>ids.includes(k));
+}
+export const exactAllowed=(q:string,source:string)=>matchesKeys(exactKeys(q),source);
 
 /** Prefer identifiers in the actual passage. A heading can supply missing context but never override a different key. */
 export function exactPassage(q:string,body:string,heading:string|null,rel:string) {

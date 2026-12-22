@@ -1,4 +1,4 @@
-// Isolated Electron startup: no server, real credentials, or network requests. The window is shown inactive.
+// Isolated Electron startup: no server, real credentials, or network requests. Hidden on macOS, otherwise inactive.
 //   Built app:     npm run build && node --import tsx test/state-startup.smoke.ts
 //   Packaged app:  node --import tsx test/state-startup.smoke.ts /path/to/heyClaude.app   (or HEYCLAUDE_SMOKE_APP=...)
 // Issue #23: the packaged run also asserts app.isPackaged, the Info.plist folder usage texts (packaging/info-plist.json),
@@ -88,10 +88,12 @@ try {
   const page = await launch();
   assert.equal(existsSync(loginDone), false, `the window appeared before the ${LOGIN_DELAY_S}s login shell finished`);
   const windowState = await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => ({ visible: w.isVisible(), focused: w.isFocused() })));
-  assert.deepEqual(windowState.map((w) => w.visible), [true], "one window, shown (inactive)");
-  // Testing mode shows the window with showInactive and never focuses it. macOS can still make it key when it hands
-  // activation to the next app (seen once right after another Electron test process quit), so this is a warning.
-  if (windowState[0].focused) console.warn("WARN the test window has keyboard focus (showInactive was used; the system activated the app)");
+  const hidden = process.platform === "darwin" && env.HEYCLAUDE_TEST_WINDOW !== "visible";
+  assert.deepEqual(windowState.map(w => w.visible), [!hidden], "one window with expected native visibility");
+  if (hidden) {
+    assert.equal(windowState[0].focused, false);
+    assert.equal(await app!.evaluate(({ app }) => app.dock?.isVisible()), false);
+  }
   assert.equal(await app!.evaluate(({ app }) => app.isPackaged), packaged);
   await page.locator(".toast").waitFor({ state: "visible" });
   const settingsWarning = await page.locator(".toast").innerText();

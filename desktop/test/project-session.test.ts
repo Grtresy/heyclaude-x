@@ -1015,3 +1015,30 @@ test("/clear invalidates earlier reference numbers and the initial handoff on th
   const after=await run(q);
   assert(after?.overview&&after.items.length&&!after.items.some(i=>i.previous));
 });
+
+test("isolated title uses only the first instruction and respects manual titles",async t=>{
+  const {make}=await setup(t);
+  const {formatShare}=await import("../src/shared/share");
+  for(const manual of [false,true]){
+    const {s,send,socket,received,done}=make({...caps,isolatedTitleV1:true});
+    const share=formatShare(["private.txt"],[{index:0,text:"PRIVATE"}]);
+    send((manual ? share+"\n\n"+q : q+"\n\n"+share)+"\nheyclaude://sessions/private");
+    await settle(()=>!!last(socket));
+    const {id,titleInput}=last(socket);
+    assert.equal(titleInput,q);
+    received();
+    done();
+    socket.receive({type:"session_title",title:"原生标题"});
+    socket.receive({type:"session_title",title:"错误标题",titleFor:randomUUID()});
+    assert.equal(s.meta.title,q);
+    if(manual)s.rename("自定义标题");
+    socket.receive({type:"session_title",title:"Chat Title: 第三站住宿安排",titleFor:id});
+    socket.receive({type:"session_title",title:"重复标题",titleFor:id});
+    assert.equal(s.meta.title,manual?"自定义标题":"第三站住宿安排");
+    send("后续消息");
+    await settle(()=>last(socket).id!==id);
+    assert.equal(last(socket).titleInput,undefined);
+    received();
+    done();
+  }
+});

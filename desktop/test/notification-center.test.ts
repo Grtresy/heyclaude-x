@@ -22,7 +22,7 @@ function center(state: { prefs?: NotificationPrefs; watching?: string } = {}) {
   });
   return { c, created, clicks, state };
 }
-const done: AppNotice = { category: "done", title: "heyClaude 完成了", body: "检查项目", sessionId: "s1" };
+const done: AppNotice = { category: "done", title: "heyClaude X 完成了", body: "检查项目", sessionId: "s1" };
 
 test("each kind has its own switch; all are on until turned off", () => {
   const f = center();
@@ -77,11 +77,11 @@ test("test mode records instead of showing; unsupported systems show nothing", (
 
 test("turn end: done only with nothing left to do, failed for errors, nothing for the user's own interrupt", () => {
   const s = { id: "s1", title: "检查项目", hasPendingWork: false, needsInput: false };
-  assert.deepEqual(turnEndNotice("success", s), { category: "done", title: "heyClaude 完成了", body: "检查项目", sessionId: "s1" });
+  assert.deepEqual(turnEndNotice("success", s), { category: "done", title: "heyClaude X 完成了", body: "检查项目", sessionId: "s1" });
   assert.equal(turnEndNotice("success", { ...s, hasPendingWork: true }), undefined, "a background task will wake it again");
   assert.equal(turnEndNotice("success", { ...s, needsInput: true }), undefined, "the approval notification covers it");
   assert.equal(turnEndNotice("interrupted", s), undefined);
-  assert.deepEqual(turnEndNotice("error_max_turns", s), { category: "failed", title: "heyClaude 没有完成", body: "检查项目：达到轮数限制", sessionId: "s1" });
+  assert.deepEqual(turnEndNotice("error_max_turns", s), { category: "failed", title: "heyClaude X 没有完成", body: "检查项目：达到轮数限制", sessionId: "s1" });
   assert.equal(turnEndNotice("error_unknown", { ...s, title: "" })?.body, "本轮没有正常结束");
   assert.equal(dockBadge(0), "");
   assert.equal(dockBadge(2), "2");

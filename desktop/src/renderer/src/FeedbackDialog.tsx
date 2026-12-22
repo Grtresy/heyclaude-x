@@ -42,7 +42,7 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
     <h2 id="feedback-heading">反馈</h2>
     <p className="feedback-warning">反馈会公开显示在 GitHub 上，不要填写密钥、服务器地址、私人路径或对话内容。</p>
     <div className="feedback-types" role="radiogroup" aria-label="反馈类型">
-      <label><input type="radio" name="feedback-type" checked={type === "bug"} onChange={() => setType("bug")} />Bug</label>
+      <label><input type="radio" name="feedback-type" checked={type === "bug"} onChange={() => setType("bug")} />问题</label>
       <label><input type="radio" name="feedback-type" checked={type === "suggestion"} onChange={() => setType("suggestion")} />建议</label>
     </div>
     <label>标题（必填）<input required placeholder="用一句话概括，最多 120 字" value={title}

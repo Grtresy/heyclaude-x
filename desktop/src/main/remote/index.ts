@@ -12,7 +12,7 @@ import path from "node:path";
 import type { ContainerRuntime, RemoteState, SshConnection } from "../../shared/types";
 import { parseHost, sshAliases, sshEnvironment, sshHostKey, terminalSshCommand } from "./ssh-config";
 import { connectionIdentity } from "../session-connection";
-import { authScript, bridgeCommand, configureScript, deployScript, envContent, imageScript, parseRunFile, preinstalledProbeScript, preinstalledResolveScript, preinstalledRoot, preinstalledShutdownScript, preinstalledStatusScript, preinstalledTokenScript, probeScript, pruneScript, restartDecision, restartUnresponsiveScript, serverIsolation, sha256, shutdownScript, startScript, statusScript, tokenScript, type RemoteStatus } from "./scripts";
+import { isolatedStartScript, authScript, bridgeCommand, configureScript, deployScript, envContent, imageScript, parseRunFile, preinstalledProbeScript, preinstalledResolveScript, preinstalledRoot, preinstalledShutdownScript, preinstalledStatusScript, preinstalledTokenScript, probeScript, pruneScript, restartDecision, restartUnresponsiveScript, serverIsolation, sha256, shutdownScript, startScript, statusScript, tokenScript, type RemoteStatus } from "./scripts";
 import { validateSocketPath } from "./relay";
 import { spacePaths } from "../server-space";
 import { ConnectionLog, type ConnectionLogRecord } from "./connection-log";
@@ -124,12 +124,15 @@ export interface RemoteOptions {
   connectionLog?(id: string): ConnectionLog;
   /** Issue #15: deploy this app's server even over a newer release (dev builds with HEYCLAUDE_FORCE_SERVER_DEPLOY=1). */
   forceOwnServer?: boolean;
+  /** Fixed by the desktop main process, never taken from a profile. */
+  isolatedRoot?: string;
   /** Whether open conversations use this connection: then automatic retries never wait longer than IN_USE_RETRY_MAX_MS. */
   inUse?(connectionId: string): boolean;
 }
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const labels: Record<RemoteState["step"], string> = { idle: "未连接", probe: "检查服务器", image: "准备容器镜像", deploy: "部署服务器", token: "读取连接凭据", start: "启动服务器", tunnel: "建立 SSH 隧道", ready: "服务器已连接", error: "连接失败", login: "Claude 登录" };
 const remoteErrors: Record<string, string> = {
+  isolated_start_failed: "独立服务启动失败，请检查专属目录的 logs 和服务器资源",
   relay_client_missing: "未找到可执行的 relay-client；请联系服务器管理员安装，并检查中转配置中的路径",
   relay_sudo_missing: "服务器不允许非交互 sudo；请按 docs/details.md 配置 sudoers 规则后重试",
   relay_sudo_refused: "sudo 拒绝运行 relay-client；请检查 README 中的 sudoers 规则",
@@ -456,6 +459,10 @@ export class RemoteManager {
 
   async connect(config: SshConnection, resolvedHost?: string): Promise<RemoteEndpoint> {
     if (this.disposed) throw new Error("连接管理器已关闭");
+    const isolated = this.options.isolatedRoot;
+    if (isolated && (!isolated.endsWith("/heyclaude-x") || config.isolation !== "preinstalled" ||
+        config.preinstalledRoot !== isolated || config.authMode !== "claude-login" || config.egress === "relay"))
+      throw Error("已阻止连接非隔离服务。请添加新的 SSH 连接，原连接的记录会保留。");
     config = { ...config, isolation: config.isolation ?? "container", egress: config.egress ?? "direct" };
     // A preinstalled server has no relay egress (the platform owns its network) and a validated data root.
     if (config.isolation === "preinstalled") config = { ...config, egress: "direct", preinstalledRoot: preinstalledRoot(config) };
@@ -516,6 +523,7 @@ export class RemoteManager {
     let startingRelay = false;
     try {
       this.options.checkHostUse?.(entry.config, entry.hostKey);
+      if (this.options.isolatedRoot) return await this.isolatedFlow(entry, this.options.isolatedRoot, next => { step = next; });
       if (entry.config.isolation === "preinstalled") return await this.preinstalledFlow(entry, (next) => { step = next; });
       this.state(entry, step);
       const probe = await this.json(entry, "probe", probeScript(entry.config));
@@ -631,6 +639,49 @@ export class RemoteManager {
       }
       throw Object.assign(new Error(message), unresponsive ? { serviceUnresponsive: true } : {});
     }
+  }
+  /** Custom builds use the platform's SSH bridge protocol but own the complete service lifecycle. */
+  private async isolatedFlow(entry: Entry, root: string, setStep: (step: RemoteState["step"]) => void): Promise<RemoteEndpoint> {
+    entry.resolvedRoot = root;
+    setStep("probe"); this.state(entry, "probe", "检查独立服务目录");
+    const bundle = await this.ownBundle();
+    const probe = await this.json(entry, "probe", preinstalledProbeScript(root));
+    if (probe.node && Number(probe.node.split(".")[0]) < 22) throw Error(remoteErrors.node_old);
+    entry.expectedSocket = validateSocketPath(root + "/run/server.sock");
+    const env = envContent(entry.config), hash = sha256(env);
+    setStep("token"); this.state(entry, "token");
+    const { token } = await this.json(entry, "token", tokenScript(root));
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) throw Error(remoteErrors.invalid_managed_token);
+    entry.token = token;
+    let running = await this.remoteStatus(entry);
+    const decision = restartDecision(running, bundle.version, hash, true);
+    entry.pendingUpgrade = decision === "busy";
+    if (running && decision === "busy" && running.configHash !== hash) throw Error("独立服务仍有会话，暂不能修改配置");
+    if (decision === "restart" || decision === "start") {
+      setStep("deploy"); this.state(entry, "deploy", "安装独立服务 " + bundle.version);
+      await this.run(entry, deployScript("none", root), { op: "deploy", input: JSON.stringify(bundle), timeoutMs: 600_000 });
+      entry.prunePending = true;
+      setStep("start"); this.state(entry, "start", "启动独立服务");
+      if (running) {
+        this.options.checkHostUse?.(entry.config, entry.hostKey);
+        if (await this.json(entry, "shutdown", preinstalledShutdownScript(root, running)) !== true)
+          throw Error("独立服务已变化或有新会话，请稍后重新连接");
+        for (let i = 0; i < 20 && await this.remoteStatus(entry); i++) await sleep(250);
+      }
+      await this.json(entry, "configure", configureScript(root), JSON.stringify({ env, hash }));
+      running = await this.json(entry, "start", isolatedStartScript(root, bundle.version, hash), undefined, 45_000);
+    }
+    if (!running || !parseRunFile(running) || running.socket !== entry.expectedSocket || running.configHash !== hash ||
+        running.authMode !== "claude-login" || running.isolation !== "container") throw Error("独立服务状态不匹配");
+    entry.version = running.version;
+    entry.egressIp = running.egressIp && net.isIP(running.egressIp) ? running.egressIp : undefined;
+    setStep("tunnel"); this.state(entry, "tunnel", "建立独立服务 SSH 桥接");
+    await this.tunnel(entry, running);
+    entry.versionNotice = entry.pendingUpgrade ? "独立服务将在会话结束后更新" : undefined;
+    this.state(entry, "ready", entry.versionNotice ?? "独立服务已连接");
+    this.startHealthCheck(entry);
+    if (entry.prunePending && running.sessions === 0) this.schedulePrune(entry);
+    return this.endpoint(entry);
   }
   /** The data root in use for a preinstalled connection: resolved, or the configured one until it is. */
   private rootOf(entry: Entry): string { return entry.resolvedRoot ?? preinstalledRoot(entry.config); }
@@ -1230,7 +1281,7 @@ export class RemoteManager {
     let detail: string | undefined;
     try {
       // The CLI also exits 1 for a confirmed logout. Only its explicit boolean is authoritative.
-      const output = await this.run(entry, authScript("status", entry.config.isolation, entry.version, await this.authConfig(entry)),
+      const output = await this.run(entry, authScript("status", entry.config.isolation, entry.version, await this.authConfig(entry), !!this.options.isolatedRoot),
         { op: "auth-status", timeoutMs: 65_000, allowExitOne: true, logStderr: false });
       const failure = outputError(output);
       if (failure) throw operationError(failure);
@@ -1283,6 +1334,7 @@ export class RemoteManager {
     if (entry.config.authMode === "claude-login") await this.readAuthStatus(entry).catch(() => "unknown");
   }
   async authLogin(config: SshConnection): Promise<void> {
+    if (this.options.isolatedRoot) throw Error("共享认证只读，请在官方 heyClaude 管理登录");
     const entry = await this.authEntry(config);
     this.cancelLogin(entry);
     this.followVersion(entry, await this.remoteStatus(entry).catch(() => undefined));
@@ -1341,6 +1393,7 @@ export class RemoteManager {
     this.state(entry, "login", "正在验证 Claude 授权码");
   }
   async authLogout(config: SshConnection): Promise<void> {
+    if (this.options.isolatedRoot) throw Error("共享认证只读，请在官方 heyClaude 管理登录");
     const entry = await this.authEntry(config);
     this.cancelLogin(entry);
     const running = await this.remoteStatus(entry);

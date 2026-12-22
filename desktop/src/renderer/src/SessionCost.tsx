@@ -11,7 +11,11 @@ const COST_LABEL: Record<AuthMode | "unknown", { title: string; note: string }> 
   unknown: { title: "本会话费用（估算）", note: "费用按 Claude Code 返回的美元估算值累计，实际收费以服务商账单为准。" },
 };
 
-export function SessionCost({ items, authMode, cache = cacheStats(items, cacheTtlMs(authMode)) }: { items: ChatItem[]; authMode?: AuthMode; cache?: ReturnType<typeof cacheStats> }) {
+/**
+ * `compact`: in the composer's toolbar, only the figure (its label in the tooltip). D7: two decimals, and nothing at all
+ * until some turn reported a cost (never “$0.00” or “暂无数据”). Cache figures fold away in the details.
+ */
+export function SessionCost({ items, authMode, cache = cacheStats(items, cacheTtlMs(authMode)), compact = false }: { items: ChatItem[]; authMode?: AuthMode; cache?: ReturnType<typeof cacheStats>; compact?: boolean }) {
   const sums = useMemo(() => {
     const totals = { cost: 0, prices: 0, unknown: 0, turns: 0, reports: 0, mainOnly: false, input: 0, output: 0, read: 0, write: 0 };
     for (const item of items) {
@@ -33,20 +37,33 @@ export function SessionCost({ items, authMode, cache = cacheStats(items, cacheTt
   // Issue #63: the same cache hit rate as each turn's line, over the whole session; and all tokens together.
   const rate = cacheHitRate({ inputTokens: sums.input, outputTokens: sums.output, cacheReadTokens: sums.read, cacheWriteTokens: sums.write });
   const total = sums.input + sums.output + sums.read + sums.write;
-  return <div className="session-cost">
-    {label.title}：{sums.turns && !sums.prices ? "暂无数据" : "$" + sums.cost.toFixed(2)}{sums.unknown > 0 && sums.prices > 0 ? "+" : ""}
-    <button popoverTarget="session-cost-details" title="查看费用和 token 明细" aria-label="查看费用和 token 明细"><Icon name="info" size={14} /></button>
+  // A turn's share under half a cent rounds to $0.00: say “不到 $0.01” rather than a zero that reads like no data.
+  const amount = sums.cost < 0.005 ? "不到 $0.01" : "$" + sums.cost.toFixed(2);
+  const figure = amount + (sums.unknown > 0 ? "+" : "");
+  if (!sums.prices || !(sums.cost > 0)) return null;
+  const tokens = (value: number) => sums.reports ? value.toLocaleString() : "—";
+  return <div className={`session-cost${compact ? " compact" : ""}`} data-testid="session-cost">
+    {compact ? <button className="cost-figure" popoverTarget="session-cost-details" title={`${label.title}：约 ${figure}，点击查看明细`} aria-label={`${label.title} 约 ${figure}，查看明细`}>{figure}</button>
+      : <>{label.title}：约 {figure}<button popoverTarget="session-cost-details" title="查看费用和 token 明细" aria-label="查看费用和 token 明细"><Icon name="info" size={14} /></button></>}
     <div popover="auto" id="session-cost-details" className="cost-details">
-      <strong>本会话用量</strong>
-      <dl>{([["输入", sums.input], ["输出", sums.output], ["缓存读取", sums.read], ["缓存写入", sums.write]] as const).map(([label, value]) =>
-        <div key={label}><dt>{label}</dt><dd>{sums.reports ? value.toLocaleString() : "—"}</dd></div>)}
-        <div data-testid="session-tokens-total" title="输入 + 输出 + 缓存读取 + 缓存写入"><dt>合计</dt><dd>{sums.reports ? total.toLocaleString() : "—"}</dd></div>
-        <div data-testid="session-cache-rate" title="缓存命中率 = 缓存读 ÷（输入 + 缓存读 + 缓存写），按本会话累计值计算"><dt>缓存命中</dt><dd>{sums.reports && rate !== undefined ? hitRateText(rate) : "—"}</dd></div>
+      <strong>本会话用量 · 约 {figure}</strong>
+      <dl>
+        <div><dt>输入</dt><dd>{tokens(sums.input)}</dd></div>
+        <div><dt>输出</dt><dd>{tokens(sums.output)}</dd></div>
+        <div data-testid="session-tokens-total" title="输入 + 输出 + 缓存读取 + 缓存写入"><dt>合计</dt><dd>{tokens(total)}</dd></div>
       </dl>
-      <div className={cache.losses.size ? "cache-loss-summary" : undefined} data-testid="cache-loss-summary"
-        title="轮前上下文至少 2 万 token，本轮缓存写入减去本轮新增的上下文后仍达其一半，且自上一轮结束后没有压缩记录时，估为丢缓存（旧内容被重新写了一遍）。缺少轮前上下文的旧记录会跳过。保温和旁路快问不单独计次，也可能刷新缓存；旁路用量可能并入主轮。">{cache.summary}</div>
       <p>{label.note}</p>
-      <small>共 {sums.turns} 轮，收到 {sums.prices} 轮费用和 {sums.reports} 轮 token 数据。{sums.mainOnly && "部分轮次仅统计主对话。"}{sums.unknown > 0 && `${sums.unknown} 轮是会话接续或分叉后的第一轮，Claude Code 报的是含之前各轮的累计值，这几轮的费用未计入。`}合计 = 输入 + 输出 + 缓存读取 + 缓存写入。</small>
+      <details className="cost-cache" data-testid="cost-cache"><summary>缓存和统计</summary>
+        <dl>
+          <div><dt>缓存读取</dt><dd>{tokens(sums.read)}</dd></div>
+          <div><dt>缓存写入</dt><dd>{tokens(sums.write)}</dd></div>
+          <div data-testid="session-cache-rate" title="缓存命中率 = 缓存读 ÷（输入 + 缓存读 + 缓存写），按本会话累计值计算"><dt>缓存命中</dt><dd>{sums.reports && rate !== undefined ? hitRateText(rate) : "—"}</dd></div>
+        </dl>
+        <div className={cache.losses.size ? "cache-loss-summary" : undefined} data-testid="cache-loss-summary"
+          title="轮前上下文至少 2 万 token，本轮缓存写入减去本轮新增的上下文后仍达其一半，且自上一轮结束后没有压缩记录时，估为丢缓存（旧内容被重新写了一遍）。缺少轮前上下文的旧记录会跳过。保热和「顺便问一句」不单独计次，也可能刷新缓存；「顺便问一句」的用量可能并入主轮。">{cache.summary}</div>
+        <small>共 {sums.turns} 轮，收到 {sums.prices} 轮费用和 {sums.reports} 轮 token 数据。{sums.mainOnly && "部分轮次只统计了主对话。"}合计 = 输入 + 输出 + 缓存读取 + 缓存写入。</small>
+      </details>
+      <small>不含后台记忆整理的费用。{sums.unknown > 0 && `有 ${sums.unknown} 轮是接续或分叉后的第一轮，它们的费用未计入。`}</small>
     </div>
   </div>;
 }

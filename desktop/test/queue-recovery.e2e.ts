@@ -16,7 +16,11 @@ for(const surface of ["code","chat"]){
   try {
     await lab.launch();
     await lab.app.evaluate(({dialog},root)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[root]});},lab.code);
-    await t("surface-"+surface).click();
+    if(surface==="code"){
+      await lab.page.getByLabel("工作文件夹",{exact:true}).click();
+      await lab.page.getByText("选择其他文件夹…",{exact:true}).click();
+      await lab.page.locator(".environment-trigger[title$=code]").waitFor();
+    }
     if(surface==="code")await lab.page.getByLabel("工作文件夹",{exact:true}).waitFor();
     await fill(held);
     await input().press("Enter");

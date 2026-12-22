@@ -1,0 +1,24 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mkdtempSync,rmSync} from "node:fs";
+import {join} from "node:path";
+import {tmpdir} from "node:os";
+import {MemoryReplay,lifetime} from "../src/main/custom/memory/replay";
+import type {SessionMeta} from "../src/shared/types";
+test("snapshot isolation, restart, generation, forgetting and expiry",t=>{
+ const dir=mkdtempSync(join(tmpdir(),"replay-"));
+ let now=Date.now(),store=new MemoryReplay(dir,()=>assert.fail(),()=>now);
+ t.after(()=>{store.close();rmSync(dir,{recursive:true,force:true});});
+ const meta={id:"s",connectionId:"owner",conversationKey:"c",memoryIdentity:"a",surface:"chat"} as SessionMeta;
+ const context={personal:["old"],items:[{excerpt:"old"}]};
+ store.append(meta,"t","send",{context});store.append(meta,"t","ack",{delivery:"delivered"});
+ store.append({...meta,memoryOff:true},"x","send",{context});
+ store.close();store=new MemoryReplay(dir,()=>assert.fail(),()=>now);
+ assert.equal(store.read(meta,"x").length,0);assert.equal(store.read({...meta,memoryIdentity:"b"},"t").length,0);
+ assert.deepEqual(store.read(meta,"t")[0].body.context,context);
+ const epoch=store.generation;
+ store.purge({personal:"old"});store.append(meta,"t","end",{},epoch);
+ assert.deepEqual(store.read(meta,"t"),[]);
+ store.append(meta,"t","send",{context});now+=lifetime;store.sweep();
+ assert.deepEqual(store.read(meta,"t"),[]);
+});

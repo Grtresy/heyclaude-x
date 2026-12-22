@@ -16,6 +16,7 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
   const [failed,setFailed]=useState(false);
   const [additional,showOthers]=useState(false);
   const cycling=useRef<boolean|"fresh">(false);
+  const [options,setOptions]=useState<import("../../shared/types").DraftOptions>();
   const [memoryOff,setMemoryOff]=useState(false);
   const writer=useRef<string|undefined>(undefined);
   const [seed,load]=useState<Seed|undefined>(()=>enabled&&skipRestore?empty:undefined);
@@ -53,11 +54,12 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
       if(token)void api.writeComposerDraft(key,owner,undefined,undefined,token).catch(()=>{});
     };
     if(skipRestore)load(empty);
-    else void api.readComposerDraft(key,owner,cycling.current,restore,true).then(({text,images,additional,recovered,memoryOff:off,writer:token})=>{
+    else void api.readComposerDraft(key,owner,cycling.current,restore,true).then(({text,images,additional,recovered,options,memoryOff:off,writer:token})=>{
       if(!active){release(token);return;}
       writer.current=token;
       cycling.current=false;
       showOthers(!!additional);
+      setOptions(options);
       setMemoryOff(!!off);
       return composerSeed(text,images).then(value=>{
         if(!active)return;
@@ -91,5 +93,5 @@ export function useDraft(key:string,owner:string|undefined,onError:(e:unknown)=>
     load(undefined);showOthers(false);
     retry(n=>n+1);
   };
-  return {onText,onImages,flush,seed,failed,additional,memoryOff,showWaiting:()=>showOthers(true),cycle:()=>change(true),fresh:()=>change("fresh"),retry:()=>{setFailed(false);retry(n=>n+1);}};
+  return {onText,onImages,flush,seed,failed,additional,memoryOff,options,showWaiting:()=>showOthers(true),cycle:()=>change(true),fresh:()=>change("fresh"),retry:()=>{setFailed(false);retry(n=>n+1);}};
 }

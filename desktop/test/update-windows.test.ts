@@ -61,13 +61,13 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
 
 function entries(prefix = rootName, metadata = info): Entry[] {
   const line = `release=2 version=v2 source=yes url=${url} keys=${key.fingerprint}`;
-  return [[prefix + "/heyClaude.exe", `#!/bin/sh\n[ "$1" = "--heyclaude-update-self-check" ] || exit 1\nprintf '%s\\r\\n' '${line}'\n`],
+  return [[prefix + "/heyClaude X.exe", `#!/bin/sh\n[ "$1" = "--heyclaude-update-self-check" ] || exit 1\nprintf '%s\\r\\n' '${line}'\n`],
     [prefix + "/resources/heyclaude-build.json", JSON.stringify(metadata)]];
 }
 
 function writeInfo(dir: string, release: number) {
   mkdirSync(path.join(dir, "resources"), { recursive: true });
-  writeFileSync(path.join(dir, "heyClaude.exe"), "previous");
+  writeFileSync(path.join(dir, "heyClaude X.exe"), "previous");
   writeWindowsBuildInfo(dir, { release, version: "v" + release });
 }
 
@@ -96,7 +96,7 @@ test("portable platforms, executable paths and protected placements", () => {
   assert.equal(PLATFORM, process.platform + "/" + process.arch);
   for (const p of [platform, "win32/x64", "darwin/arm64"]) assert.ok(supportedPlatform(p));
   for (const p of ["win32/ia32", "linux/x64", "darwin/x64"]) assert.equal(supportedPlatform(p), false);
-  assert.equal(bundleOf("D:\\应用\\heyClaude.exe", platform), "D:\\应用");
+  assert.equal(bundleOf("D:\\应用\\heyClaude X.exe", platform), "D:\\应用");
   assert.equal(bundleOf("D:\\应用\\other.exe", platform), undefined);
   const env = { TEMP: "D:\\临时", ProgramFiles: "D:\\保护", LOCALAPPDATA: "D:\\数据" };
   const placement = (dir: string) => windowsPlacement(dir, undefined, env, () => {});
@@ -113,7 +113,7 @@ test("portable platforms, executable paths and protected placements", () => {
 test("portable metadata and actual archive extraction reject mismatched releases and unsafe entries", async () => {
   const stage = (items: Entry[]) => stageZip(archive(items), app, info, platform, tar);
   const staged = await stage([...entries(), [rootName + "/resources/说明 O'Brien [1].txt", "ok"]]);
-  assert.deepEqual(readBundleInfo(staged, platform), { ...info, executable: "heyClaude.exe" });
+  assert.deepEqual(readBundleInfo(staged, platform), { ...info, executable: "heyClaude X.exe" });
   rmSync(path.dirname(staged), { recursive: true });
   for (const bad of [
     entries("wrapper/" + rootName), entries(rootName + "/nested"), entries("heyClaude-win32-x64"),

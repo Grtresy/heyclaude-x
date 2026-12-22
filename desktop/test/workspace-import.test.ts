@@ -8,7 +8,7 @@ import { WorkspaceFiles } from "../src/main/workspace-files";
 import { importIntoWorkspace } from "../src/main/workspace-import";
 import { FakeEvent, installFakeDom, type FakeElement } from "./fixtures/fake-dom";
 
-// "复制到工作区": files dragged in from outside the workspace are copied into it on the user's click.
+// "复制到文件夹": files dragged in from outside the workspace are copied into it on the user's click.
 test("dropped files and folders are copied into the workspace without overwriting, following no symlinks", async () => {
   const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "hc-import-")));
   try {
@@ -40,7 +40,7 @@ test("dropped files and folders are copied into the workspace without overwritin
   } finally { await rm(base, { recursive: true, force: true }); }
 });
 
-test("the composer offers 复制到工作区 for files from outside and inserts the copies' paths", async () => {
+test("the composer offers 复制到文件夹 for files from outside and inserts the copies' paths", async () => {
   const calls: unknown[][] = [];
   const errors: string[] = [];
   const api = {
@@ -62,9 +62,9 @@ test("the composer offers 复制到工作区 for files from outside and inserts 
     const composer = container.querySelector(".composer") as FakeElement;
     const file = (name: string, type = "") => ({ name, type, arrayBuffer: async () => new ArrayBuffer(0) });
     await React.act(async () => { composer.dispatchEvent(new FakeEvent("drop", { dataTransfer: { types: ["Files"], files: [file("数据.csv", "text/csv"), file("slides"), file("web.html")] } })); });
-    assert.match(container.querySelector('[data-testid="import-bar"]')!.textContent, /2 个文件不在工作区里/);
+    assert.match(container.querySelector('[data-testid="import-bar"]')!.textContent, /2 个文件不在当前文件夹里/);
     assert.deepEqual(calls, [], "nothing is copied before the click");
-    assert.match(errors.join(), /工作区外只能拖入图片/, "a dropped item with no path on this computer is still refused");
+    assert.match(errors.join(), /文件夹外只能拖入图片/, "a dropped item with no path on this computer is still refused");
     await React.act(async () => { (container.querySelector('[data-testid="import-confirm"]') as FakeElement).dispatchEvent(new FakeEvent("click")); await Promise.resolve(); });
     assert.deepEqual(calls, [["s1", ["/Users/me/Downloads/数据.csv", "/Users/me/Downloads/slides"]]]);
     assert.equal(container.querySelector('[data-testid="import-bar"]'), null);

@@ -1,3 +1,4 @@
+import {openIndexedProject} from "./fixtures/indexed-project";
 /** Real Electron, project worker and SDK. Only the loopback model response is scripted. */
 import assert from "node:assert/strict";
 import {mkdirSync,readFileSync,writeFileSync} from "node:fs";
@@ -19,7 +20,7 @@ const settings=async()=>{
   },lab.code);
 };
 const grant=async() => {
-  await lab.page.getByText("范围和权限",{exact:true}).click();
+  await lab.page.getByTestId("settings-tab").click();
   await t("access-full").click();
   await lab.page.locator('[data-testid="access-full"][aria-pressed="true"]').waitFor();
 };
@@ -35,14 +36,14 @@ const answer=async(text:string,id?:string)=>{
   }
   let view=await get();
   for(let i=0;i<480;i++){
-    if(view.meta?.surface==="chat"&&view.status==="ready"&&view.items.some(i=>i.kind==="turn")&&
+    if(view.meta?.surface===(id?"chat":"code")&&view.status==="ready"&&view.items.some(i=>i.kind==="turn")&&
        view.items.findLast(i=>i.kind==="user")?.text===text)break;
     await lab.page.waitForTimeout(50);
     view=await get();
   }
   const user=view.items.findLast(i=>i.kind==="user")!;
   const response=view.items.findLast(i=>i.kind==="assistant")?.text??"";
-  assert.equal(view.meta?.surface,"chat");
+  assert.equal(view.meta?.surface,id?"chat":"code");
   assert.equal(user.text,text);
   const receipt=user.memoryReceipt;
   assert(receipt?.phase==="received",receipt?.reason??"missing receipt");
@@ -56,9 +57,7 @@ try {
   const other=path.join(hidden,"资料.md"),summary="编辑组的交付安排以编辑样张在先。";
   writeFileSync(other,summary+"\n\n当前阶段：准备印刷。");
   await lab.launch();await settings();
-  await t("projects").click();await t("add-project").click();
-  await lab.page.getByLabel("项目名称").fill("海外实践 · 编辑组");
-  await t("confirm-project").click();
+  await t("projects").click();await openIndexedProject(lab.page,"海外实践 · 编辑组");
   await lab.page.locator(".library-status").getByText("2 份完整",{exact:false}).waitFor();
   const [p]=await lab.page.evaluate(()=>window.heyclaude.projects());
   assert(p&&!p.semantic&&!p.rerank&&p.access==="local");
@@ -70,7 +69,9 @@ try {
   assert.match(await t("brief-panel").innerText(),/仅在本机/);
   await lab.shot("brief-conflict");
   writeFileSync(other,summary);
+  await t("sources-tab").click();
   await lab.page.getByRole("button",{name:"刷新索引",exact:true}).click();
+  await t("brief-tab").click();
   await competing.first().waitFor({state:"detached"});
   await t("brief-row").nth(8).waitFor();
   assert.equal(await competing.count(),0);
@@ -96,7 +97,7 @@ try {
   assert(await t("brief-panel").evaluate(e=>e.scrollWidth<=e.clientWidth+1));
   await lab.shot("brief-narrow");
   await lab.app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(1180,810));
-  await t("open-project-chat").click();
+  await t("open-project").click();
   await t("project-chip").waitFor();
   assert(!(await get()).items.some(i=>i.kind==="user"));
   const first=await answer(prompts[0]);
@@ -110,7 +111,7 @@ try {
   assert.equal(await t("citation").count(),10);
   await lab.shot("brief-first-answer");
   await t("show-evidence").click();
-  assert.match(await t("evidence").innerText(),/概览 · 下一步/);
+  await t("evidence").filter({hasText:"概览 · 下一步"}).waitFor();
   await lab.shot("brief-reply");
   await t("citation").first().click();
   await t("source-passage").getByText("目标：编写海外实践双语图册。",{exact:true}).waitFor();
