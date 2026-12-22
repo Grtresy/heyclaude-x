@@ -1,6 +1,6 @@
 # heyClaude Fork 版本管理
 
-日常工作使用 [Grtresy/custom](https://github.com/Grtresy/heyclaude-desktop/tree/custom)。[原作者 main](https://github.com/CosmoFrontProject/heyclaude-desktop/tree/main) 通过 `upstream` 获取，自己的 GitHub 仓库通过 `origin` 推送。GitHub 默认页保留原版基线，打开 PR 时核对仓库和目标分支。
+日常工作使用 [Grtresy/custom](https://github.com/Grtresy/heyclaude-x/tree/custom)。[原作者 main](https://github.com/CosmoFrontProject/heyclaude-desktop/tree/main) 通过 `upstream` 获取，自己的 GitHub 仓库通过 `origin` 推送。GitHub 默认页保留原版基线，打开 PR 时核对仓库和目标分支。
 
 | 分支 | 起点与用途 | 合入方式 |
 |---|---|---|
@@ -36,7 +36,7 @@ git switch --track origin/custom
 1. 在干净工作区执行 `git switch custom`、`git pull --ff-only origin custom`，再执行例如 `git switch -c codex/feature/managed-workspace`。如果本地有未发布的提交，先确认是否属于本次开发。
 2. 将定制逻辑放在独立模块。上游入口只保留必要接线。涉及协议、权限、存储或恢复时覆盖旧版本和拒绝分支。每个提交保持单一目的，按路径暂存，检查 `git diff --cached` 和 `npm run check`。
 3. 按[贡献指南](../CONTRIBUTING.md)检查类型和两端构建，再运行 `sh scripts/fork-regression.sh`。新增定制测试时同步更新[回归脚本](../scripts/fork-regression.sh)。在 PR 中写明影响范围、测试平台、证据和未覆盖项，关联[验收编号](desktop-roadmap.md#首版验收清单)。
-4. 推送临时分支时使用 `git push -u origin HEAD`。若使用 GitHub CLI，创建草稿 PR 时显式指定 `--repo Grtresy/heyclaude-desktop --base custom --head 分支名`，避免默认投向原作者或镜像分支。
+4. 推送临时分支时使用 `git push -u origin HEAD`。若使用 GitHub CLI，创建草稿 PR 时显式指定 `--repo Grtresy/heyclaude-x --base custom --head 分支名`，避免默认投向原作者或镜像分支。
 
 ## 检查与同步上游
 

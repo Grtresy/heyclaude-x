@@ -1,6 +1,12 @@
 <p align="center"><a href="README.md">简体中文</a>　·　<b>English</b></p>
 
-<h1 align="center"><img src="docs/images/cover-en.png" width="100%" alt="heyClaude · Claude Code on your server. Tools on your computer."></h1>
+<h1 align="center">heyClaude X</h1>
+
+The desktop [conversation workflow](docs/unified-conversations.md) opens a separate workspace for each global new conversation. Starting from a project uses its root folder. The location menu lets you start elsewhere with a removable reference to the original conversation.
+
+This fork runs its server in `/srv/slot/data/heyclaude-x` and reads only the official Claude login token. [Build and connect heyClaude X](docs/v1/trial.md). Download links below lead to upstream releases.
+
+<p align="center"><img src="docs/images/cover-en.png" width="100%" alt="heyClaude · Claude Code on your server. Tools on your computer."></p>
 
 <p align="center">
   <strong><a href="https://github.com/CosmoFrontProject/heyclaude-releases/releases/latest">Download&nbsp;↗</a></strong> &middot; <a href="#quick-start">Setup</a> &middot; <a href="#run-from-source">Develop</a> &middot; <a href="https://github.com/CosmoFrontProject/heyclaude-releases/blob/main/Guide.en.md">Guide</a>
@@ -18,7 +24,7 @@ Connect **heyClaude** to a Linux server and open the same folder you use in your
 
 [Local trial guide in Chinese](docs/v1/trial.md) · [Project memory design and checks](docs/v1/project-brief.md)
 
-Build **heyClaude Trial** from this branch to try separate Chat and Code workspaces. Chat creates a folder for each conversation. Code works in the folder you select. Open the bundled fictional project to check progress and follow references offline. Sharing that context with a new project Chat requires your permission and a compatible server. The download and clone commands below point to the upstream project.
+In **heyClaude X** built from this branch, New conversation creates an independent folder. The plus button beside a project starts a conversation with direct access to its original files. You can also choose a folder in the composer. New projects register a directory and name without indexing documents. Existing projects retain their indexes and citations. Sharing that context with a new project conversation requires your permission and a compatible server. The clone command below checks out this fork’s custom branch.
 
 ## Quick start
 
@@ -56,8 +62,8 @@ File tools stay inside the workspace. Shell commands can reach outside it. The C
 Use Node.js 24, npm and Git.
 
 ```bash
-git clone https://github.com/CosmoFrontProject/heyclaude-desktop.git
-cd heyclaude-desktop
+git clone -b custom https://github.com/Grtresy/heyclaude-x.git
+cd heyclaude-x
 npm ci
 npm --prefix desktop ci
 npm --prefix desktop run dev

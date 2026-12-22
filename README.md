@@ -1,6 +1,12 @@
 <p align="center"><b>简体中文</b>　·　<a href="README.en.md">English</a></p>
 
-<h1 align="center"><img src="docs/images/cover-zh.png" width="100%" alt="heyClaude · Claude Code 在服务器上运行，文件和命令在本机处理"></h1>
+<h1 align="center">heyClaude X</h1>
+
+桌面端的[统一对话](docs/unified-conversations.md)使用一个入口。全局新建分配独立目录，项目内新建直接使用项目根目录。已有对话可从工作位置菜单带着引用另开。
+
+本分支使用独立的远端目录 `/srv/slot/data/heyclaude-x`，只读使用官方版的 Claude 登录凭证。[构建和连接 heyClaude X](docs/v1/trial.md)。以下下载链接指向上游版本。
+
+<p align="center"><img src="docs/images/cover-zh.png" width="100%" alt="heyClaude · Claude Code 在服务器上运行，文件和命令在本机处理"></p>
 
 <p align="center">
   <strong><a href="https://github.com/CosmoFrontProject/heyclaude-releases/releases/latest">下载&nbsp;↗</a></strong> &middot; <a href="#快速开始">快速开始</a> &middot; <a href="#从源码运行">源码运行</a> &middot; <a href="docs/handbook.md">开发手册</a>
@@ -18,7 +24,7 @@
 
 [本机试用指南](docs/v1/trial.md) · [项目记忆设计与验证](docs/v1/project-brief.md)
 
-在本分支构建的 **heyClaude Trial** 中，Chat 自动分配独立目录，Code 在你选择的工作目录中操作。Apple 芯片 Mac 可先用附带的虚构项目离线查看进度和原文。新项目 Chat 自动参考概览还需要支持该功能的服务和本次授权。下方的下载链接和克隆命令指向上游项目。
+在本分支构建的 **heyClaude X** 中，点「新对话」会自动分配独立目录。从项目旁的「＋」新建时，文件工具可直接读写项目原件。也可在输入框选择普通文件夹。创建项目只登记目录和名称，不预建文档索引。旧项目保留原来的索引和引用。项目对话自动参考概览还需要支持该功能的服务和本次授权。下载链接指向上游项目。下方源码命令检出本 Fork 的 custom 分支。
 
 ## 快速开始
 
@@ -54,8 +60,8 @@
 开发环境推荐 Node.js 24、npm 和 Git。
 
 ```bash
-git clone https://github.com/CosmoFrontProject/heyclaude-desktop.git
-cd heyclaude-desktop
+git clone -b custom https://github.com/Grtresy/heyclaude-x.git
+cd heyclaude-x
 npm ci
 npm --prefix desktop ci
 npm --prefix desktop run dev

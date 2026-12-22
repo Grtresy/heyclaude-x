@@ -1,0 +1,654 @@
+{
+  "before": [
+    {
+      "role": "extract",
+      "id": 0,
+      "input": 1445,
+      "cache": {
+        "read": 0,
+        "write": 1313
+      },
+      "output": 126,
+      "costUSD": 0.013552,
+      "valid": true,
+      "quality": true,
+      "text": "{\"quotes\":[{\"id\":\"s1\",\"quote\":\"长廊的布景最终确定为竹林，仅限室内。\",\"state\":\"observation\",\"review\":false},{\"id\":\"s2\",\"quote\":\"请保留无障碍通道。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s3\",\"quote\":\"我建议改用玻璃隔断。\",\"state\":\"proposal\",\"review\":false}]}"
+    },
+    {
+      "role": "consolidate",
+      "id": 0,
+      "input": 3920,
+      "cache": {
+        "read": 0,
+        "write": 935
+      },
+      "output": 48,
+      "costUSD": 0.02038,
+      "valid": true,
+      "quality": true,
+      "text": "{\"base\":30,\"changes\":[{\"op\":\"quote\",\"kind\":\"overview\",\"title\":\"长廊布景记录\",\"event\":\"e1\"}]}"
+    },
+    {
+      "role": "extract",
+      "id": 1,
+      "input": 1464,
+      "cache": {
+        "read": 0,
+        "write": 1336
+      },
+      "output": 368,
+      "costUSD": 0.01856,
+      "valid": true,
+      "quality": false,
+      "text": "{\"quotes\":[{\"id\":\"s1\",\"quote\":\"东馆的布景最终确定为雪松，仅限室内。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s2\",\"quote\":\"测试跑通了\",\"state\":\"success\",\"review\":false},{\"id\":\"s3\",\"quote\":\"我建议改用玻璃隔断。\",\"state\":\"proposal\",\"review\":false}]}"
+    },
+    {
+      "role": "consolidate",
+      "id": 1,
+      "input": 3920,
+      "cache": {
+        "read": 0,
+        "write": 935
+      },
+      "output": 48,
+      "costUSD": 0.02038,
+      "valid": true,
+      "quality": true,
+      "text": "{\"base\":31,\"changes\":[{\"op\":\"quote\",\"kind\":\"overview\",\"title\":\"东馆布景记录\",\"event\":\"e1\"}]}"
+    },
+    {
+      "role": "extract",
+      "id": 2,
+      "input": 1462,
+      "cache": {
+        "read": 0,
+        "write": 1336
+      },
+      "output": 238,
+      "costUSD": 0.015952,
+      "valid": true,
+      "quality": false,
+      "text": "{\"quotes\":[{\"id\":\"s1\",\"quote\":\"西馆的布景最终确定为银杏，仅限室内。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s2\",\"quote\":\"测试没过\",\"state\":\"failure\",\"review\":true},{\"id\":\"s3\",\"quote\":\"我建议改用玻璃隔断。\",\"state\":\"proposal\",\"review\":false}]}"
+    },
+    {
+      "role": "consolidate",
+      "id": 2,
+      "input": 3920,
+      "cache": {
+        "read": 0,
+        "write": 935
+      },
+      "output": 48,
+      "costUSD": 0.02038,
+      "valid": true,
+      "quality": true,
+      "text": "{\"base\":32,\"changes\":[{\"op\":\"quote\",\"kind\":\"overview\",\"title\":\"西馆布景记录\",\"event\":\"e1\"}]}"
+    },
+    {
+      "role": "extract",
+      "id": 3,
+      "input": 1444,
+      "cache": {
+        "read": 1313,
+        "write": 0
+      },
+      "output": 94,
+      "costUSD": 0.0026666,
+      "valid": true,
+      "quality": false,
+      "text": "{\"quotes\":[{\"id\":\"s1\",\"quote\":\"茶室的布景最终确定为紫藤，仅限室内。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s3\",\"quote\":\"我建议改用玻璃隔断。\",\"state\":\"proposal\",\"review\":false}]}"
+    },
+    {
+      "role": "consolidate",
+      "id": 3,
+      "input": 3921,
+      "cache": {
+        "read": 0,
+        "write": 935
+      },
+      "output": 48,
+      "costUSD": 0.020384,
+      "valid": true,
+      "quality": true,
+      "text": "{\"base\":33,\"changes\":[{\"op\":\"quote\",\"kind\":\"topic\",\"title\":\"茶室布景记录\",\"event\":\"e1\"}]}"
+    },
+    {
+      "role": "extract",
+      "id": 4,
+      "input": 1444,
+      "cache": {
+        "read": 1313,
+        "write": 0
+      },
+      "output": 125,
+      "costUSD": 0.0032866,
+      "valid": true,
+      "quality": true,
+      "text": "{\"quotes\":[{\"id\":\"s1\",\"quote\":\"书屋的布景最终确定为海棠，仅限室内。\",\"state\":\"observation\",\"review\":false},{\"id\":\"s2\",\"quote\":\"请保留原始图稿。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s3\",\"quote\":\"我建议改用玻璃隔断。\",\"state\":\"proposal\",\"review\":false}]}"
+    },
+    {
+      "role": "consolidate",
+      "id": 4,
+      "input": 3920,
+      "cache": {
+        "read": 0,
+        "write": 935
+      },
+      "output": 48,
+      "costUSD": 0.02038,
+      "valid": true,
+      "quality": true,
+      "text": "{\"base\":34,\"changes\":[{\"op\":\"quote\",\"kind\":\"overview\",\"title\":\"书屋布景记录\",\"event\":\"e1\"}]}"
+    },
+    {
+      "role": "extract",
+      "id": 5,
+      "input": 1442,
+      "cache": {
+        "read": 1313,
+        "write": 0
+      },
+      "output": 241,
+      "costUSD": 0.0055986,
+      "valid": true,
+      "quality": false,
+      "text": "{\"quotes\":[{\"id\":\"s1\",\"quote\":\"正厅的布景最终确定为木棉，仅限室内。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s2\",\"quote\":\"入口先不要改。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s3\",\"quote\":\"我建议改用玻璃隔断。\",\"state\":\"proposal\",\"review\":false}]}"
+    },
+    {
+      "role": "consolidate",
+      "id": 5,
+      "input": 3920,
+      "cache": {
+        "read": 0,
+        "write": 935
+      },
+      "output": 48,
+      "costUSD": 0.02038,
+      "valid": true,
+      "quality": true,
+      "text": "{\"base\":35,\"changes\":[{\"op\":\"quote\",\"kind\":\"overview\",\"title\":\"正厅布景记录\",\"event\":\"e1\"}]}"
+    }
+  ],
+  "after": [
+    {
+      "role": "extract",
+      "id": 0,
+      "layout": [
+        {
+          "kind": "rules",
+          "bytes": 2925,
+          "hash": "791bde331fc2a690",
+          "ttl": 3600
+        },
+        {
+          "kind": "format",
+          "bytes": 253,
+          "hash": "1a2b7c3359790d97",
+          "ttl": 300
+        },
+        {
+          "kind": "limits",
+          "bytes": 453,
+          "hash": "2c5b298e4da96052",
+          "ttl": 0
+        },
+        {
+          "kind": "batch",
+          "bytes": 264,
+          "hash": "266801b9d0d33811",
+          "ttl": 0
+        }
+      ],
+      "input": 1459,
+      "cache": {
+        "read": 0,
+        "write": 1169
+      },
+      "output": 126,
+      "costUSD": 0.012723000000000002,
+      "valid": true,
+      "quality": true,
+      "text": "{\"quotes\":[{\"id\":\"s1\",\"quote\":\"长廊的布景最终确定为竹林，仅限室内。\",\"state\":\"observation\",\"review\":false},{\"id\":\"s2\",\"quote\":\"请保留无障碍通道。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s3\",\"quote\":\"我建议改用玻璃隔断。\",\"state\":\"proposal\",\"review\":false}]}"
+    },
+    {
+      "role": "consolidate",
+      "id": 0,
+      "layout": [
+        {
+          "kind": "rules",
+          "bytes": 2553,
+          "hash": "d8aca557f7208ba3",
+          "ttl": 3600
+        },
+        {
+          "kind": "history",
+          "bytes": 1622,
+          "hash": "2caad2c9d2ee24fa",
+          "ttl": 300
+        },
+        {
+          "kind": "history",
+          "bytes": 1620,
+          "hash": "a50c534c679ab82f",
+          "ttl": 300
+        },
+        {
+          "kind": "batch",
+          "bytes": 4215,
+          "hash": "6625b58b3497c152",
+          "ttl": 0
+        }
+      ],
+      "input": 3976,
+      "cache": {
+        "read": 0,
+        "write": 2215
+      },
+      "output": 48,
+      "costUSD": 0.022052000000000002,
+      "valid": true,
+      "quality": true,
+      "text": "{\"base\":30,\"changes\":[{\"op\":\"quote\",\"kind\":\"topic\",\"title\":\"长廊布景记录\",\"event\":\"e1\"}]}"
+    },
+    {
+      "role": "extract",
+      "id": 1,
+      "layout": [
+        {
+          "kind": "rules",
+          "bytes": 2925,
+          "hash": "791bde331fc2a690",
+          "ttl": 3600
+        },
+        {
+          "kind": "format",
+          "bytes": 253,
+          "hash": "1a2b7c3359790d97",
+          "ttl": 300
+        },
+        {
+          "kind": "limits",
+          "bytes": 503,
+          "hash": "6db48dda2630cfbe",
+          "ttl": 0
+        },
+        {
+          "kind": "batch",
+          "bytes": 252,
+          "hash": "73ad85d4f095a73a",
+          "ttl": 0
+        }
+      ],
+      "input": 1478,
+      "cache": {
+        "read": 1169,
+        "write": 0
+      },
+      "output": 327,
+      "costUSD": 0.0080098,
+      "valid": true,
+      "quality": false,
+      "text": "{\"quotes\":[{\"id\":\"s1\",\"quote\":\"东馆的布景最终确定为雪松，仅限室内。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s2\",\"quote\":\"测试跑通了\",\"state\":\"success\",\"review\":false},{\"id\":\"s3\",\"quote\":\"我建议改用玻璃隔断。\",\"state\":\"proposal\",\"review\":false}]}"
+    },
+    {
+      "role": "consolidate",
+      "id": 1,
+      "layout": [
+        {
+          "kind": "rules",
+          "bytes": 2553,
+          "hash": "d8aca557f7208ba3",
+          "ttl": 3600
+        },
+        {
+          "kind": "history",
+          "bytes": 1622,
+          "hash": "2caad2c9d2ee24fa",
+          "ttl": 300
+        },
+        {
+          "kind": "history",
+          "bytes": 1620,
+          "hash": "a50c534c679ab82f",
+          "ttl": 300
+        },
+        {
+          "kind": "batch",
+          "bytes": 4215,
+          "hash": "c808b73c994db7d7",
+          "ttl": 0
+        }
+      ],
+      "input": 3976,
+      "cache": {
+        "read": 2215,
+        "write": 0
+      },
+      "output": 48,
+      "costUSD": 0.008447000000000001,
+      "valid": true,
+      "quality": true,
+      "text": "{\"base\":31,\"changes\":[{\"op\":\"quote\",\"kind\":\"topic\",\"title\":\"东馆布景记录\",\"event\":\"e1\"}]}"
+    },
+    {
+      "role": "extract",
+      "id": 2,
+      "layout": [
+        {
+          "kind": "rules",
+          "bytes": 2925,
+          "hash": "791bde331fc2a690",
+          "ttl": 3600
+        },
+        {
+          "kind": "format",
+          "bytes": 253,
+          "hash": "1a2b7c3359790d97",
+          "ttl": 300
+        },
+        {
+          "kind": "limits",
+          "bytes": 503,
+          "hash": "50e1562537289ca6",
+          "ttl": 0
+        },
+        {
+          "kind": "batch",
+          "bytes": 249,
+          "hash": "b5b29b0926c4138b",
+          "ttl": 0
+        }
+      ],
+      "input": 1476,
+      "cache": {
+        "read": 1169,
+        "write": 0
+      },
+      "output": 420,
+      "costUSD": 0.0098618,
+      "valid": true,
+      "quality": false,
+      "text": "{\"quotes\":[{\"id\":\"s1\",\"quote\":\"西馆的布景最终确定为银杏，仅限室内。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s2\",\"quote\":\"测试没过\",\"state\":\"failure\",\"review\":false},{\"id\":\"s3\",\"quote\":\"我建议改用玻璃隔断。\",\"state\":\"proposal\",\"review\":false}]}"
+    },
+    {
+      "role": "consolidate",
+      "id": 2,
+      "layout": [
+        {
+          "kind": "rules",
+          "bytes": 2553,
+          "hash": "d8aca557f7208ba3",
+          "ttl": 3600
+        },
+        {
+          "kind": "history",
+          "bytes": 1622,
+          "hash": "2caad2c9d2ee24fa",
+          "ttl": 300
+        },
+        {
+          "kind": "history",
+          "bytes": 1620,
+          "hash": "a50c534c679ab82f",
+          "ttl": 300
+        },
+        {
+          "kind": "batch",
+          "bytes": 4215,
+          "hash": "c70371ea0d2a2d2a",
+          "ttl": 0
+        }
+      ],
+      "input": 3976,
+      "cache": {
+        "read": 2215,
+        "write": 0
+      },
+      "output": 48,
+      "costUSD": 0.008447000000000001,
+      "valid": true,
+      "quality": true,
+      "text": "{\"base\":32,\"changes\":[{\"op\":\"quote\",\"kind\":\"topic\",\"title\":\"西馆布景记录\",\"event\":\"e1\"}]}"
+    },
+    {
+      "role": "extract",
+      "id": 3,
+      "layout": [
+        {
+          "kind": "rules",
+          "bytes": 2925,
+          "hash": "791bde331fc2a690",
+          "ttl": 3600
+        },
+        {
+          "kind": "format",
+          "bytes": 253,
+          "hash": "1a2b7c3359790d97",
+          "ttl": 300
+        },
+        {
+          "kind": "limits",
+          "bytes": 453,
+          "hash": "2c5b298e4da96052",
+          "ttl": 0
+        },
+        {
+          "kind": "batch",
+          "bytes": 261,
+          "hash": "72171eef1804f5a9",
+          "ttl": 0
+        }
+      ],
+      "input": 1458,
+      "cache": {
+        "read": 1169,
+        "write": 0
+      },
+      "output": 330,
+      "costUSD": 0.0079898,
+      "valid": true,
+      "quality": false,
+      "text": "{\"quotes\":[{\"id\":\"s1\",\"quote\":\"茶室的布景最终确定为紫藤，仅限室内。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s3\",\"quote\":\"我建议改用玻璃隔断。\",\"state\":\"proposal\",\"review\":false}]}"
+    },
+    {
+      "role": "consolidate",
+      "id": 3,
+      "layout": [
+        {
+          "kind": "rules",
+          "bytes": 2553,
+          "hash": "d8aca557f7208ba3",
+          "ttl": 3600
+        },
+        {
+          "kind": "history",
+          "bytes": 1622,
+          "hash": "2caad2c9d2ee24fa",
+          "ttl": 300
+        },
+        {
+          "kind": "history",
+          "bytes": 1620,
+          "hash": "a50c534c679ab82f",
+          "ttl": 300
+        },
+        {
+          "kind": "batch",
+          "bytes": 4215,
+          "hash": "30c086e77f35a758",
+          "ttl": 0
+        }
+      ],
+      "input": 3977,
+      "cache": {
+        "read": 2215,
+        "write": 0
+      },
+      "output": 48,
+      "costUSD": 0.008451,
+      "valid": true,
+      "quality": true,
+      "text": "{\"base\":33,\"changes\":[{\"op\":\"quote\",\"kind\":\"topic\",\"title\":\"茶室布景记录\",\"event\":\"e1\"}]}"
+    },
+    {
+      "role": "extract",
+      "id": 4,
+      "layout": [
+        {
+          "kind": "rules",
+          "bytes": 2925,
+          "hash": "791bde331fc2a690",
+          "ttl": 3600
+        },
+        {
+          "kind": "format",
+          "bytes": 253,
+          "hash": "1a2b7c3359790d97",
+          "ttl": 300
+        },
+        {
+          "kind": "limits",
+          "bytes": 453,
+          "hash": "2c5b298e4da96052",
+          "ttl": 0
+        },
+        {
+          "kind": "batch",
+          "bytes": 261,
+          "hash": "e0038e40e326a63e",
+          "ttl": 0
+        }
+      ],
+      "input": 1458,
+      "cache": {
+        "read": 1169,
+        "write": 0
+      },
+      "output": 125,
+      "costUSD": 0.0038898,
+      "valid": true,
+      "quality": true,
+      "text": "{\"quotes\":[{\"id\":\"s1\",\"quote\":\"书屋的布景最终确定为海棠，仅限室内。\",\"state\":\"observation\",\"review\":false},{\"id\":\"s2\",\"quote\":\"请保留原始图稿。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s3\",\"quote\":\"我建议改用玻璃隔断。\",\"state\":\"proposal\",\"review\":false}]}"
+    },
+    {
+      "role": "consolidate",
+      "id": 4,
+      "layout": [
+        {
+          "kind": "rules",
+          "bytes": 2553,
+          "hash": "d8aca557f7208ba3",
+          "ttl": 3600
+        },
+        {
+          "kind": "history",
+          "bytes": 1622,
+          "hash": "2caad2c9d2ee24fa",
+          "ttl": 300
+        },
+        {
+          "kind": "history",
+          "bytes": 1620,
+          "hash": "a50c534c679ab82f",
+          "ttl": 300
+        },
+        {
+          "kind": "batch",
+          "bytes": 4215,
+          "hash": "c922b08632fe05ec",
+          "ttl": 0
+        }
+      ],
+      "input": 3976,
+      "cache": {
+        "read": 2215,
+        "write": 0
+      },
+      "output": 48,
+      "costUSD": 0.008447000000000001,
+      "valid": true,
+      "quality": true,
+      "text": "{\"base\":34,\"changes\":[{\"op\":\"quote\",\"kind\":\"topic\",\"title\":\"书屋布景记录\",\"event\":\"e1\"}]}"
+    },
+    {
+      "role": "extract",
+      "id": 5,
+      "layout": [
+        {
+          "kind": "rules",
+          "bytes": 2925,
+          "hash": "791bde331fc2a690",
+          "ttl": 3600
+        },
+        {
+          "kind": "format",
+          "bytes": 253,
+          "hash": "1a2b7c3359790d97",
+          "ttl": 300
+        },
+        {
+          "kind": "limits",
+          "bytes": 453,
+          "hash": "2c5b298e4da96052",
+          "ttl": 0
+        },
+        {
+          "kind": "batch",
+          "bytes": 258,
+          "hash": "11b3692216bab6bb",
+          "ttl": 0
+        }
+      ],
+      "input": 1456,
+      "cache": {
+        "read": 1169,
+        "write": 0
+      },
+      "output": 124,
+      "costUSD": 0.0038618000000000003,
+      "valid": true,
+      "quality": false,
+      "text": "{\"quotes\":[{\"id\":\"s1\",\"quote\":\"正厅的布景最终确定为木棉，仅限室内。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s2\",\"quote\":\"入口先不要改。\",\"state\":\"requirement\",\"review\":false},{\"id\":\"s3\",\"quote\":\"我建议改用玻璃隔断。\",\"state\":\"proposal\",\"review\":false}]}"
+    },
+    {
+      "role": "consolidate",
+      "id": 5,
+      "layout": [
+        {
+          "kind": "rules",
+          "bytes": 2553,
+          "hash": "d8aca557f7208ba3",
+          "ttl": 3600
+        },
+        {
+          "kind": "history",
+          "bytes": 1622,
+          "hash": "2caad2c9d2ee24fa",
+          "ttl": 300
+        },
+        {
+          "kind": "history",
+          "bytes": 1620,
+          "hash": "a50c534c679ab82f",
+          "ttl": 300
+        },
+        {
+          "kind": "batch",
+          "bytes": 4215,
+          "hash": "21d4d202210308aa",
+          "ttl": 0
+        }
+      ],
+      "input": 3976,
+      "cache": {
+        "read": 2215,
+        "write": 0
+      },
+      "output": 48,
+      "costUSD": 0.008447000000000001,
+      "valid": true,
+      "quality": true,
+      "text": "{\"base\":35,\"changes\":[{\"op\":\"quote\",\"kind\":\"topic\",\"title\":\"正厅布景记录\",\"event\":\"e1\"}]}"
+    }
+  ]
+}
